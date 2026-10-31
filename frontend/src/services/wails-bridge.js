@@ -3142,6 +3142,36 @@ export function ImportSkillFromBase64(arg1) {
     .catch(err => err.response?.data?.message || err.message || '导入失败');
 }
 
+// [011] 文件系统技能管理（对齐桌面 Enable/Disable/DeleteFilesystemSkill/UpdateFilesystemSkillDescription）。
+// 返回桌面同款结果消息字符串；AdminRequired（Web 端写操作仅管理员）。
+export function EnableFilesystemSkill(dirName) {
+  if (isWailsMode()) return window.go.main.App.EnableFilesystemSkill(dirName);
+  return apiService.client.post(`/skills/filesystem/${encodeURIComponent(dirName)}/enable`, {}, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? res.data.message : Promise.reject(new Error(res.data?.message || '启用失败'))))
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '启用失败'); });
+}
+
+export function DisableFilesystemSkill(dirName) {
+  if (isWailsMode()) return window.go.main.App.DisableFilesystemSkill(dirName);
+  return apiService.client.post(`/skills/filesystem/${encodeURIComponent(dirName)}/disable`, {}, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? res.data.message : Promise.reject(new Error(res.data?.message || '停用失败'))))
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '停用失败'); });
+}
+
+export function DeleteFilesystemSkill(dirName) {
+  if (isWailsMode()) return window.go.main.App.DeleteFilesystemSkill(dirName);
+  return apiService.client.delete(`/skills/filesystem/${encodeURIComponent(dirName)}`, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? res.data.message : Promise.reject(new Error(res.data?.message || '删除失败'))))
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '删除失败'); });
+}
+
+export function UpdateFilesystemSkillDescription(dirName, description) {
+  if (isWailsMode()) return window.go.main.App.UpdateFilesystemSkillDescription(dirName, description);
+  return apiService.client.put(`/skills/filesystem/${encodeURIComponent(dirName)}/description`, { description }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? res.data.message : Promise.reject(new Error(res.data?.message || '修改失败'))))
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '修改失败'); });
+}
+
 // ========== 股指期货持仓 ==========
 
 export function GetFuturesPositionTrend(arg1, arg2, arg3) {
