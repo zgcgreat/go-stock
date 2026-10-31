@@ -373,6 +373,14 @@ func (ws *WebServer) initRouter() {
 				skillAdmin.PUT("/:id", handlers.UpdateSkill)
 				skillAdmin.DELETE("/:id", handlers.DeleteSkill)
 				skillAdmin.POST("/:id/enable", handlers.EnableSkill)
+
+				// 011 批次：文件系统技能管理（对齐桌面 ImportSkillFromBase64/PackSkillToBase64/启停/删除/描述）
+				skillAdmin.POST("/filesystem/import", handlers.FsSkillImportHandler)
+				skillAdmin.GET("/filesystem/:dirName/pack", handlers.FsSkillPackHandler)
+				skillAdmin.POST("/filesystem/:dirName/enable", handlers.FsSkillEnableHandler)
+				skillAdmin.POST("/filesystem/:dirName/disable", handlers.FsSkillDisableHandler)
+				skillAdmin.DELETE("/filesystem/:dirName", handlers.FsSkillDeleteHandler)
+				skillAdmin.PUT("/filesystem/:dirName/description", handlers.FsSkillUpdateDescriptionHandler)
 			}
 
 			// MCP 服务器管理（全局共享配置，写操作需管理员）

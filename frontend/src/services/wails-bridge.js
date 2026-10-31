@@ -3127,14 +3127,19 @@ export function ListFilesystemSkills() {
 
 export function PackSkillToBase64(arg1) {
   if (isWailsMode()) return window.go.main.App.PackSkillToBase64(arg1);
-  // Web 模式：不支持本地打包
-  return { code: -1, msg: 'Web 模式不支持本地技能打包', data: null };
+  // Web 模式：打包服务器端 skills 目录下的技能（011 批次，与桌面同语义）
+  return apiService.client.get(`/skills/filesystem/${encodeURIComponent(arg1)}/pack`, { headers: getAuthHeaders() })
+    .then(res => res.data)
+    .catch(err => ({ code: -1, msg: err.response?.data?.message || err.message || '打包失败', data: null }));
 }
 
 export function ImportSkillFromBase64(arg1) {
   if (isWailsMode()) return window.go.main.App.ImportSkillFromBase64(arg1);
-  // Web 模式：不支持本地导入
-  return 'Web 模式不支持本地技能导入，请使用远程技能广场';
+  // Web 模式：解压写入服务器 skills 目录（011 批次；返回桌面同款结果消息字符串，
+  // skillPlaza 下载流程按 result.includes('成功') 判定）
+  return apiService.client.post('/skills/filesystem/import', { contentBase64: arg1 }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? res.data.message : (res.data?.message || '导入失败')))
+    .catch(err => err.response?.data?.message || err.message || '导入失败');
 }
 
 // ========== 股指期货持仓 ==========
