@@ -1,6 +1,6 @@
 <script setup>
 import {computed, onBeforeMount, onMounted, ref, reactive} from 'vue'
-import {GetConfig} from "../services/wails-bridge.js";
+import {GetConfig, PromptPlazaRequest} from "../services/wails-bridge.js";
 import {useMessage, useDialog} from "naive-ui"
 import {MdPreview} from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
@@ -70,52 +70,31 @@ onMounted(() => {
   }
 })
 
-function getHeaders() {
-  const headers = {'Content-Type': 'application/json'}
-  if (token.value) {
-    headers['Authorization'] = `Bearer ${token.value}`
+async function plazaRequest(method, path, params, bodyJson) {
+  // 走 Go 后端同源代理（/plaza/proxy），浏览器不再直连外部 API——
+  // 自建反代未配 CORS 时浏览器直连会被预检直接拦截（2026-10-31 事故）；
+  // 与 skillPlaza/promptTemplateList 及上游 promptPlaza.vue 同机制
+  const resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+  if (resp.code !== 0) {
+    throw new Error(resp.message || '请求失败')
   }
-  return headers
+  return resp.data
 }
 
 async function apiGet(path, params = {}) {
-  const url = new URL(resolvedApiBase() + path)
+  const filtered = {}
   Object.entries(params).forEach(([k, v]) => {
-    if (v !== null && v !== undefined && v !== '') {
-      url.searchParams.set(k, v)
-    }
+    if (v !== null && v !== undefined && v !== '') filtered[k] = String(v)
   })
-  const resp = await fetch(url.toString(), {headers: getHeaders()})
-  const text = await resp.text()
-  let json
-  try {
-    json = JSON.parse(text)
-  } catch (e) {
-    throw new Error(`接口返回非JSON (HTTP ${resp.status}): ${text.substring(0, 200)}`)
-  }
-  if (json.code !== 0) throw new Error(json.message || '请求失败')
-  return json.data
+  return plazaRequest('GET', path, filtered)
 }
 
 async function apiPost(path, body = null) {
-  const resp = await fetch(resolvedApiBase() + path, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: body ? JSON.stringify(body) : null
-  })
-  const json = await resp.json()
-  if (json.code !== 0) throw new Error(json.message || '请求失败')
-  return json.data
+  return plazaRequest('POST', path, null, body ? JSON.stringify(body) : '')
 }
 
 async function apiDelete(path) {
-  const resp = await fetch(resolvedApiBase() + path, {
-    method: 'DELETE',
-    headers: getHeaders()
-  })
-  const json = await resp.json()
-  if (json.code !== 0) throw new Error(json.message || '请求失败')
-  return json.data
+  return plazaRequest('DELETE', path)
 }
 
 async function fetchCurrentUser() {
