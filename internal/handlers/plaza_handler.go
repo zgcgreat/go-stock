@@ -421,11 +421,19 @@ func PlazaProxy(c *gin.Context) {
 	}
 	target += req.Path
 
-	// 广场线路实测存在「空闲后首个 TCP dial 长时间停顿，紧接着的 dial 毫秒级成功」的抖动
-	//（2026-10-31：首 dial 8s 超时，随后 TLS/HTTP 全部 <1s）——对连接从未建立的传输错误
-	// 自动重试 2 次；已收到响应的（含 4xx/5xx）原样透传不重试，避免点赞/收藏类 POST 被重复执行。
+	// 广场线路实测存在「空闲后首个连接长时间停顿，紧接着毫秒级成功」的抖动，且停顿点漂移：
+	// 2026-10-31 实测先是 TCP dial 8s 超时，随后又是 TLS handshake timeout——
+	// 对「HTTP 请求必然未发出」的阶段失败（dial / TLS 握手）所有方法都自动重试；
+	// 已发出但未收到响应的仅幂等方法（GET/DELETE）重试，避免评论类 POST 被重复提交；
+	// 已收到响应的（含 4xx/5xx）原样透传不重试。
 	client := resty.New()
 	client.SetTimeout(30 * time.Second)
+	// resty v2 无 SetTLSHandshakeTimeout：克隆默认 transport 单独调握手超时（默认 10s）
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		cp := tr.Clone()
+		cp.TLSHandshakeTimeout = 8 * time.Second
+		client.SetTransport(cp)
+	}
 	client.SetRetryCount(2)
 	client.SetRetryWaitTime(300 * time.Millisecond)
 	client.SetRetryMaxWaitTime(1 * time.Second)
@@ -433,8 +441,22 @@ func PlazaProxy(c *gin.Context) {
 		if err == nil {
 			return false
 		}
+		// 已收到 HTTP 响应：透传，不重试
+		if r.RawResponse != nil && r.StatusCode() != 0 {
+			return false
+		}
+		errMsg := err.Error()
+		// TLS 握手阶段失败：HTTP 请求未发出，所有方法安全
+		if strings.Contains(errMsg, "TLS handshake") || strings.Contains(errMsg, "handshake timeout") {
+			return true
+		}
+		// TCP dial 阶段失败：连接从未建立，所有方法安全
 		var opErr *net.OpError
-		return errors.As(err, &opErr) && opErr.Op == "dial"
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return true
+		}
+		// 已发出但未响应（读超时/连接重置等）：仅幂等方法重试
+		return method == "GET" || method == "DELETE"
 	})
 	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
 	request := client.R().SetHeader("Content-Type", "application/json")
