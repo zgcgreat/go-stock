@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -419,7 +421,21 @@ func PlazaProxy(c *gin.Context) {
 	}
 	target += req.Path
 
+	// 广场线路实测存在「空闲后首个 TCP dial 长时间停顿，紧接着的 dial 毫秒级成功」的抖动
+	//（2026-10-31：首 dial 8s 超时，随后 TLS/HTTP 全部 <1s）——对连接从未建立的传输错误
+	// 自动重试 2 次；已收到响应的（含 4xx/5xx）原样透传不重试，避免点赞/收藏类 POST 被重复执行。
 	client := resty.New()
+	client.SetTimeout(30 * time.Second)
+	client.SetRetryCount(2)
+	client.SetRetryWaitTime(300 * time.Millisecond)
+	client.SetRetryMaxWaitTime(1 * time.Second)
+	client.AddRetryCondition(func(r *resty.Response, err error) bool {
+		if err == nil {
+			return false
+		}
+		var opErr *net.OpError
+		return errors.As(err, &opErr) && opErr.Op == "dial"
+	})
 	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
 	request := client.R().SetHeader("Content-Type", "application/json")
 	if req.Token != "" {
