@@ -157,6 +157,8 @@ func (ws *WebServer) initRouter() {
 			protected.POST("/plaza/sync/cron-task", handlers.CreatePlazaSyncCronTask)
 			// 服务端代理外部广场 API（解决 Web 模式混合内容与 CORS 问题）
 			protected.POST("/plaza/proxy", handlers.PlazaProxy)
+			// 建立当前用户的广场服务端会话（Token/凭据不出后端，011 批次）
+			protected.POST("/plaza/session", handlers.PlazaSessionHandler)
 
 			protected.GET("/trades", handlers.GetTradeRecords)
 			protected.POST("/trades", handlers.CreateTradeRecord)

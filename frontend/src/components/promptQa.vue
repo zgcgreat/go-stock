@@ -1,6 +1,6 @@
 <script setup>
 import {computed, onBeforeMount, onMounted, ref, reactive} from 'vue'
-import {GetConfig, PromptPlazaRequest} from "../services/wails-bridge.js";
+import {GetConfig, PromptPlazaRequest, PlazaSession} from "../services/wails-bridge.js";
 import {useMessage, useDialog} from "naive-ui"
 import {MdPreview} from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
@@ -17,7 +17,8 @@ const editorTheme = ref('light')
 const apiBase = ref('') // 由后端配置下发，不写死域名（上游 3a92553）；配置未就绪时用默认反代兜底
 const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 const localApiBase = ref('/api/v1/plaza') // Web 模式下本地 API
-const token = ref(localStorage.getItem('promptPlazaToken') || '')
+// Web 端改服务端会话制（011 批次），不读本地 Token；桌面端仍用 localStorage token
+const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
 const currentUser = ref(null)
 const keyword = ref('')
 const resolvedFilter = ref('')
@@ -63,7 +64,25 @@ onBeforeMount(() => {
   })
 })
 
-onMounted(() => {
+// Web 端建立广场服务端会话（与 skillPlaza/promptPlaza 同账号体系，011 批次）
+const webTokenInitialized = ref(false)
+async function initWebToken() {
+  if (!isWebMode.value || webTokenInitialized.value) return
+  webTokenInitialized.value = true
+  if (token.value) return
+  const res = await PlazaSession()
+  if (res.code === 0) {
+    token.value = 'server-session'
+    currentUser.value = res.data?.user || null
+  } else {
+    console.warn('[promptQa] 广场服务端会话建立失败:', res.message)
+  }
+}
+
+onMounted(async () => {
+  if (isWebMode.value) {
+    await initWebToken()
+  }
   loadQuestions()
   if (token.value) {
     fetchCurrentUser()
@@ -74,7 +93,15 @@ async function plazaRequest(method, path, params, bodyJson) {
   // 走 Go 后端同源代理（/plaza/proxy），浏览器不再直连外部 API——
   // 自建反代未配 CORS 时浏览器直连会被预检直接拦截（2026-10-31 事故）；
   // 与 skillPlaza/promptTemplateList 及上游 promptPlaza.vue 同机制
-  const resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+  let resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+  // Web 自愈：外部 401（会话失效）→ 重建服务端会话后重试一次（与 promptPlaza 同款）
+  if (isWebMode.value && resp.code !== 0 && /401|请先登录/.test(resp.message || '')) {
+    webTokenInitialized.value = false
+    await initWebToken()
+    if (token.value) {
+      resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+    }
+  }
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }

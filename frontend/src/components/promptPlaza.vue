@@ -1,6 +1,6 @@
 <script setup>
 import {computed, h, onBeforeMount, onMounted, ref, reactive} from 'vue'
-import {GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp, GetEffectiveSponsorVip, AddPromptTemplate, PromptPlazaRequest, EventsEmit} from "../services/wails-bridge.js";
+import {GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp, GetEffectiveSponsorVip, AddPromptTemplate, PromptPlazaRequest, PlazaSession, EventsEmit} from "../services/wails-bridge.js";
 import {useMessage, useDialog} from "naive-ui";
 import {MdPreview, MdEditor} from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
@@ -19,7 +19,8 @@ const editorTheme = ref('light')
 const apiBase = ref('') // 由后端配置下发，不写死域名（上游 3a92553）；配置未就绪时用默认反代兜底
 const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 const localApiBase = ref('/api/v1/plaza') // Web 模式下本地 API
-const token = ref(localStorage.getItem('promptPlazaToken') || '')
+// Web 端改服务端会话制（011 批次），不读本地 Token；桌面端仍用 localStorage token
+const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
 const currentUser = ref(null)
 const categories = ref([])
 const activeCategory = ref(null)
@@ -111,50 +112,25 @@ function canViewVipContent(prompt) {
   return true
 }
 
-// Web 模式下自动用 Web 端用户信息注册/登录提示词广场
+// Web 模式建立广场服务端会话（011 批次）：派生凭据与外部 Token 全部收敛到后端，
+// 前端只持有「会话已建立」标记与用户展示信息；顺带清理旧版暴露在前端的广场凭据/Token。
 const webTokenInitialized = ref(false)
 async function initWebToken() {
   if (!isWebMode.value) return
   if (webTokenInitialized.value) return
   webTokenInitialized.value = true
 
-  // 优先使用已保存的提示词广场 token
-  const savedToken = localStorage.getItem('promptPlazaToken')
-  if (savedToken) {
-    token.value = savedToken
-    return
-  }
+  localStorage.removeItem('promptPlazaToken')
+  localStorage.removeItem('promptPlazaUsername')
+  localStorage.removeItem('promptPlazaPassword')
 
-  // 没有 promptPlazaToken 时，用 Web 端用户信息自动注册/登录
-  const userInfo = Auth.getUserInfo()
-  if (!userInfo || !userInfo.username) return
-
-  const plazaUsername = `web_${userInfo.username}`
-  const plazaPassword = `gs_${userInfo.userId}_${userInfo.username}`
-
-  try {
-    const loginData = await apiPost('/auth/login', {
-      username: plazaUsername,
-      password: plazaPassword
-    })
-    token.value = loginData.token
-    localStorage.setItem('promptPlazaToken', loginData.token)
-    currentUser.value = loginData.user
+  const res = await PlazaSession()
+  if (res.code === 0) {
+    token.value = 'server-session'
+    currentUser.value = res.data?.user || null
     syncVipInfo()
-  } catch (e) {
-    try {
-      const regData = await apiPost('/auth/register', {
-        username: plazaUsername,
-        password: plazaPassword,
-        nickname: userInfo.username
-      })
-      token.value = regData.token
-      localStorage.setItem('promptPlazaToken', regData.token)
-      currentUser.value = regData.user
-      syncVipInfo()
-    } catch (e2) {
-      console.warn('[promptPlaza] 自动注册提示词广场失败:', e2.message)
-    }
+  } else {
+    console.warn('[promptPlaza] 广场服务端会话建立失败:', res.message)
   }
 }
 initWebToken()

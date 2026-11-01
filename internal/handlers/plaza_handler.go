@@ -467,10 +467,20 @@ func PlazaProxy(c *gin.Context) {
 		return method == "GET" || method == "DELETE"
 	})
 	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
-	request := client.R().SetHeader("Content-Type", "application/json")
-	if req.Token != "" {
-		request.SetHeader("Authorization", "Bearer "+req.Token)
+
+	// Token 由服务端会话注入（011 批次）：前端不再持有/传递凭据与 Token（req.Token 字段保留但作废）
+	user, ok := plazaUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"code": 1, "message": "未登录"})
+		return
 	}
+	session, err := plazaSessionGet(user)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "广场会话建立失败: " + err.Error()})
+		return
+	}
+	request := client.R().SetHeader("Content-Type", "application/json")
+	request.SetHeader("Authorization", "Bearer "+session.Token)
 	for k, v := range req.Query {
 		// 值宽容任意 JSON 标量（前端会传 page:1 等数字），统一转字符串
 		request.SetQueryParam(k, fmt.Sprint(v))
@@ -480,6 +490,15 @@ func PlazaProxy(c *gin.Context) {
 	}
 
 	resp, err := request.Execute(method, target)
+	// 外部 401（Token 过期/被顶下线）→ 服务端自愈：作废会话重新登录后重试一次
+	//（401 表示外部未处理该请求，重试安全）。判断依据：HTTP 401 或业务码 401。
+	if err == nil && (resp.StatusCode() == http.StatusUnauthorized || isExternalCode401(resp.Body())) {
+		plazaSessionInvalidate(user.ID)
+		if s2, e2 := plazaSessionGet(user); e2 == nil {
+			request.SetHeader("Authorization", "Bearer "+s2.Token)
+			resp, err = request.Execute(method, target)
+		}
+	}
 	// 统一 200 信封：外部服务的成败只以业务码表达，绝不透传 HTTP 状态——
 	// 透传外部 401 会被前端 axios 拦截器误判为「本站登录失效」，踢出整个 Web 会话（2026-11-01 实测）
 	if err != nil {
@@ -497,6 +516,17 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", resp.Body())
+}
+
+// isExternalCode401 判断外部返回体（{code,message,data} 信封）的业务码是否 401。
+func isExternalCode401(body []byte) bool {
+	var probe struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	return probe.Code == 401
 }
 
 // parseIntWithDefault 安全解析整数

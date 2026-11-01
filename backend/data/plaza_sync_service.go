@@ -225,6 +225,33 @@ func (s *PlazaSyncService) Login(username, password string) error {
 	return nil
 }
 
+// Register 注册外部广场账号（返回结构与登录一致：token + user）
+func (s *PlazaSyncService) Register(username, password, nickname string) error {
+	data, err := s.apiPost("/auth/register", map[string]string{
+		"username": username,
+		"password": password,
+		"nickname": nickname,
+	})
+	if err != nil {
+		return fmt.Errorf("注册失败: %w", err)
+	}
+	var loginData plazaLoginData
+	if err := json.Unmarshal(data, &loginData); err != nil {
+		return fmt.Errorf("解析注册数据失败: %w", err)
+	}
+	s.token = loginData.Token
+	logger.SugaredLogger.Infof("提示词广场注册成功: %s (VIP%d)", loginData.User.Nickname, loginData.User.VipLevel)
+	return nil
+}
+
+// Token 取当前会话 Token（Login/Register 成功后有效）。
+func (s *PlazaSyncService) Token() string { return s.token }
+
+// GetRaw 以当前会话 Token 请求外部广场 GET 接口，返回信封 data 段原始 JSON。
+func (s *PlazaSyncService) GetRaw(path string, params url.Values) (json.RawMessage, error) {
+	return s.apiGet(path, params)
+}
+
 // SyncPrompts 同步提示词数据到本地表
 func (s *PlazaSyncService) SyncPrompts() (int, error) {
 	if s.token == "" {

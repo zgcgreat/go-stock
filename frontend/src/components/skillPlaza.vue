@@ -3,7 +3,7 @@ import {computed, onBeforeMount, onMounted, ref, reactive} from 'vue'
 import {
   GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp,
   GetEffectiveSponsorVip, PromptPlazaRequest, ListFilesystemSkills,
-  PackSkillToBase64, ImportSkillFromBase64
+  PackSkillToBase64, ImportSkillFromBase64, PlazaSession
 } from "../services/wails-bridge.js";
 import {useMessage, useDialog} from "naive-ui";
 import {MdPreview} from 'md-editor-v3'
@@ -30,8 +30,8 @@ const isWebMode = computed(() => {
     return true;
   }
 })
-// 与提示词广场共用同一账号体系（同一 token）
-const token = ref(localStorage.getItem('promptPlazaToken') || '')
+// 与提示词广场共用同一账号体系（同一 token）；Web 端改服务端会话制，不再读本地 Token
+const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
 const currentUser = ref(null)
 const categories = ref([])
 const activeCategory = ref(null)
@@ -93,42 +93,25 @@ const mySharesModal = reactive({
 
 const isLoggedIn = computed(() => !!token.value)
 
-// Web 模式自动用 Web 端用户信息注册/登录技能广场（与提示词广场同账号体系、同派生规则，
-// 011 批次：前端不再展示登录页，见 ensurePlazaLogin）
+// Web 模式建立广场服务端会话（011 批次）：派生凭据与外部 Token 全部收敛到后端，
+// 前端只持有「会话已建立」标记（token.value='server-session'，不会发往任何外部服务）
+// 与用户展示信息。顺带清理旧版暴露在前端的广场凭据/Token。
 const webTokenInitialized = ref(false)
 async function initWebToken() {
   if (!isWebMode.value || webTokenInitialized.value) return
   webTokenInitialized.value = true
   if (token.value) return
-  const userInfo = Auth.getUserInfo()
-  if (!userInfo || !userInfo.username) return
+  localStorage.removeItem('promptPlazaToken')
+  localStorage.removeItem('promptPlazaUsername')
+  localStorage.removeItem('promptPlazaPassword')
 
-  const plazaUsername = `web_${userInfo.username}`
-  const plazaPassword = `gs_${userInfo.userId}_${userInfo.username}`
-
-  try {
-    const data = await apiPost('/auth/login', {
-      username: plazaUsername,
-      password: plazaPassword
-    })
-    token.value = data.token
-    localStorage.setItem('promptPlazaToken', data.token)
-    currentUser.value = data.user
+  const res = await PlazaSession()
+  if (res.code === 0) {
+    token.value = 'server-session'
+    currentUser.value = res.data?.user || null
     syncVipInfo()
-  } catch (e) {
-    try {
-      const regData = await apiPost('/auth/register', {
-        username: plazaUsername,
-        password: plazaPassword,
-        nickname: userInfo.username
-      })
-      token.value = regData.token
-      localStorage.setItem('promptPlazaToken', regData.token)
-      currentUser.value = regData.user
-      syncVipInfo()
-    } catch (e2) {
-      console.warn('[skillPlaza] 自动注册技能广场失败:', e2.message)
-    }
+  } else {
+    console.warn('[skillPlaza] 广场服务端会话建立失败:', res.message)
   }
 }
 

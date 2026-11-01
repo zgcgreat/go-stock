@@ -3100,6 +3100,15 @@ export function RzrqRank(arg1, arg2, arg3, arg4, arg5, arg6) {
 
 // ========== 技能广场 ==========
 
+// [011] PlazaSession 建立当前用户的广场服务端会话：后端用服务端持有的派生凭据登录外部广场，
+// Token/凭据不出后端。返回 {code, data:{user(昵称/VIP 展示信息)}}；Web 专用，桌面端有自己的凭据体系。
+export function PlazaSession() {
+  if (isWailsMode()) return { code: 1, message: '桌面端无需服务端会话' };
+  return apiService.client.post('/plaza/session', {}, { headers: getAuthHeaders() })
+    .then(res => res.data)
+    .catch(err => ({ code: 1, message: err.response?.data?.message || err.message || '会话建立失败' }));
+}
+
 export function PromptPlazaRequest(method, apiBase, path, query, body, token) {
   if (isWailsMode()) return window.go.main.App.PromptPlazaRequest(method, apiBase, path, query, body, token);
   // Web 模式：走后端同源代理 /api/v1/plaza/proxy，避免浏览器直连外部 HTTP
