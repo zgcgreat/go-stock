@@ -401,6 +401,13 @@ func PlazaProxy(c *gin.Context) {
 
 	base := strings.TrimSpace(req.ApiBase)
 	if base == "" {
+		// 空串 = 使用后端配置的广场地址（默认反代优先 + fallbacks 兜底）：
+		// skillPlaza/promptPlaza 的 apiBase 由 GetConfig 下发，用户未配置时不应 400
+		if bases := data.PromptPlazaApiBases(""); len(bases) > 0 {
+			base = bases[0]
+		}
+	}
+	if base == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "apiBase 不能为空"})
 		return
 	}

@@ -18,8 +18,9 @@ const dialog = useDialog()
 const darkTheme = ref(false)
 const editorTheme = ref('light')
 // 广场地址：由后端配置下发（GetConfig.promptPlazaApiBase），不写死域名；
-// 空串时后端 plaza/proxy 按默认地址（proxy 反代 + 回退列表）处理（上游 3a92553）
+// 空串时走默认反代（后端 plaza/proxy 亦有空串兜底，双保险）
 const apiBase = ref('')
+const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 // Web 模式下本地 API（广场外部服务不可用时的降级来源）
 const localApiBase = ref('/api/v1/skills')
 const isWebMode = computed(() => {
@@ -180,7 +181,7 @@ async function apiGet(path, params = {}) {
   Object.entries(params).forEach(([k, v]) => {
     if (v !== null && v !== undefined && v !== '') filtered[k] = String(v)
   })
-  const resp = await PromptPlazaRequest('GET', apiBase.value, path, filtered, '', token.value)
+  const resp = await PromptPlazaRequest('GET', resolvedApiBase(), path, filtered, '', token.value)
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }
@@ -188,7 +189,7 @@ async function apiGet(path, params = {}) {
 }
 
 async function apiPost(path, body = null) {
-  const resp = await PromptPlazaRequest('POST', apiBase.value, path, null, body ? JSON.stringify(body) : '', token.value)
+  const resp = await PromptPlazaRequest('POST', resolvedApiBase(), path, null, body ? JSON.stringify(body) : '', token.value)
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }
@@ -196,7 +197,7 @@ async function apiPost(path, body = null) {
 }
 
 async function apiDelete(path) {
-  const resp = await PromptPlazaRequest('DELETE', apiBase.value, path, null, '', token.value)
+  const resp = await PromptPlazaRequest('DELETE', resolvedApiBase(), path, null, '', token.value)
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }
