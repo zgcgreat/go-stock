@@ -174,8 +174,13 @@ onMounted(async () => {
 })
 
 async function apiGet(path, params = {}) {
-  // 通过 Go 后端代理发起请求，规避 macOS WKWebView 的 ATS 对明文 HTTP 的限制
-  const resp = await PromptPlazaRequest('GET', apiBase.value, path, params, '', token.value)
+  // 通过 Go 后端代理发起请求，规避 macOS WKWebView 的 ATS 对明文 HTTP 的限制；
+  // 数字/布尔统一字符串化并过滤空值（与 promptPlaza 一致，代理端 query 期望标量）
+  const filtered = {}
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== null && v !== undefined && v !== '') filtered[k] = String(v)
+  })
+  const resp = await PromptPlazaRequest('GET', apiBase.value, path, filtered, '', token.value)
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }

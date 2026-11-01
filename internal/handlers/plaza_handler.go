@@ -384,7 +384,7 @@ func PlazaProxy(c *gin.Context) {
 		Method  string            `json:"method"`
 		ApiBase string            `json:"apiBase"`
 		Path    string            `json:"path"`
-		Query   map[string]string `json:"query"`
+		Query   map[string]any    `json:"query"`
 		Body    string            `json:"body"`
 		Token   string            `json:"token"`
 	}
@@ -464,7 +464,8 @@ func PlazaProxy(c *gin.Context) {
 		request.SetHeader("Authorization", "Bearer "+req.Token)
 	}
 	for k, v := range req.Query {
-		request.SetQueryParam(k, v)
+		// 值宽容任意 JSON 标量（前端会传 page:1 等数字），统一转字符串
+		request.SetQueryParam(k, fmt.Sprint(v))
 	}
 	if req.Body != "" {
 		request.SetBody(req.Body)
