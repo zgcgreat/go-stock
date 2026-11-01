@@ -92,6 +92,63 @@ const mySharesModal = reactive({
 
 const isLoggedIn = computed(() => !!token.value)
 
+// Web 模式自动用 Web 端用户信息注册/登录技能广场（与提示词广场同账号体系、同派生规则，
+// 011 批次：前端不再展示登录页，见 ensurePlazaLogin）
+const webTokenInitialized = ref(false)
+async function initWebToken() {
+  if (!isWebMode.value || webTokenInitialized.value) return
+  webTokenInitialized.value = true
+  if (token.value) return
+  const userInfo = Auth.getUserInfo()
+  if (!userInfo || !userInfo.username) return
+
+  const plazaUsername = `web_${userInfo.username}`
+  const plazaPassword = `gs_${userInfo.userId}_${userInfo.username}`
+
+  try {
+    const data = await apiPost('/auth/login', {
+      username: plazaUsername,
+      password: plazaPassword
+    })
+    token.value = data.token
+    localStorage.setItem('promptPlazaToken', data.token)
+    currentUser.value = data.user
+    syncVipInfo()
+  } catch (e) {
+    try {
+      const regData = await apiPost('/auth/register', {
+        username: plazaUsername,
+        password: plazaPassword,
+        nickname: userInfo.username
+      })
+      token.value = regData.token
+      localStorage.setItem('promptPlazaToken', regData.token)
+      currentUser.value = regData.user
+      syncVipInfo()
+    } catch (e2) {
+      console.warn('[skillPlaza] 自动注册技能广场失败:', e2.message)
+    }
+  }
+}
+
+// 未登录时的登录保障：Web 端静默尝试自动派生登录（失败不弹窗）；桌面端维持手动登录弹窗
+async function ensurePlazaLogin() {
+  if (isLoggedIn.value) return true
+  if (isWebMode.value) {
+    webTokenInitialized.value = false
+    await initWebToken()
+    if (isLoggedIn.value) {
+      message.success('已自动登录技能广场')
+      return true
+    }
+    message.warning('技能广场暂不可用，自动登录失败')
+    return false
+  }
+  loginModal.show = true
+  loginModal.tab = 'login'
+  return false
+}
+
 onBeforeMount(() => {
   GetConfig().then(result => {
     if (result.darkTheme) {
@@ -104,7 +161,11 @@ onBeforeMount(() => {
   })
 })
 
-onMounted(() => {
+onMounted(async () => {
+  // Web 端先静默登录再加载（未登录时列表可见性由外部服务决定）
+  if (isWebMode.value) {
+    await initWebToken()
+  }
   loadCategories()
   loadSkills()
   if (token.value) {
@@ -197,6 +258,11 @@ async function fetchCurrentUser() {
     token.value = ''
     localStorage.removeItem('promptPlazaToken')
     currentUser.value = null
+    // Web 端 token 失效自愈：清掉后立即重新派生登录（不展示登录页）
+    if (isWebMode.value) {
+      webTokenInitialized.value = false
+      initWebToken()
+    }
   }
 }
 
@@ -372,9 +438,7 @@ async function showDetail(id) {
 
 async function handleLike(skill) {
   if (!isLoggedIn.value) {
-    message.warning('请先登录')
-    loginModal.show = true
-    return
+    if (!(await ensurePlazaLogin())) return
   }
   try {
     const data = await apiPost(`/skills/${skill.id}/like`)
@@ -391,9 +455,7 @@ async function handleLike(skill) {
 
 async function handleFavorite(skill) {
   if (!isLoggedIn.value) {
-    message.warning('请先登录')
-    loginModal.show = true
-    return
+    if (!(await ensurePlazaLogin())) return
   }
   try {
     const data = await apiPost(`/skills/${skill.id}/favorite`)
@@ -457,9 +519,7 @@ function handleDeleteSkill(skill) {
 // ==================== 分享我的技能 ====================
 async function showShareModal() {
   if (!isLoggedIn.value) {
-    message.warning('请先登录')
-    loginModal.show = true
-    return
+    if (!(await ensurePlazaLogin())) return
   }
   shareModal.dirName = null
   shareModal.name = ''
@@ -558,9 +618,7 @@ async function showRanking(type = 'hot', range = 'all') {
 // ==================== 我的分享 ====================
 async function showMyShares() {
   if (!isLoggedIn.value) {
-    message.warning('请先登录')
-    loginModal.show = true
-    return
+    if (!(await ensurePlazaLogin())) return
   }
   mySharesModal.show = true
   mySharesModal.loading = true
@@ -638,7 +696,7 @@ function timeAgo(timeStr) {
             <n-button size="small" quaternary @click="handleLogout">退出</n-button>
           </template>
           <template v-else>
-            <n-button type="info" size="small" @click="loginModal.show = true; loginModal.tab = 'login'">登录 / 注册</n-button>
+            <n-button v-if="!isWebMode" type="info" size="small" @click="loginModal.show = true; loginModal.tab = 'login'">登录 / 注册</n-button>
           </template>
         </n-space>
       </n-space>
