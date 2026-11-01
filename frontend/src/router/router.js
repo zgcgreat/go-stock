@@ -18,7 +18,6 @@ import dailyOperationPlanView from "../components/DailyOperationPlan.vue"
 import aiConfigManagerView from "../components/ai-config-manager.vue"
 import homeView from "../components/Home.vue"
 import skillPlazaView from "../components/skillPlaza.vue"
-import skillManagerPage from "../components/SkillManagerPage.vue"
 import futuresPositionView from "../components/FuturesPositionChart.vue"
 import knowledgeBaseManager from "../components/knowledge-base-manager.vue"
 import userProfileView from "../components/user-profile.vue"
@@ -50,7 +49,6 @@ const routes = [
     { path: '/daily-operation-plans', component: dailyOperationPlanView, name: 'dailyOperationPlans' },
     { path: '/ai-config-manager', component: aiConfigManagerView, name: 'aiConfigManager' },
     { path: '/skills-plaza', component: skillPlazaView, name: 'skillsPlaza' },
-    { path: '/skill-manager', component: skillManagerPage, name: 'skillManager' },
     { path: '/futures-position', component: futuresPositionView, name: 'futuresPosition' },
     { path: '/knowledge-base', component: knowledgeBaseManager, name: 'knowledgeBase' },
     { path: '/user-profile', component: userProfileView, name: 'userProfile' },

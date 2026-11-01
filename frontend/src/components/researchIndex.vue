@@ -10,7 +10,7 @@ import CronTaskManager from "./cron-task-manager.vue";
 import TradingRecordManager from "./TradingRecordManager.vue";
 import StockChangesMonitor from "./stockChangesMonitor.vue";
 import MCPServiceManager from "./mcp-server-manager.vue";
-import SkillManager from "./skill-manager.vue";
+import SkillManagerPage from "./SkillManagerPage.vue";
 import UplimitLadder from "./uplimitLadder.vue";
 import PromptPlaza from "./promptPlaza.vue";
 import PromptQa from "./promptQa.vue";
@@ -85,7 +85,9 @@ function updateTab(name) {
         <MCPServiceManager/>
       </n-tab-pane>
       <n-tab-pane name="技能管理">
-        <SkillManager/>
+        <!-- 统一技能入口（011 批次对齐讨论）：模板技能 / 文件系统技能 / 技能广场 三合一，
+             与顶栏菜单解耦——顶栏不再有独立「技能」入口 -->
+        <SkillManagerPage/>
       </n-tab-pane>
     </n-tabs>
   </n-card>

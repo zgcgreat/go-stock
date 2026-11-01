@@ -98,7 +98,6 @@ import {
   TimerOutline,
   AnalyticsOutline,
   GlobeOutline,
-  HardwareChipOutline,
 } from '@vicons/ionicons5'
 import { Robot } from '@vicons/fa'
 import { useResponsive } from '../../composables/useResponsive'
@@ -260,7 +259,6 @@ const mainTabs = [
   { key: 'morningStrategy', label: '晨报', icon: SunnyOutline, route: { name: 'morningStrategy' } },
   { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' } },
   { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' } },
-  { key: 'skillManager', label: '技能', icon: HardwareChipOutline, route: { name: 'skillManager' } },
   { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' } },
   { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true },
 ]
