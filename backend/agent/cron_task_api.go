@@ -554,6 +554,12 @@ func (a *CronTaskApi) executePromptPlazaSync(ctx context.Context, task *models.C
 		logger.SugaredLogger.Errorf("同步问答失败：%v", err)
 	}
 
-	logger.SugaredLogger.Infof("提示词广场同步完成：提示词 %d 条，问答 %d 条", promptCount, questionCount)
+	// 4. 同步技能（011 批次：技能广场本地缓存）
+	skillCount, err := sync.SyncSkills()
+	if err != nil {
+		logger.SugaredLogger.Errorf("同步技能失败：%v", err)
+	}
+
+	logger.SugaredLogger.Infof("提示词广场同步完成：提示词 %d 条，问答 %d 条，技能 %d 条", promptCount, questionCount, skillCount)
 	return nil
 }

@@ -438,6 +438,167 @@ func (s *PlazaSyncService) SyncQuestions() (int, error) {
 	return len(allQuestions), nil
 }
 
+// SyncSkills 同步技能广场数据到本地表（全量替换，与 SyncPrompts/SyncQuestions 同模式）
+func (s *PlazaSyncService) SyncSkills() (int, error) {
+	if s.token == "" {
+		return 0, fmt.Errorf("未登录，请先调用 Login()")
+	}
+
+	now := time.Now()
+	var allSkills []models.PlazaSkill
+	page := 1
+	pageSize := 50
+
+	for {
+		params := url.Values{
+			"page":     {strconv.Itoa(page)},
+			"pageSize": {strconv.Itoa(pageSize)},
+			"sort":     {"latest"},
+		}
+
+		var raw json.RawMessage
+		var err error
+		// 线路抖动：单页取数失败重试一次
+		for attempt := 0; attempt < 2; attempt++ {
+			raw, err = s.apiGet("/skills", params)
+			if err == nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("获取技能列表第%d页失败: %w", page, err)
+		}
+
+		var pageData struct {
+			List     []struct {
+				ID             uint   `json:"id"`
+				DirName        string `json:"dirName"`
+				Name           string `json:"name"`
+				Description    string `json:"description"`
+				Summary        string `json:"summary"`
+				Tags           string `json:"tags"`
+				Category       string `json:"category"`
+				Code           string `json:"code"`
+				AuthorID       uint   `json:"authorId"`
+				AuthorNickname string `json:"authorNickname"`
+				FileCount      int    `json:"fileCount"`
+				PackageSize    int64  `json:"packageSize"`
+				DownloadsCount int    `json:"downloadsCount"`
+				LikesCount     int    `json:"likesCount"`
+				FavoritesCount int    `json:"favoritesCount"`
+				NeedVip        bool   `json:"needVip"`
+				VipOnly        bool   `json:"vipOnly"`
+				CreatedAt      string `json:"createdAt"`
+			} `json:"list"`
+			Total    int `json:"total"`
+			Page     int `json:"page"`
+			PageSize int `json:"pageSize"`
+		}
+		if err := json.Unmarshal(raw, &pageData); err != nil {
+			return 0, fmt.Errorf("解析技能列表第%d页失败: %w", page, err)
+		}
+
+		if len(pageData.List) == 0 {
+			break
+		}
+		for _, it := range pageData.List {
+			allSkills = append(allSkills, models.PlazaSkill{
+				ExtID:          it.ID,
+				DirName:        it.DirName,
+				Name:           it.Name,
+				Description:    it.Description,
+				Summary:        it.Summary,
+				Tags:           it.Tags,
+				Category:       it.Category,
+				Code:           it.Code,
+				AuthorID:       it.AuthorID,
+				AuthorNickname: it.AuthorNickname,
+				FileCount:      it.FileCount,
+				PackageSize:    it.PackageSize,
+				DownloadsCount: it.DownloadsCount,
+				LikesCount:     it.LikesCount,
+				FavoritesCount: it.FavoritesCount,
+				NeedVip:        it.NeedVip,
+				VipOnly:        it.VipOnly,
+				ExtCreatedAt:   parsePlazaTime(it.CreatedAt),
+				LastSyncedAt:   now,
+			})
+		}
+
+		totalPages := (pageData.Total + pageSize - 1) / pageSize
+		if page >= totalPages {
+			break
+		}
+		page++
+	}
+
+	if len(allSkills) == 0 {
+		logger.SugaredLogger.Info("技能广场无数据")
+		return 0, nil
+	}
+
+	// 清空旧数据，全量替换
+	if err := db.Dao.Where("1=1").Delete(&models.PlazaSkill{}).Error; err != nil {
+		return 0, fmt.Errorf("清空旧技能数据失败: %w", err)
+	}
+	if err := db.Dao.CreateInBatches(allSkills, 100).Error; err != nil {
+		return 0, fmt.Errorf("插入技能数据失败: %w", err)
+	}
+
+	logger.SugaredLogger.Infof("同步技能广场数据完成，共 %d 条", len(allSkills))
+	return len(allSkills), nil
+}
+
+// GetPlazaSkills 从本地表查询技能列表
+func GetPlazaSkills(query *models.PlazaSkillQuery) (list []models.PlazaSkill, total int64, err error) {
+	dbQuery := db.Dao.Model(&models.PlazaSkill{})
+
+	if query.Category != "" {
+		dbQuery = dbQuery.Where("category = ?", query.Category)
+	}
+	if query.VipOnly == "true" {
+		dbQuery = dbQuery.Where("vip_only = ?", true)
+	}
+	if query.Keyword != "" {
+		dbQuery = dbQuery.Where("name LIKE ? OR description LIKE ? OR tags LIKE ? OR dir_name LIKE ?",
+			"%"+query.Keyword+"%", "%"+query.Keyword+"%", "%"+query.Keyword+"%", "%"+query.Keyword+"%")
+	}
+
+	dbQuery.Count(&total)
+
+	page := query.Page
+	pageSize := query.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 12
+	}
+
+	// 排序
+	switch query.Sort {
+	case "hot", "downloads":
+		dbQuery = dbQuery.Order("downloads_count DESC")
+	case "likes":
+		dbQuery = dbQuery.Order("likes_count DESC")
+	default: // latest
+		dbQuery = dbQuery.Order("ext_created_at DESC")
+	}
+
+	err = dbQuery.Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error
+	return list, total, err
+}
+
+// GetPlazaSkillByExtID 从本地表取技能详情
+func GetPlazaSkillByExtID(extID uint) (*models.PlazaSkill, error) {
+	var skill models.PlazaSkill
+	if err := db.Dao.Where("ext_id = ?", extID).First(&skill).Error; err != nil {
+		return nil, err
+	}
+	return &skill, nil
+}
+
 // GetPlazaCategories 从本地表获取分类列表
 func GetPlazaCategories() []string {
 	var categories []string
@@ -548,3 +709,6 @@ func GetLastPlazaSyncTime() time.Time {
 	}
 	return prompt.SyncedAt
 }
+
+// SetToken 注入已有会话 Token（跳过登录，供服务端会话复用）。
+func (s *PlazaSyncService) SetToken(t string) { s.token = t }

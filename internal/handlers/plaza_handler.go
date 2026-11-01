@@ -17,6 +17,7 @@ import (
 	"go-stock/backend/agent"
 	"go-stock/backend/data"
 	"go-stock/backend/db"
+	"go-stock/backend/logger"
 	"go-stock/backend/models"
 	"go-stock/backend/security"
 	"go-stock/internal/middleware"
@@ -536,4 +537,81 @@ func parseIntWithDefault(s string, defaultVal int) int {
 		return defaultVal
 	}
 	return val
+}
+// ===================== 技能广场本地缓存（011 批次：定时同步进库 + 前端直查） =====================
+
+// syncPlazaSkillsFor 用当前登录用户的广场服务端会话同步技能数据到本地表。返回同步条数。
+func syncPlazaSkillsFor(c *gin.Context) (int, error) {
+	user, ok := plazaUserFromContext(c)
+	if !ok {
+		return 0, fmt.Errorf("未登录")
+	}
+	s, err := plazaSessionGet(user)
+	if err != nil {
+		return 0, fmt.Errorf("广场会话建立失败: %w", err)
+	}
+	svc := data.NewPlazaSyncService(s.Base)
+	svc.SetToken(s.Token)
+	return svc.SyncSkills()
+}
+
+// GetPlazaSkills GET /plaza/skills —— 技能广场本地缓存列表（分页/关键词/排序）。
+// 表为空时用当前用户会话自动引导一次同步，随后前端直查数据库。
+func GetPlazaSkills(c *gin.Context) {
+	var total int64
+	db.Dao.Model(&models.PlazaSkill{}).Count(&total)
+	if total == 0 {
+		if _, err := syncPlazaSkillsFor(c); err != nil {
+			logger.SugaredLogger.Warnf("技能广场首次同步失败: %v", err)
+		}
+	}
+	query := &models.PlazaSkillQuery{
+		Page:     parseIntWithDefault(c.Query("page"), 1),
+		PageSize: parseIntWithDefault(c.Query("pageSize"), 12),
+		Keyword:  strings.TrimSpace(c.Query("keyword")),
+		Sort:     c.Query("sort"),
+	}
+	list, total, err := data.GetPlazaSkills(query)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "查询技能列表失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": gin.H{
+		"list":     list,
+		"total":    total,
+		"page":     query.Page,
+		"pageSize": query.PageSize,
+	}})
+}
+
+// GetPlazaSkillDetail GET /plaza/skills/:extId —— 技能详情（本地表）。
+func GetPlazaSkillDetail(c *gin.Context) {
+	extID, _ := strconv.ParseUint(c.Param("extId"), 10, 64)
+	if extID == 0 {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "无效的技能 ID"})
+		return
+	}
+	skill, err := data.GetPlazaSkillByExtID(uint(extID))
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "技能不存在（可能尚未同步，请刷新列表重试）"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": skill})
+}
+
+// RefreshPlazaSkills POST /plaza/skills/refresh —— 手动刷新本地缓存（用当前用户会话同步）。
+func RefreshPlazaSkills(c *gin.Context) {
+	count, err := syncPlazaSkillsFor(c)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "同步失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": fmt.Sprintf("同步成功，共 %d 条技能", count)})
+}
+
+// GetPlazaSkillCategories GET /plaza/skills/categories —— 本地表分类清单（随同步更新）。
+func GetPlazaSkillCategories(c *gin.Context) {
+	var categories []string
+	db.Dao.Model(&models.PlazaSkill{}).Distinct("category").Where("category != ''").Pluck("category", &categories)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": categories})
 }

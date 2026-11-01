@@ -22,7 +22,6 @@ const editorTheme = ref('light')
 const apiBase = ref('')
 const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 // Web 模式下本地 API（广场外部服务不可用时的降级来源）
-const localApiBase = ref('/api/v1/skills')
 const isWebMode = computed(() => {
   try {
     return !(window.go && window.go.main && window.go.main.App);
@@ -146,10 +145,10 @@ onBeforeMount(() => {
 })
 
 onMounted(async () => {
-  // Web 端先静默登录再加载（未登录时列表可见性由外部服务决定）
-  if (isWebMode.value) {
-    await initWebToken()
-  }
+  // 011 批次：浏览走本地库，不再需要预登录；顺带清理旧版暴露在前端的广场凭据/Token
+  localStorage.removeItem('promptPlazaToken')
+  localStorage.removeItem('promptPlazaUsername')
+  localStorage.removeItem('promptPlazaPassword')
   loadCategories()
   loadSkills()
   if (token.value) {
@@ -197,9 +196,13 @@ async function apiDelete(path) {
 }
 
 async function loadCategories() {
+  // 分类从本地表取（随定时同步更新）
   try {
-    const data = await apiGet('/skills/categories')
-    categories.value = data || []
+    const res = await fetch('/api/v1/plaza/skills/categories', {
+      headers: { Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }
+    })
+    const json = await res.json()
+    if (json.code === 0) categories.value = json.data || []
   } catch (e) {
     console.warn('加载分类失败', e)
   }
@@ -208,38 +211,30 @@ async function loadCategories() {
 async function loadSkills() {
   loading.value = true
   try {
-    const params = {
-      page: pagination.page,
-      pageSize: pagination.pageSize
-    }
-    if (activeCategory.value) params.category = activeCategory.value
-    if (keyword.value) params.keyword = keyword.value
-    params.sort = activeSort.value
-    if (vipOnlyFilter.value) params.vipOnly = 'true'
-    const data = await apiGet('/skills', params)
-    skills.value = data.list || []
+    // 011 批次：技能广场改「定时/按需同步进库 + 前端直查数据库」，浏览不再实时调外部接口
+    const params = new URLSearchParams()
+    params.set('page', pagination.page)
+    params.set('pageSize', pagination.pageSize)
+    if (activeCategory.value) params.set('category', activeCategory.value)
+    if (keyword.value) params.set('keyword', keyword.value)
+    params.set('sort', activeSort.value)
+    if (vipOnlyFilter.value) params.set('vipOnly', 'true')
+    const res = await fetch('/api/v1/plaza/skills?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }
+    })
+    const json = await res.json()
+    if (json.code !== 0) throw new Error(json.message || '查询失败')
+    const data = json.data
+    // 本地表 id ≠ 外部 id：对外交互（点赞/收藏/下载/详情）统一用 extId，映射到 id 字段保持组件其余逻辑不变
+    skills.value = (data.list || []).map(s => ({
+      ...s,
+      id: s.extId,
+      isLiked: false,
+      isFavorited: false
+    }))
     pagination.itemCount = data.total || 0
     pagination.pageCount = Math.ceil((data.total || 0) / (data.pageSize || pagination.pageSize)) || 1
   } catch (e) {
-    // Web 模式降级：外部广场不可用时回退到本地技能列表，避免功能完全失效
-    if (isWebMode.value) {
-      try {
-        const res = await fetch(localApiBase.value + '/all', {
-          headers: { Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }
-        })
-        const json = await res.json()
-        if (json && json.code === 0) {
-          const list = Array.isArray(json.data) ? json.data : []
-          skills.value = list
-          pagination.itemCount = list.length
-          pagination.pageCount = 1
-          message.warning('外部技能广场不可用，已切换到本地技能')
-          return
-        }
-      } catch (fallbackErr) {
-        console.warn('本地技能降级失败', fallbackErr)
-      }
-    }
     message.error('加载技能列表失败: ' + e.message)
   } finally {
     loading.value = false
@@ -426,8 +421,13 @@ function onSortChange() {
 
 async function showDetail(id) {
   try {
-    const data = await apiGet(`/skills/${id}`)
-    detailModal.data = data
+    // 本地表直查（id 此处已是外部 extId，见 loadSkills 映射）
+    const res = await fetch(`/api/v1/plaza/skills/${id}`, {
+      headers: { Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }
+    })
+    const json = await res.json()
+    if (json.code !== 0) throw new Error(json.message || '查询失败')
+    detailModal.data = { ...json.data, isLiked: false, isFavorited: false }
     detailModal.show = true
   } catch (e) {
     message.error('加载详情失败: ' + e.message)

@@ -2040,6 +2040,40 @@ type PlazaQuestionQuery struct {
 	Resolved string `form:"resolved" json:"resolved"` // "true"/"false"
 }
 
+// PlazaSkill 技能广场技能（定时同步自外部广场的本地缓存表，011 批次）
+type PlazaSkill struct {
+	ID             uint      `json:"id" gorm:"primarykey"`
+	ExtID          uint      `json:"extId" gorm:"uniqueIndex;not null"` // 外部广场的 skill ID
+	DirName        string    `json:"dirName" gorm:"size:100;index"`
+	Name           string    `json:"name" gorm:"size:255;index"`
+	Description    string    `json:"description" gorm:"size:2000"`
+	Summary        string    `json:"summary" gorm:"size:2000"`
+	Tags           string    `json:"tags" gorm:"size:500"`
+	Category       string    `json:"category" gorm:"size:100;index"`
+	Code           string    `json:"code" gorm:"size:100"`
+	AuthorID       uint      `json:"authorId"`
+	AuthorNickname string    `json:"authorNickname" gorm:"size:100"`
+	FileCount      int       `json:"fileCount" gorm:"default:0"`
+	PackageSize    int64     `json:"packageSize" gorm:"default:0"`
+	DownloadsCount int       `json:"downloadsCount" gorm:"default:0"`
+	LikesCount     int       `json:"likesCount" gorm:"default:0"`
+	FavoritesCount int       `json:"favoritesCount" gorm:"default:0"`
+	NeedVip        bool      `json:"needVip" gorm:"default:false"`
+	VipOnly        bool      `json:"vipOnly" gorm:"default:false"`
+	ExtCreatedAt   time.Time `json:"createdAt"`
+	LastSyncedAt   time.Time `json:"lastSyncedAt"`
+}
+
+// PlazaSkillQuery 技能广场查询参数
+type PlazaSkillQuery struct {
+	Page     int    `form:"page" json:"page"`
+	PageSize int    `form:"pageSize" json:"pageSize"`
+	Keyword  string `form:"keyword" json:"keyword"`
+	Category string `form:"category" json:"category"`
+	VipOnly  string `form:"vipOnly" json:"vipOnly"` // "true" 过滤VIP专属
+	Sort     string `form:"sort" json:"sort"`       // latest, hot, downloads, likes
+}
+
 // BKFundFlow 板块资金流向数据
 type BKFundFlow struct {
 	ID        uint      `json:"id" gorm:"primarykey"`

@@ -159,6 +159,11 @@ func (ws *WebServer) initRouter() {
 			protected.POST("/plaza/proxy", handlers.PlazaProxy)
 			// 建立当前用户的广场服务端会话（Token/凭据不出后端，011 批次）
 			protected.POST("/plaza/session", handlers.PlazaSessionHandler)
+			// 技能广场本地缓存（定时同步进库 + 前端直查，011 批次）
+			protected.GET("/plaza/skills", handlers.GetPlazaSkills)
+			protected.GET("/plaza/skills/categories", handlers.GetPlazaSkillCategories)
+			protected.GET("/plaza/skills/:extId", handlers.GetPlazaSkillDetail)
+			protected.POST("/plaza/skills/refresh", handlers.RefreshPlazaSkills)
 
 			protected.GET("/trades", handlers.GetTradeRecords)
 			protected.POST("/trades", handlers.CreateTradeRecord)
@@ -646,6 +651,7 @@ func MigrateAllTables() {
 		&models.BKFundFlow{},
 		&models.ConceptFundFlow{},
 		&models.PlazaPrompt{},
+		&models.PlazaSkill{},
 		&models.PlazaQuestion{},
 		&models.CustomStrategy{},
 		&models.MCPServer{},
