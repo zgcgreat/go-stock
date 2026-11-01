@@ -152,18 +152,16 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/plaza/categories", handlers.GetPlazaCategories)
 			protected.GET("/plaza/questions", handlers.GetPlazaQuestions)
 			protected.GET("/plaza/questions/:extId", handlers.GetPlazaQuestionDetail)
-			protected.POST("/plaza/sync", handlers.SyncPlazaData)
+			// 提示词广场同步为全局变更，已收口 globalAdmin（011 批次隔离加固）
 			protected.GET("/plaza/sync/status", handlers.GetPlazaSyncStatus)
-			protected.POST("/plaza/sync/cron-task", handlers.CreatePlazaSyncCronTask)
 			// 服务端代理外部广场 API（解决 Web 模式混合内容与 CORS 问题）
 			protected.POST("/plaza/proxy", handlers.PlazaProxy)
 			// 建立当前用户的广场服务端会话（Token/凭据不出后端，011 批次）
 			protected.POST("/plaza/session", handlers.PlazaSessionHandler)
-			// 技能广场本地缓存（定时同步进库 + 前端直查，011 批次）
+			// 技能广场本地缓存（定时同步进库 + 前端直查，011 批次；refresh 已收口 globalAdmin）
 			protected.GET("/plaza/skills", handlers.GetPlazaSkills)
 			protected.GET("/plaza/skills/categories", handlers.GetPlazaSkillCategories)
 			protected.GET("/plaza/skills/:extId", handlers.GetPlazaSkillDetail)
-			protected.POST("/plaza/skills/refresh", handlers.RefreshPlazaSkills)
 
 			protected.GET("/trades", handlers.GetTradeRecords)
 			protected.POST("/trades", handlers.CreateTradeRecord)
@@ -186,24 +184,33 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/signals/trades", handlers.GetSignalTradePageHandler)
 			protected.DELETE("/signals/trades", handlers.ClearSignalTradeRecordsHandler)
 			protected.GET("/signals/scan-interval", handlers.GetSignalScanIntervalHandler)
-			protected.PUT("/signals/scan-interval", handlers.SetSignalScanIntervalHandler)
+
+			// 011 批次隔离加固：全局性变更仅管理员（节拍影响全站、扫描器为全局单例、
+			// 通知走服务端 webhook、合约代理为全局出网配置、广场同步为全局数据源）
+			globalAdmin := protected.Group("")
+			globalAdmin.Use(middleware.AdminRequired())
+			{
+				globalAdmin.PUT("/signals/scan-interval", handlers.SetSignalScanIntervalHandler)
+				globalAdmin.POST("/signals/market-scan/start", handlers.StartMarketSignalScanHandler)
+				globalAdmin.POST("/signals/market-scan/stop", handlers.StopMarketSignalScanHandler)
+				globalAdmin.POST("/signals/notify", handlers.NotifySignalHandler)
+				globalAdmin.POST("/contracts/proxy", handlers.SetContractProxyHandler)
+				globalAdmin.POST("/plaza/sync", handlers.SyncPlazaData)
+				globalAdmin.POST("/plaza/sync/cron-task", handlers.CreatePlazaSyncCronTask)
+				globalAdmin.POST("/plaza/skills/refresh", handlers.RefreshPlazaSkills)
+			}
 
 			// 010 同步：全市场信号扫描（进度/命中经 SSE 推送）+ 批量实时行情
-			protected.POST("/signals/market-scan/start", handlers.StartMarketSignalScanHandler)
-			protected.POST("/signals/market-scan/stop", handlers.StopMarketSignalScanHandler)
 			protected.GET("/signals/market-scan/status", handlers.GetMarketSignalScanStatusHandler)
 			protected.GET("/stocks/realtime-quotes", handlers.GetStocksRealtimeQuotesHandler)
 
 			// 004 批3：SSE 事件总线（signalMonitorTick 节拍的 Web 载体）
 			protected.GET("/events/stream", handlers.EventsStreamHandler)
 
-			// 004 批4：信号提醒推送（feishu/dingding 服务端转发；app 渠道由前端 Notification 承担）
-			protected.POST("/signals/notify", handlers.NotifySignalHandler)
-
 			// 005 批5a：合约行情（币安 USDT-M 永续 / Bitget 美股永续）
-			// 桌面端走 app.go 的 Wails 绑定，Web 端在 wails-bridge.js 补 HTTP 回退映射
+			// 桌面端走 app.go 的 Wails 绑定，Web 端在 wails-bridge.js 补 HTTP 回退映射；
+			// 代理设置为全局出网配置，POST 已收口 globalAdmin（011 批次隔离加固）
 			protected.GET("/contracts/proxy", handlers.GetContractProxyHandler)
-			protected.POST("/contracts/proxy", handlers.SetContractProxyHandler)
 			protected.GET("/contracts/binance/symbols", handlers.GetBinanceFuturesSymbolsHandler)
 			protected.GET("/contracts/binance/ticker", handlers.GetBinanceFuturesTickerHandler)
 			protected.GET("/contracts/binance/premium", handlers.GetBinanceFuturesPremiumHandler)
@@ -216,7 +223,19 @@ func (ws *WebServer) initRouter() {
 
 			// 007 同步：OKX（欧易）交易 + 交易所快讯（桌面端走 app_okx.go Wails 绑定）
 			protected.GET("/okx/trading-overview", handlers.GetOKXTradingOverviewHandler)
-			protected.PUT("/okx/leverage", handlers.SetOKXLeverageHandler)
+			protected.GET("/okx/account-config", handlers.GetOKXAccountConfigHandler)
+			protected.GET("/exchange/announcements", handlers.GetExchangeAnnouncementsHandler)
+
+			// 011 批次隔离加固：OKX 交易写操作使用服务端全局凭据，仅管理员可执行
+			//（读行情/持仓对全员开放——持仓本身即公开市场数据的一部分）
+			okxAdmin := protected.Group("")
+			okxAdmin.Use(middleware.AdminRequired())
+			{
+				okxAdmin.PUT("/okx/leverage", handlers.SetOKXLeverageHandler)
+				okxAdmin.POST("/okx/orders", handlers.SubmitOKXOrderHandler)
+				okxAdmin.DELETE("/okx/orders", handlers.RevokeOKXOrderHandler)
+				okxAdmin.POST("/okx/positions/close", handlers.CloseOKXPositionHandler)
+			}
 			protected.GET("/okx/candles", handlers.GetOKXCandleListHandler)
 			protected.GET("/okx/tickers", handlers.GetOKXTickersHandler)
 			protected.GET("/okx/instruments", handlers.GetOkxInstrumentsHandler)
@@ -228,11 +247,7 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/okx/orders/open", handlers.GetOKXOpenOrdersHandler)
 			protected.GET("/okx/orders/history", handlers.GetOKXHistoryOrdersHandler)
 			protected.GET("/okx/fills", handlers.GetOKXFillsHistoryHandler)
-			protected.POST("/okx/orders", handlers.SubmitOKXOrderHandler)
-			protected.DELETE("/okx/orders", handlers.RevokeOKXOrderHandler)
-			protected.POST("/okx/positions/close", handlers.CloseOKXPositionHandler)
-			protected.GET("/okx/account-config", handlers.GetOKXAccountConfigHandler)
-			protected.GET("/exchange/announcements", handlers.GetExchangeAnnouncementsHandler)
+			// OKX 交易写操作已收口 okxAdmin（011 批次隔离加固）
 
 			protected.GET("/settings", handlers.GetUserSettings)
 			protected.POST("/settings", handlers.SetUserSetting)
