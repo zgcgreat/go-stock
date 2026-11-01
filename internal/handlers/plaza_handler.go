@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -434,7 +435,7 @@ func PlazaProxy(c *gin.Context) {
 	// 已发出但未收到响应的仅幂等方法（GET/DELETE）重试，避免评论类 POST 被重复提交；
 	// 已收到响应的（含 4xx/5xx）原样透传不重试。
 	client := resty.New()
-	client.SetTimeout(30 * time.Second)
+	client.SetTimeout(12 * time.Second) // 单次尝试上限；线路抖动时靠重试恢复，总时长不拖过 ~30s
 	// resty v2 无 SetTLSHandshakeTimeout：克隆默认 transport 单独调握手超时（默认 10s）
 	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
 		cp := tr.Clone()
@@ -479,11 +480,23 @@ func PlazaProxy(c *gin.Context) {
 	}
 
 	resp, err := request.Execute(method, target)
+	// 统一 200 信封：外部服务的成败只以业务码表达，绝不透传 HTTP 状态——
+	// 透传外部 401 会被前端 axios 拦截器误判为「本站登录失效」，踢出整个 Web 会话（2026-11-01 实测）
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"code": 1, "message": "广场服务请求失败: " + err.Error()})
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "广场服务请求失败: " + err.Error()})
 		return
 	}
-	c.Data(resp.StatusCode(), "application/json; charset=utf-8", resp.Body())
+	var probe map[string]any
+	if jsonErr := json.Unmarshal(resp.Body(), &probe); jsonErr != nil || probe == nil {
+		// 外部返回非 JSON（反代错误页/HTML 等）：包装成业务错误
+		msg := strings.TrimSpace(string(resp.Body()))
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": fmt.Sprintf("广场服务返回异常 (HTTP %d): %s", resp.StatusCode(), msg)})
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", resp.Body())
 }
 
 // parseIntWithDefault 安全解析整数
