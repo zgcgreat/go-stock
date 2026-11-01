@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -57,17 +58,29 @@ func plazaSessionGet(user *models.User) (*plazaSession, error) {
 	var lastErr error
 	for _, base := range data.PromptPlazaApiBases("") {
 		svc := data.NewPlazaSyncService(base)
-		loginErr := svc.Login(username, password)
-		if loginErr != nil {
-			// 账号不存在 → 注册一次
-			if regErr := svc.Register(username, password, user.Username); regErr != nil {
-				lastErr = regErr
-				continue
+		// 线路抖动下首连可能停顿失败（拨号 5s 快速失败），重试 3 次；注册仅在首次尝试
+		// 失败后补一发（覆盖「账号不存在」），已有账号的注册报错视为正常路径
+		var token string
+		for attempt := 0; attempt < 3 && token == ""; attempt++ {
+			if attempt > 0 {
+				time.Sleep(time.Duration(400*attempt) * time.Millisecond)
+			}
+			if err := svc.Login(username, password); err == nil {
+				token = svc.Token()
+				break
+			} else {
+				lastErr = err
+			}
+			if attempt == 0 {
+				if err := svc.Register(username, password, user.Username); err == nil {
+					token = svc.Token()
+					break
+				} else {
+					lastErr = err
+				}
 			}
 		}
-		token := svc.Token()
 		if token == "" {
-			lastErr = fmt.Errorf("外部广场未返回 Token")
 			continue
 		}
 		s := &plazaSession{Token: token, Base: base}

@@ -8,6 +8,7 @@ import (
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,9 +26,14 @@ func NewPlazaSyncService(apiBase string) *PlazaSyncService {
 	if apiBase == "" {
 		apiBase = "http://go-stock.sparkmemory.top:1918/api"
 	}
+	// 广场线路实测存在「空闲后首个连接长时间停顿（connectex 直到 OS 级 ~21s 超时），重试毫秒级成功」
+	// 的抖动（2026-11-01）：拨号超时压到 5s 快速失败，配合调用方的重试把停顿代价从 21s 降到 ~5s。
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSHandshakeTimeout = 8 * time.Second
+	transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
 	return &PlazaSyncService{
 		apiBase: apiBase,
-		client:  &http.Client{Timeout: 30 * time.Second},
+		client:  &http.Client{Timeout: 20 * time.Second, Transport: transport},
 	}
 }
 
