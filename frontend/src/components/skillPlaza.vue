@@ -181,7 +181,16 @@ async function apiGet(path, params = {}) {
   Object.entries(params).forEach(([k, v]) => {
     if (v !== null && v !== undefined && v !== '') filtered[k] = String(v)
   })
-  const resp = await PromptPlazaRequest('GET', resolvedApiBase(), path, filtered, '', token.value)
+  let resp = await PromptPlazaRequest('GET', resolvedApiBase(), path, filtered, '', token.value)
+  // Web 自愈：外部返回 401（挂载时自动登录恰逢外部抖动失败 / token 过期）
+  // → 重新派生登录拿 Token 再重试一次（仅 GET 幂等请求）
+  if (isWebMode.value && resp.code !== 0 && /401|请先登录/.test(resp.message || '')) {
+    webTokenInitialized.value = false
+    await initWebToken()
+    if (token.value) {
+      resp = await PromptPlazaRequest('GET', resolvedApiBase(), path, filtered, '', token.value)
+    }
+  }
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }

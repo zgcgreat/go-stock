@@ -200,7 +200,16 @@ async function plazaRequest(method, path, params, bodyJson) {
   // 走 Go 后端同源代理（/plaza/proxy），浏览器不再直连外部 API——
   // 自建反代未配 CORS 时浏览器直连会被预检直接拦截（2026-10-31 事故）；
   // 与 skillPlaza/promptTemplateList 及上游 promptPlaza.vue 同机制
-  const resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+  let resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+  // Web 自愈：外部 401（挂载时自动登录恰逢外部抖动失败 / token 过期）
+  // → 重新派生登录拿 Token 再重试一次（与 skillPlaza 同款，2026-11-01）
+  if (isWebMode.value && resp.code !== 0 && /401|请先登录/.test(resp.message || '')) {
+    webTokenInitialized.value = false
+    await initWebToken()
+    if (token.value) {
+      resp = await PromptPlazaRequest(method, resolvedApiBase(), path, params || {}, bodyJson || '', token.value)
+    }
+  }
   if (resp.code !== 0) {
     throw new Error(resp.message || '请求失败')
   }
