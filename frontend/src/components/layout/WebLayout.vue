@@ -99,6 +99,7 @@ import {
   AnalyticsOutline,
   GlobeOutline,
   HardwareChipOutline,
+  StorefrontOutline,
 } from '@vicons/ionicons5'
 import { Robot } from '@vicons/fa'
 import { useResponsive } from '../../composables/useResponsive'
@@ -261,6 +262,7 @@ const mainTabs = [
   { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' } },
   { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' } },
   { key: 'skillManager', label: '技能', icon: HardwareChipOutline, route: { name: 'skillManager' }, adminOnly: true },
+  { key: 'skillsPlaza', label: '技能广场', icon: StorefrontOutline, route: { name: 'skillsPlaza' } },
   { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' } },
   { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true },
 ]
