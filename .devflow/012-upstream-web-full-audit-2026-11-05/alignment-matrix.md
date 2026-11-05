@@ -313,6 +313,8 @@ frontend/src/services/wails-bridge.js → export function Xxx(...) { Web 分支 
 | `settings.vue` 飞书应用机器人整块 | 10 表单项 + 3 按钮 | 需确认 Web 后端是否保留 `feishuBot*` 接口；判定是上游演进还是 Web 多配置刻意偏离 |
 | `ai-config-manager` 自定义 Header / CodeBuddy 预置 / 模型类型 | 1 组表单 | 与 Web `openAI.aiConfigs` 数组结构适配 |
 | 历史数据清理定时 + 监控类 4 项 + 股票基础数据定时刷新 | 中 | 把 `cleanHistoricalData()` 从桌面根包下沉到 `backend/data` 共享函数；删除型操作需独立评审 |
+| **「市场快讯」顶部 `AnalyzeMartket.vue` 两代分叉（012 漏登记，2026-11-05 复核补入）** | ✅ **012b 已闭环（方案 A 增量叠加）** | 上游独有 8 项（股指跑马灯 / 市场情绪条 / A股四大指数 / 日期历史回看 / 指数分时+板块锚点 / 融资融券趋势 / 三图全屏 / 韩国市场三卡）已全部落地为 `MarketOverview.vue` 并叠加在 Web 原组件顶部；Web 独有 7 项异动模块零改动保留；上游新增 9 个 API 中 7 个（`GetIndexQuotes`/`GetIndexTline`/`GetSectorAnchors`/`GetMarketEmotion`/`GetGlobalIndexTrend`/`GetKoreaDayKLine`/`RzrqTrend`）已补齐 handler→路由→bridge 三层并实机验证返回真实数据。**禁止回退为整取上游**（会丢 Web 7 项）。逐项证据与实机截图见 `market-newsflash-diff.md` §9 |
+| 快讯数据链路 3 项（60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播） | 小 | ⏳ **仍未闭环（方案 A 不含）**，转 013 批次：上游 `app.go:3374` 节流与 `app.go:960-995` 三任务在 Web `web_handler.go:47` / `scheduler.go:261` 未同步；后两项会新增后台外网请求频次（与桌面端一致），需用户确认后再动 |
 
 ### 7.4 刻意不适用（不计缺口）
 
