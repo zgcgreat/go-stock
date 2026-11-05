@@ -2,6 +2,7 @@ package webserver
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -58,9 +59,13 @@ func (s *Scheduler) Start() {
 	go s.runBKFundFlowTask()
 	go s.runConceptFundFlowTask()
 	go s.runHotWordsTask()
+	go s.runPolicyNewsTask()
 
 	// 007 同步：OKX 持仓止盈止损监控守护（幂等；开关/阈值在设置页，关闭时循环空转）
 	data.StartOKXTPSLMonitor()
+
+	// [012] 补齐上游桌面端默认定时任务种子（仅新库，老库零行为变化）
+	s.seedDefaultCronTasks()
 
 	// 启动用户自定义定时任务调度器
 	s.initCronTasks()
@@ -283,6 +288,113 @@ func (s *Scheduler) fetchHotWords() {
 	newsApi.TelegraphList(30)
 	newsApi.GetSinaNews(30)
 	logger.SugaredLogger.Debugf("[Scheduler] 热词采集成功")
+}
+
+// [012] runPolicyNewsTask 政策新闻定时入库（上游桌面端 app.go @every 5m 的 Web 等价实现）。
+// GetAllDeptPolicyNews 内部按 URL 去重持久化并带 5 分钟缓存，5 分钟节拍与之匹配。
+func (s *Scheduler) runPolicyNewsTask() {
+	s.fetchPolicyNews()
+
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stopChan:
+			log.Println("[Scheduler] 政策新闻采集任务已停止")
+			return
+		case <-ticker.C:
+			s.fetchPolicyNews()
+		}
+	}
+}
+
+func (s *Scheduler) fetchPolicyNews() {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.SugaredLogger.Errorf("[Scheduler] 获取政策新闻失败: %v", r)
+		}
+	}()
+
+	news := data.NewPolicyNewsApi().GetAllDeptPolicyNews(100)
+	if news == nil {
+		return
+	}
+	logger.SugaredLogger.Debugf("[Scheduler] 政策新闻采集成功，%d 条", len(*news))
+}
+
+// [012] seedDefaultCronTasks 补建上游桌面端 InitCronTasks 的默认任务。
+// 保守策略：cron_tasks 表非空（既有部署）时整体跳过，避免突然新增 AI 调用类任务；
+// 仅新库首次启动时创建，口径与桌面端一致（1 异动保存 + 复盘 + 盘前 + 5 个持有期回测）。
+func (s *Scheduler) seedDefaultCronTasks() {
+	var count int64
+	if err := db.Dao.Model(&models.CronTask{}).Count(&count).Error; err != nil {
+		logger.SugaredLogger.Errorf("[Scheduler] 检查默认定时任务失败: %v", err)
+		return
+	}
+	if count > 0 {
+		return
+	}
+
+	type seedTask struct {
+		name, cronExpr, taskType, params, description string
+	}
+	seeds := []seedTask{
+		{
+			name:        "异动数据保存",
+			cronExpr:    "0 */1 * * * *",
+			taskType:    "stock_change_save",
+			description: "每分钟自动保存A股异动数据（火箭发射、快速反弹、大笔买入、封涨停板等），交易时间外自动跳过",
+		},
+		{
+			name:        "每日复盘",
+			cronExpr:    "0 0 18 * * 1-5",
+			taskType:    "daily_review",
+			params:      `{"aiConfigId":0,"sysPromptId":0,"thinking":false,"agentMode":"","includeLhb":true,"pushFeishu":false,"pushDingDing":false}`,
+			description: "收盘后自动生成当日复盘报告（市场统计+交易记录+龙虎榜），aiConfigId=0 时使用第一个AI配置",
+		},
+		{
+			name:        "盘前策略",
+			cronExpr:    "0 0 9 * * 1-5",
+			taskType:    "morning_strategy",
+			params:      `{"aiConfigId":0,"sysPromptId":0,"thinking":false,"agentMode":"","pushFeishu":false,"pushDingDing":false}`,
+			description: "盘前自动生成当日策略（基于昨日复盘+隔夜外围+龙虎榜+自选股）",
+		},
+	}
+
+	// 推荐回测按 3/5/10/20/30 交易日错开 10 分钟，避免回测串行锁让后到的任务被跳过。
+	periods := []int{3, 5, 10, 20, 30}
+	cronExprs := []string{"0 30 18 * * 1-5", "0 40 18 * * 1-5", "0 50 18 * * 1-5", "0 0 19 * * 1-5", "0 10 19 * * 1-5"}
+	for i, days := range periods {
+		seeds = append(seeds, seedTask{
+			name:        fmt.Sprintf("推荐回测(%d日)", days),
+			cronExpr:    cronExprs[i],
+			taskType:    "recommend_backtest",
+			params:      fmt.Sprintf(`{"periodDays":%d}`, days),
+			description: fmt.Sprintf("收盘后自动核算 AI 历史推荐在推荐日之后 %d 个交易日的持有期收益及相对沪深300超额收益", days),
+		})
+	}
+
+	cronApi := agent.NewCronTaskApi()
+	for _, it := range seeds {
+		if cronApi.ExistsByName(it.name) {
+			continue
+		}
+		task := &models.CronTask{
+			Name:        it.name,
+			CronExpr:    it.cronExpr,
+			TaskType:    it.taskType,
+			Params:      it.params,
+			Enable:      true,
+			Status:      "active",
+			Description: it.description,
+		}
+		if err := cronApi.Create(task); err != nil {
+			logger.SugaredLogger.Errorf("[Scheduler] 创建默认定时任务失败：%v (%s)", err, it.name)
+			continue
+		}
+		logger.SugaredLogger.Infof("[Scheduler] 已创建默认定时任务：%s", it.name)
+	}
 }
 
 // initStockDataIfEmpty 检查股票基础数据是否为空，若为空则触发初始化（一次性）
