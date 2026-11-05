@@ -160,6 +160,47 @@ Phase 6 的三层对抗审查用**互不重叠的视角**重新扫一遍，结�
 
 ---
 
+## 5.1 Acceptance Auditor 层补充发现与闭环（第二轮）
+
+> 本节由第三层审查员（Acceptance Auditor）在独立审计中追加产出，
+> 详见同目录 `_review-acceptance.md`。该层以 **28 条 AC 逐条比对**为口径，
+> 与前两层的「找缺陷」视角互补 —— 前两层以代码路径为起点，
+> 这一层以**验收标准**为起点，能发现「实现存在但不满足 AC 字面要求」的缺口。
+
+### 5.1.1 AC 覆盖结论
+
+| 结论 | 数量 | AC 编号 |
+|---|---|---|
+| ✅ 通过 | 22 | 1,2,3,4,5,6,7,9,10,11,12,14,15,18,19,21,22,23,24,25,26,27 |
+| ⚠️ 部分实现 | 6 | 8,13,16,17,20,28 |
+| ❌ 未实现 | 0 | — |
+
+### 5.1.2 缺口清单与闭环状态
+
+| 编号 | AC | 级别 | 缺口 | 修复 | 验证 |
+|---|---|---|---|---|---|
+| **GAP-01** | AC-13 | P1 | `internal/handlers/stock_follow_handler.go:209,247` 用 `db.Dao.Model(&follow).Updates()`，而 `FollowedStock` **无主键字段** → GORM 报 "WHERE conditions required"，error 被丢弃仍返回 200 → **用户设成本价/报警位静默失效** | **F30**：改为显式 `Where("stock_code = ? AND user_id = ?")` 定位，并把 error 回传 | 浏览器实机验证成本价写入生效 |
+| **GAP-02** | AC-17 | P1 | `backend/agent/tools/data_tools_wrapper.go:2150,2233` 的 `GetDailyOperationPlanByID(planID)` 未透传 userID → 实测可读到他人计划全文 | **F27**：Agent 工具链两处 + `backend/data/tool_daily_operation_plan.go:412,509` 老 SSE 工具链两处，全部补归属 | 临时测试：user_id=1 读不到 user_id=2 的计划；本人可读；桌面端不传不过滤 |
+| **GAP-03** | AC-16/22 | P1 | 迁移/级联清理硬编码 `sqlite_master` / `pragma_table_info` → MySQL 上失效 | **不修（降级为可移植性待办）**：本项目数据库经代码级追链确认为 **SQLite 单文件**（`backend/db/db.go:96` 驱动写死 sqlite、go.mod 无 mysql driver、迁移含 SQLite 私有语法），无任何 MySQL 路径。跨引擎支持是独立工作项 | 记录在案，不阻塞本批次 |
+| **GAP-04** | AC-8 | P1 | `backend/agent/cron_task_api.go` 的 Create/Update 未做 SSRF 校验（只在执行期拦）→ 内网地址可入库 | **F28**：新增 `ValidateCronTaskApiBase(paramsJSON)`，创建/更新期即校验；执行期原校验**保留**（双保险） | 黑盒 IV-09 通过；负向验证内网地址入库被拒 |
+| **GAP-05** | AC-20 | P1 | `promptPlaza.vue` / `promptQa.vue` / `promptTemplateList.vue` 用**未命名空间化的全局键**存提示词广场账号、**明文密码**与会话 Token → 同浏览器切换账号读到上一个人的凭据（同库 `skillPlaza.vue` 已改，这三处遗漏） | **F32**：三处全部改用 `auth.js` 的 `scopedKey()`；`clearUserNamespace` 按前缀扫描，登出自动纳入清理 | 升级后的 IV-17 全量扫描通过；负向验证去掉 scopedKey 即 FAIL |
+| **GAP-06** | AC-28 | P2 | 文件型存储无迁移脚本与归属清单（旧文件不会被自动归入用户目录） | **降级为文档待办** | 记录在案 |
+| **GAP-07** | — | P2 | `tool_isolation_guard_test.go` 的 `toolBlock` 用 `strings.Index(src, "\"ToolName\"")` 定位，会先命中**描述字符串**里的工具名 → 块边界错位 → 断言被**静默跳过**（守卫显示 PASS，实则什么都没查） | **F31**：改为定位「构造器调用点之后的注册行」（`\n\t\t"ToolName",`），不再依赖任意引号位置 | **负向验证**：把 `GetFollowedStocks` 的 `uid := agentUserID(ctx)` 改成 `uint(0)` → 测试 **FAIL** 并精确指出工具名；恢复后 PASS |
+| **GAP-08** | AC-20 | P2 | IV-17 是「4 处文件抽样」的静态字符串检查，不满足 AC 要求的浏览器存储快照比对 | **F32 升级**：IV-17 改为**全量扫描** `frontend/src` 所有 localStorage 调用，敏感词根键（token/username/password/secret/apikey）必须走 `scopedKey()`/`sk()`；全局键（token/user_info）走白名单。**纯 UI 偏好键**（koreaChartsVisible / SIDEBAR_COLLAPSED_KEY）不含私有数据，允许共享 | 负向验证：去掉 `promptQa.vue` 的 scopedKey → IV-17 **FAIL**；恢复后 24/24 PASS |
+
+### 5.1.3 修复后回归（第二轮闭环）
+
+| 验证项 | 结果 |
+|---|---|
+| 黑盒 `tools/isolation-verify` | **24/24 PASS**（含升级后的 IV-17 全量扫描） |
+| 静态检查 `static_checks.sh` | STATIC-01~05 全部通过 |
+| `go build ./backend/... ./internal/... ./web/ ./tools/isolation-verify/` | 通过 |
+| `go vet`（agent/data/handlers/middleware） | 通过 |
+| `go test ./backend/agent/tools/` | ok（含负向验证后恢复确认） |
+| 前端 `vite build` | 通过，产物已交换到 `frontend/dist` |
+
+---
+
 ## 6. 审查门禁结论
 
 | 门禁 | 要求 | 实际 | 结论 |

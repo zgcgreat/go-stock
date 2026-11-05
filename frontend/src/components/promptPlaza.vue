@@ -7,6 +7,7 @@ import 'md-editor-v3/lib/preview.css'
 import 'md-editor-v3/lib/style.css'
 import {useIsWebMode} from '../composables/useResponsive'
 import Auth from '../utils/auth'
+import { scopedKey } from '../utils/auth.js'
 import {GetEffectiveSponsorVip as GetEffectiveSponsorVipBridge, AddPromptTemplate as AddPromptTemplateBridge, GetConfig as GetConfigBridge} from '../services/wails-bridge.js'
 
 const {isWebMode} = useIsWebMode()
@@ -20,7 +21,7 @@ const apiBase = ref('') // 由后端配置下发，不写死域名（上游 3a92
 const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 const localApiBase = ref('/api/v1/plaza') // Web 模式下本地 API
 // Web 端改服务端会话制（011 批次），不读本地 Token；桌面端仍用 localStorage token
-const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
+const token = ref(isWebMode.value ? '' : (localStorage.getItem(scopedKey('promptPlazaToken')) || ''))
 const currentUser = ref(null)
 const categories = ref([])
 const activeCategory = ref(null)
@@ -51,8 +52,8 @@ const detailModal = reactive({
 const loginModal = reactive({
   show: false,
   tab: 'login',
-  username: localStorage.getItem('promptPlazaUsername') || '',
-  password: localStorage.getItem('promptPlazaPassword') || '',
+  username: localStorage.getItem(scopedKey('promptPlazaUsername')) || '',
+  password: localStorage.getItem(scopedKey('promptPlazaPassword')) || '',
   nickname: ''
 })
 
@@ -120,9 +121,9 @@ async function initWebToken() {
   if (webTokenInitialized.value) return
   webTokenInitialized.value = true
 
-  localStorage.removeItem('promptPlazaToken')
-  localStorage.removeItem('promptPlazaUsername')
-  localStorage.removeItem('promptPlazaPassword')
+  localStorage.removeItem(scopedKey('promptPlazaToken'))
+  localStorage.removeItem(scopedKey('promptPlazaUsername'))
+  localStorage.removeItem(scopedKey('promptPlazaPassword'))
 
   const res = await PlazaSession()
   if (res.code === 0) {
@@ -325,7 +326,7 @@ async function fetchCurrentUser() {
     checkDeviceLimit()
   } catch (e) {
     token.value = ''
-    localStorage.removeItem('promptPlazaToken')
+    localStorage.removeItem(scopedKey('promptPlazaToken'))
     currentUser.value = null
   }
 }
@@ -456,9 +457,9 @@ async function handleLogin() {
       password: loginModal.password
     })
     token.value = data.token
-    localStorage.setItem('promptPlazaToken', data.token)
-    localStorage.setItem('promptPlazaUsername', loginModal.username)
-    localStorage.setItem('promptPlazaPassword', loginModal.password)
+    localStorage.setItem(scopedKey('promptPlazaToken'), data.token)
+    localStorage.setItem(scopedKey('promptPlazaUsername'), loginModal.username)
+    localStorage.setItem(scopedKey('promptPlazaPassword'), loginModal.password)
     currentUser.value = data.user
     loginModal.show = false
     vipRequireLogin.value = false
@@ -479,9 +480,9 @@ async function handleRegister() {
       nickname: loginModal.nickname
     })
     token.value = data.token
-    localStorage.setItem('promptPlazaToken', data.token)
-    localStorage.setItem('promptPlazaUsername', loginModal.username)
-    localStorage.setItem('promptPlazaPassword', loginModal.password)
+    localStorage.setItem(scopedKey('promptPlazaToken'), data.token)
+    localStorage.setItem(scopedKey('promptPlazaUsername'), loginModal.username)
+    localStorage.setItem(scopedKey('promptPlazaPassword'), loginModal.password)
     currentUser.value = data.user
     loginModal.show = false
     vipRequireLogin.value = false
@@ -505,7 +506,7 @@ function handleLogout() {
     negativeText: '取消',
     onPositiveClick: () => {
       token.value = ''
-      localStorage.removeItem('promptPlazaToken')
+      localStorage.removeItem(scopedKey('promptPlazaToken'))
       currentUser.value = null
       message.success('已退出登录')
       loadPrompts()

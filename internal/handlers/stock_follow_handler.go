@@ -206,7 +206,7 @@ func SetCostPriceAndVolume(c *gin.Context) {
 		return
 	}
 
-	// 014 批次 F21（GAP-01）：FollowedStock **没有主键字段**（只有 user_id + stock_code
+	// 014 批次 F30（GAP-01）：FollowedStock **没有主键字段**（只有 user_id + stock_code
 	// 两个索引列），GORM 在 `Model(&follow)` 且未带任何 Where 条件时会拒绝执行 ——
 	// 报 "WHERE conditions required"。此前此处**丢弃了 error**，接口仍返回 200，
 	// 但成本价/持仓量从未落库（用户表现为"设了没反应"）。
@@ -259,7 +259,20 @@ func SetAlarmChangePercent(c *gin.Context) {
 		return
 	}
 
-	db.Dao.Model(&follow).Update("alarm_change_percent", alarmReq.AlarmChangePercent)
+	// 014 批次 F30（GAP-01）：与上面的成本价写入同源问题 ——
+	// `Model(&follow).Update(...)` 在 FollowedStock **没有主键字段** 时
+	// 会被 GORM 拒绝（"WHERE conditions required"），且此前 error 被丢弃，
+	// 接口返回 200 但报警位从未落库（实机复现：设 3.5 读回仍是 0）。
+	// 改为显式 Where 定位 + 回传 error。
+	if err := db.Dao.Model(&data.FollowedStock{}).
+		Where("stock_code = ? AND user_id = ?", alarmReq.StockCode, userID).
+		Update("alarm_change_percent", alarmReq.AlarmChangePercent).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "Failed to update alarm setting",
+			"message": "更新报警设置失败",
+		})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,

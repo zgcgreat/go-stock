@@ -6,6 +6,7 @@ import {MdPreview} from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import {useIsWebMode} from '../composables/useResponsive'
 import Auth from '../utils/auth'
+import { scopedKey } from '../utils/auth.js'
 
 const {isWebMode} = useIsWebMode()
 
@@ -18,7 +19,7 @@ const apiBase = ref('') // 由后端配置下发，不写死域名（上游 3a92
 const resolvedApiBase = () => apiBase.value || 'https://proxy.sparkmemory.top/api'
 const localApiBase = ref('/api/v1/plaza') // Web 模式下本地 API
 // Web 端改服务端会话制（011 批次），不读本地 Token；桌面端仍用 localStorage token
-const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
+const token = ref(isWebMode.value ? '' : (localStorage.getItem(scopedKey('promptPlazaToken')) || ''))
 const currentUser = ref(null)
 const keyword = ref('')
 const resolvedFilter = ref('')
@@ -130,7 +131,7 @@ async function fetchCurrentUser() {
     currentUser.value = data
   } catch (e) {
     token.value = ''
-    localStorage.removeItem('promptPlazaToken')
+    localStorage.removeItem(scopedKey('promptPlazaToken'))
     currentUser.value = null
   }
 }

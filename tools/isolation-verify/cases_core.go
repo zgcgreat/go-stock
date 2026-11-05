@@ -8,10 +8,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -457,7 +459,12 @@ func iv09(e *env) (string, error) {
 	if err := db.Dao.Exec("DELETE FROM cron_tasks WHERE name = ?", "iv-user-owned").Error; err != nil {
 		return "", err
 	}
-	paramsJSON, _ := json.Marshal(map[string]any{"apiBase": "https://plaza.example.invalid", "username": "u", "password": "p"})
+	// 014 批次 F28（GAP-04 / AC-8）：定时任务创建期已加 apiBase 的 SSRF 校验，
+	// 占位地址必须能通过该校验，否则任务根本建不出来、归属无从断言。
+	// 这里用 RFC 5737 文档保留网段 192.0.2.0/24（TEST-NET-1）：公网 IP 字面量，
+	// 不走 DNS（无需网络即可判定），且按定义不可路由。
+	// 注意：本用例断言的是「落库带归属用户」，apiBase 只是让任务类型合法的必要字段。
+	paramsJSON, _ := json.Marshal(map[string]any{"apiBase": "https://192.0.2.1/api", "username": "u", "password": "p"})
 	payload := map[string]any{
 		"name":     "iv-user-owned",
 		"cronExpr": "0 0 1 1 *",
@@ -931,7 +938,89 @@ func iv17(e *env) (string, error) {
 	if len(notScoped) > 0 {
 		return "", fmt.Errorf("以下缓存点未使用用户命名空间: %v", notScoped)
 	}
-	return "auth.js 提供 forUser/clearUserNamespace/currentUserId；4 处关键业务缓存均已走 scopedKey 命名空间", nil
+
+	// 014 批次 F32（GAP-08 / GAP-05）：把「关键缓存点抽样」升级为
+	// **全量扫描前端所有 localStorage 键**，凡含用户私有数据者必须走命名空间。
+	//
+	// 背景：GAP-05 实测发现 promptPlaza.vue / promptQa.vue / promptTemplateList.vue
+	// 用未命名空间化的全局键存放**提示词广场账号 + 明文密码 + 会话 Token**，
+	// 同浏览器切换账号会读到上一个人的凭据 —— 而原先 IV-17 只抽查 4 个文件，
+	// 完全没覆盖到这三个文件。
+	//
+	// 判据：
+	//   ① 字面量键（非 scopedKey/sk 包裹）若命中敏感词根（token/username/password/
+	//      secret/key 等）→ 判为未隔离，直接 FAIL；
+	//   ② 敏感词根的键必须以 scopedKey( 或 sk( 形式出现。
+	// 纯 UI 偏好键（如 koreaChartsVisible / SIDEBAR_COLLAPSED_KEY）不含私有数据，
+	// 不在判据内，允许共享。
+	sensitiveKeyRoots := []string{"token", "username", "password", "secret", "apikey", "api_key"}
+	// 全局键白名单：这些键**故意跨用户共享**，命名空间化反而会破坏功能。
+	//   token      —— 会话令牌，多标签页共享同一登录态（auth.js 明确设计）
+	//   user_info  —— 当前用户信息，由 auth.js 统一读写
+	//   其余前缀   —— auth.js 的跨标签页登出广播键
+	globalKeyAllowlist := map[string]bool{
+		"token":     true,
+		"user_info": true,
+	}
+	violations, scanned := []string{}, 0
+	err = filepath.WalkDir(filepath.Join("frontend", "src"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "node_modules" || d.Name() == "wailsjs" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".vue") && !strings.HasSuffix(path, ".js") && !strings.HasSuffix(path, ".ts") {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		text := string(content)
+		rel := path
+		// 抓取 localStorage.xxx('...' 字面量键（不含 scopedKey/sk 包裹的）
+		re := regexp.MustCompile(`localStorage\.(?:getItem|setItem|removeItem)\(\s*['"]([A-Za-z0-9_\-]+)['"]`)
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			scanned++
+			key := m[1]
+			lower := strings.ToLower(key)
+			if globalKeyAllowlist[lower] {
+				continue
+			}
+			hit := false
+			for _, root := range sensitiveKeyRoots {
+				if strings.Contains(lower, root) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				continue
+			}
+			// 命中敏感词根：检查该调用点是否被 scopedKey/sk 包裹
+			if strings.Contains(text, "scopedKey('"+key+"')") || strings.Contains(text, "scopedKey(\""+key+"\")") {
+				continue
+			}
+			if strings.Contains(text, "sk('"+key+"')") || strings.Contains(text, "sk(\""+key+"\")") {
+				continue
+			}
+			violations = append(violations, fmt.Sprintf("%s: %s", rel, key))
+		}
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("扫描 frontend/src 失败: %w", err)
+	}
+	if len(violations) > 0 {
+		return "", fmt.Errorf("以下敏感 localStorage 键未按用户命名空间化: %v", violations)
+	}
+
+	return fmt.Sprintf("auth.js 提供 forUser/clearUserNamespace/currentUserId；4 处关键业务缓存均已走 scopedKey 命名空间；"+
+		"全量扫描 frontend/src 共 %d 处 localStorage 调用，敏感词根键均已命名空间化", scanned), nil
 }
 
 // ---------------------------------------------------------------------------

@@ -55,24 +55,47 @@ func readToolSource(t *testing.T) string {
 
 // toolBlock 提取某个工具定义的源码块：从 `tools = append(tools, NewDataToolWrapper...`
 // 开始，到对应的 `))` 结束（即下一个工具注册之前）。
+//
+// 014 批次 F31（GAP-07）：原实现用 `strings.Index(src, "\"ToolName\"")` 定位工具名，
+// 而工具的**描述字符串里也常含工具名**（如 "GetFollowedStocks" 的描述提到本工具名），
+// 导致 `idx` 命中的是描述而非注册行 → 块边界错位 → 后续对块的断言被**静默跳过**
+// （守卫显示 PASS，实则什么都没检查）。这正是 GAP-02 能在守卫全绿的情况下漏网的原因。
+//
+// 修法：定位「注册行」而不是「任意引号包裹的名字」——
+// 必须形如 `NewDataToolWrapper...(` 之后紧跟换行 + 制表符 + 引号 + 工具名 + 引号 + 逗号。
 func toolBlock(src, toolName string) (string, int, bool) {
-	// 定位工具名的位置：形如 \t\t"ToolName",
-	idx := strings.Index(src, "\""+toolName+"\"")
-	if idx < 0 {
-		return "", 0, false
+	// 逐个查找构造器调用点，在其后的紧邻位置匹配工具名注册行
+	const ctor = "tools = append(tools, NewDataToolWrapper"
+	searchFrom := 0
+	for {
+		ctorIdx := strings.Index(src[searchFrom:], ctor)
+		if ctorIdx < 0 {
+			return "", 0, false
+		}
+		ctorIdx += searchFrom
+		// 从构造器调用点往后找该工具名的**注册行**
+		// 形如：\n\t\t"ToolName",
+		regPat := "\n\t\t\"" + toolName + "\","
+		rel := strings.Index(src[ctorIdx:], regPat)
+		if rel < 0 {
+			// 该构造器不是目标工具，继续往后找下一个构造器
+			searchFrom = ctorIdx + len(ctor)
+			continue
+		}
+		idx := ctorIdx + rel
+		// 往前找最近的 tools = append( —— 即本工具所属的注册块起点
+		start := strings.LastIndex(src[:idx], ctor)
+		if start < 0 {
+			return "", 0, false
+		}
+		// 往后找下一个工具注册作为块尾
+		next := strings.Index(src[idx:], ctor)
+		end := len(src)
+		if next > 0 {
+			end = idx + next
+		}
+		return src[start:end], start, true
 	}
-	// 往前找最近的 tools = append(
-	start := strings.LastIndex(src[:idx], "tools = append(tools, NewDataToolWrapper")
-	if start < 0 {
-		return "", 0, false
-	}
-	// 往后找下一个工具注册作为块尾
-	next := strings.Index(src[idx:], "tools = append(tools, NewDataToolWrapper")
-	end := len(src)
-	if next > 0 {
-		end = idx + next
-	}
-	return src[start:end], start, true
 }
 
 // TestPrivateDataToolsMustUseCtxConstructor 断言：涉及用户私有数据的工具

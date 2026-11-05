@@ -10,6 +10,7 @@ import {
   PromptPlazaRequest
 } from "../../wailsjs/go/main/App";
 import { EventsEmit } from "../../wailsjs/runtime";
+import { scopedKey } from "../utils/auth.js";
 import {NButton, NInput, NTag, NText, NSwitch, useMessage, useNotification,useDialog, NModal, NCard, NForm, NFormItem, NSpace, NPopover, NTable, NTooltip, NStatistic, NGrid, NGridItem, NDivider, NGradientText, NAlert, NSelect} from "naive-ui";
 import * as echarts from 'echarts';
 import { MdEditor, MdPreview } from 'md-editor-v3'
@@ -312,7 +313,7 @@ function deletePromptTemplate(id) {
 }
 
 async function checkUserIsVip() {
-  const token = localStorage.getItem('promptPlazaToken')
+  const token = localStorage.getItem(scopedKey('promptPlazaToken'))
   if (!token) return false
   try {
     // 走 Go 后端代理，避免浏览器直连广场接口被跨域/ATS 拦截（与提示词广场页保持一致）
@@ -352,7 +353,7 @@ async function handleShare() {
     message.warning('标题和内容不能为空')
     return
   }
-  const token = localStorage.getItem('promptPlazaToken')
+  const token = localStorage.getItem(scopedKey('promptPlazaToken'))
   if (!token) {
     message.warning('请先在"提示词广场"登录后再分享')
     return
