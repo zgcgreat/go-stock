@@ -3714,7 +3714,7 @@ func (a *App) GetCronTaskTypes() []lo.Tuple2[string, string] {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (a *App) GenerateDailyReviewNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewDailyReviewApi().GenerateDailyReview(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewDailyReviewApi().GenerateDailyReview(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId, 0), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成复盘报告失败：%v", err)
 		}
@@ -3755,7 +3755,7 @@ func (a *App) DeleteDailyReview(id uint) string {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (a *App) GenerateMorningStrategyNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId, 0), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成盘前策略失败：%v", err)
 		}

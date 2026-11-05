@@ -60,8 +60,14 @@ func NewUserProfileLearnerWithUser(userID uint) *UserProfileLearner {
 //     —— userID>0 时为 <RootDir()>/users/<userID>/memory/user_profile.md。
 //   - 回退路径：公共目录 <RootDir()>/memory/user_profile.md（仅 userID>0 时非空）。
 //
-// 回退规则：分目录上线之前产生的历史画像仍留在公共目录，读取时主路径未命中
-// 则回退公共目录，保证老用户历史数据不丢（见 02a M-3）；写入一律落主路径。
+// 回退规则（014 批次 F14 修正）：
+//
+// 原设计为「主路径未命中则回退公共目录，保证老用户历史数据不丢」，
+// 但公共目录是**所有 Web 用户共享**的同一份文件 —— 回退等于让任意用户
+// 读到其它用户的历史画像（EDGE-02，评为 P0）。
+//
+// 修正：userID>0 **不再回退**，只读本人目录；
+// 公共目录即 UserRootDir(0)（桌面端主路径），桌面端历史画像零影响。
 //
 // 读取方（agent_context.go 的 loadUserProfile）必须复用本函数，
 // 否则读写路径不一致（风险 R5）。
@@ -74,7 +80,11 @@ func userProfilePaths(userID uint) (primary string, fallback string) {
 	if userID == 0 {
 		return primary, ""
 	}
-	return primary, filepath.Join(root, "memory", "user_profile.md")
+	// 014 批次 F14：Web 用户不回退公共目录（跨用户可读，见 EDGE-02）。
+	// 公共目录里的历史画像归属桌面端（userID=0），其内容在分目录上线前
+	// 本就是全体用户共享的，无法按用户拆分 —— 宁可 Web 用户看不到，
+	// 也不能让任意用户读到他人画像。
+	return primary, ""
 }
 
 // userProfileDisabledPaths 返回画像「禁用标记」文件的主路径与回退路径。
@@ -87,7 +97,9 @@ func userProfileDisabledPaths(userID uint) (primary string, fallback string) {
 	if userID == 0 {
 		return primary, ""
 	}
-	return primary, filepath.Join(root, "memory", "user_profile.disabled")
+	// 014 批次 F14：禁用标记同样不回退公共目录，
+	// 否则公共目录的标记会让所有 Web 用户的画像被禁用（EDGE-02）。
+	return primary, ""
 }
 
 // userProfilePath 返回该用户画像文件的写入路径（主路径）。

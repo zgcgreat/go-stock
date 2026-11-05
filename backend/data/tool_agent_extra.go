@@ -221,17 +221,19 @@ func handleGetStockChangeHistoryList(o *OpenAi, funcArguments string, ctx *ToolC
 func handleGetFollowedStocks(o *OpenAi, funcArguments string, ctx *ToolContext) error {
 	sendToolCallLog(ctx, "GetFollowedStocks", funcArguments)
 	groupId := gjson.Get(funcArguments, "groupId").Int()
+	// 014 批次 F12：归属取自 ToolContext（服务端注入），只读本人自选。
+	uid := ctx.UserID
 	if groupId > 0 {
-		groupStocks := NewStockGroupApi(db.Dao).GetGroupStockByGroupId(int(groupId))
+		groupStocks := NewStockGroupApi(db.Dao).GetGroupStockByGroupId(int(groupId), uid)
 		var results []string
 		for _, gs := range groupStocks {
-			stocks := NewStockDataApi().GetFollowedStockByStockCode(gs.StockCode)
+			stocks := NewStockDataApi().GetFollowedStockByStockCode(gs.StockCode, uid)
 			jsonBytes, _ := json.Marshal(stocks)
 			results = append(results, string(jsonBytes))
 		}
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(), ctx.CurrentCallID, ctx.FuncName, funcArguments, strings.Join(results, "\n"))
 	} else {
-		res := NewStockDataApi().GetFollowList(0)
+		res := NewStockDataApi().GetFollowList(0, uid)
 		jsonBytes, _ := json.Marshal(res)
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(), ctx.CurrentCallID, ctx.FuncName, funcArguments, string(jsonBytes))
 	}
@@ -298,6 +300,8 @@ func handleGetTradingRecordList(o *OpenAi, funcArguments string, ctx *ToolContex
 		pageSize = 20
 	}
 	res, err := NewStockDataApi().GetTradingRecordList(TradingRecordListQuery{
+		// 014 批次 F12：归属取自 ToolContext，只查本人交易记录。
+		UserID:    ctx.UserID,
 		Keyword:   gjson.Get(funcArguments, "keyword").String(),
 		Direction: gjson.Get(funcArguments, "direction").String(),
 		StartDate: gjson.Get(funcArguments, "startDate").String(),
@@ -316,7 +320,8 @@ func handleGetTradingRecordList(o *OpenAi, funcArguments string, ctx *ToolContex
 
 func handleGetTradingRecordStatistics(o *OpenAi, funcArguments string, ctx *ToolContext) error {
 	sendToolCallLog(ctx, "GetTradingRecordStatistics", funcArguments)
-	res, err := NewStockDataApi().GetTradingRecordStatistics()
+	// 014 批次 F12：统计只覆盖本人交易记录。
+	res, err := NewStockDataApi().GetTradingRecordStatistics(ctx.UserID)
 	if err != nil {
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(), ctx.CurrentCallID, ctx.FuncName, funcArguments, "查询交易日志统计失败: "+err.Error())
 		return nil

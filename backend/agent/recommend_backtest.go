@@ -41,11 +41,24 @@ func applyBacktestPeriodFilter(q *gorm.DB, periodDays int) *gorm.DB {
 var backtestRunLock sync.Mutex
 
 // RecommendBacktestApi 推荐回测 API（Wails 绑定）
-type RecommendBacktestApi struct{}
+type RecommendBacktestApi struct {
+	// userID 用户隔离：本次回测的归属用户（Web 端 >0；桌面端 0）。
+	// 014 批次 F16（EDGE-17）：回测结果表 ai_recommend_backtest 此前没有
+	// user_id 列，回测明细（含 SystemPrompt / UserPrompt 全文快照）
+	// 对所有登录用户可见，且候选源跨用户纳入他人推荐。
+	// 实例持有归属，避免给每个公开方法加参数（调用点遍布 app.go / handler / cron）。
+	userID uint
+}
 
-// NewRecommendBacktestApi 构造推荐回测 API 实例
-func NewRecommendBacktestApi() *RecommendBacktestApi {
-	return &RecommendBacktestApi{}
+// NewRecommendBacktestApi 构造推荐回测 API 实例。
+// 014 批次 F16：userID 变参 —— 传入时，回测的候选源、写入与读取都按该用户隔离；
+// 不传（桌面端）时保持 0 = 不过滤。
+func NewRecommendBacktestApi(userID ...uint) *RecommendBacktestApi {
+	uid := uint(0)
+	if len(userID) > 0 {
+		uid = userID[0]
+	}
+	return &RecommendBacktestApi{userID: uid}
 }
 
 // 沪深300 基准指数代码（有沪市镜像，走 MAC 主客户端/K线正常路径）
@@ -103,7 +116,9 @@ func (a *RecommendBacktestApi) runBacktest(periodDays int, budget time.Duration)
 	// 已回测的 recommendID 排除集合（限定当前持有期）：同一推荐的 3/5/10/20/30 日持有期
 	// 需要分别核算，故按"推荐 + 周期"去重，而非仅按推荐去重
 	var doneIDs []uint
+	// 014 批次 F16：已回测集合按用户过滤，避免把他人已回测的推荐当成待回测。
 	applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+		Where("user_id = ?", a.userID).
 		Pluck("recommend_id", &doneIDs)
 	doneSet := make(map[uint]bool, len(doneIDs))
 	for _, id := range doneIDs {
@@ -112,7 +127,10 @@ func (a *RecommendBacktestApi) runBacktest(periodDays int, budget time.Duration)
 
 	// 取全部推荐：data_time 为空（存量记录）的排在最前，避免因时间预算耗尽而长期轮不到它们
 	var recs []models.AiRecommendStocks
+	// 014 批次 F16：候选源限定本用户的推荐，
+	// 否则回测会把其它用户的推荐纳入进来（跨用户数据污染）。
 	if err := db.Dao.Model(&models.AiRecommendStocks{}).
+		Where("user_id = ?", a.userID).
 		Order("data_time is null desc, data_time desc").Find(&recs).Error; err != nil {
 		return "", fmt.Errorf("查询推荐记录失败: %w", err)
 	}
@@ -287,6 +305,8 @@ func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, 
 	}
 
 	bt := models.AiRecommendBacktest{
+		// 014 批次 F16：回测结果归属发起回测的用户。
+		UserID:         a.userID,
 		RecommendID:    r.ID,
 		StockCode:      r.StockCode,
 		StockName:      r.StockName,
@@ -502,7 +522,9 @@ func fillCrossSectionAdjInMemory(rows []models.AiRecommendBacktest, dayMean map[
 // 用于剔除当日普涨/普跌等环境因素。按日批量更新，避免逐行写库。
 func (a *RecommendBacktestApi) recomputeCrossSectionAdj(periodDays int) {
 	var rows []models.AiRecommendBacktest
+	// 014 批次 F16：横截面基准回填按用户隔离。
 	if err := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+		Where("user_id = ?", a.userID).
 		Find(&rows).Error; err != nil {
 		logger.SugaredLogger.Warnf("回填横截面基准失败（查询）: %v", err)
 		return
@@ -561,7 +583,10 @@ func (a *RecommendBacktestApi) listBacktest(page, pageSize int, prompt, promptTy
 	if pageSize <= 0 || pageSize > 200 {
 		pageSize = 20
 	}
-	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays)
+	// 014 批次 F16：回测明细按用户隔离
+	// （明细含 SystemPrompt / UserPrompt 全文快照，跨用户可读即为隐私泄露）。
+	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+		Where("user_id = ?", a.userID)
 	prompt = strings.TrimSpace(prompt)
 	// 依据提示词类型拼装过滤条件（仅当两者都合法时生效）
 	if prompt != "" {
@@ -883,7 +908,7 @@ func (a *RecommendBacktestApi) BacktestStats(periodDays int) (*BacktestStats, er
 			stats.ProfitLossRatio = round2((sumWinRet / float64(winSamples)) / -(sumLoseRet / float64(loseSamples)))
 		}
 	}
-	stats.Pending = countPendingBacktest(periodDays)
+	stats.Pending = a.countPendingBacktest(periodDays)
 	for _, rs := range stats.ByRating {
 		if rs.Total > 0 {
 			rs.WinRate = float64(rs.Win) / float64(rs.Total) * 100
@@ -950,9 +975,11 @@ func orderDiscountBuckets(groups []*GroupStat) []*GroupStat {
 // countPendingBacktest 统计「已满持有期但当前持有期尚无回测结果」的推荐条数，用于展示回测覆盖度。
 // 持有期以自然日近似（periodDays 个交易日 ≈ periodDays*2 个自然日），未满持有期的推荐不计入，
 // 避免刚推荐、本就无法回测的记录被当成"漏回测"。periodDays<=0（全部周期）时不按周期过滤。
-func countPendingBacktest(periodDays int) int {
+func (a *RecommendBacktestApi) countPendingBacktest(periodDays int) int {
 	var doneIDs []uint
+	// 014 批次 F16：已回测集合按用户过滤，避免把他人已回测的推荐当成待回测。
 	applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+		Where("user_id = ?", a.userID).
 		Pluck("recommend_id", &doneIDs)
 	doneSet := make(map[uint]bool, len(doneIDs))
 	for _, id := range doneIDs {

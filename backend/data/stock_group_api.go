@@ -61,9 +61,13 @@ func (receiver StockGroupApi) AddGroup(group Group, userID uint) bool {
 	err = receiver.dao.Create(&group).Error
 	return err == nil
 }
-func (receiver StockGroupApi) GetGroupList() []Group {
+
+// GetGroupList 分组列表。
+// 014 批次 F04：userID>0 时只返回本用户的分组（变参：桌面端不传=不过滤）。
+func (receiver StockGroupApi) GetGroupList(userID ...uint) []Group {
 	var groups []Group
-	receiver.dao.Order("sort ASC").Find(&groups)
+	q := ApplyUserFilter(receiver.dao.Model(&Group{}), firstUserID(userID))
+	q.Order("sort ASC").Find(&groups)
 	return groups
 }
 
@@ -118,17 +122,25 @@ func (receiver StockGroupApi) InitializeGroupSort() bool {
 	}
 	return true
 }
-func (receiver StockGroupApi) GetGroupStockByGroupId(groupId int) []GroupStock {
+
+// GetGroupStockByGroupId 分组内的股票归属。
+// 014 批次 F04：userID>0 时只返回本用户的归属记录，
+// 否则可用别人的 groupId 探测到其分组内的自选股（BLIND-10）。
+func (receiver StockGroupApi) GetGroupStockByGroupId(groupId int, userID ...uint) []GroupStock {
 	var stockGroup []GroupStock
-	receiver.dao.Preload("GroupInfo").Where("group_id = ?", groupId).Find(&stockGroup)
+	q := ApplyUserFilter(receiver.dao.Model(&GroupStock{}), firstUserID(userID))
+	q.Preload("GroupInfo").Where("group_id = ?", groupId).Find(&stockGroup)
 	return stockGroup
 }
 
 // GetAllGroupStocks 一次返回全部分组-股票归属记录（预加载 GroupInfo）。
 // 用于前端在「全部」标签页表格中渲染每只股票所属的分组，避免 N+1 查询。
-func (receiver StockGroupApi) GetAllGroupStocks() []GroupStock {
+// GetAllGroupStocks 一次返回全部分组-股票归属记录（预加载 GroupInfo）。
+// 014 批次 F04：userID>0 时只返回本用户的归属记录。
+func (receiver StockGroupApi) GetAllGroupStocks(userID ...uint) []GroupStock {
 	var stockGroup []GroupStock
-	receiver.dao.Preload("GroupInfo").Find(&stockGroup)
+	q := ApplyUserFilter(receiver.dao.Model(&GroupStock{}), firstUserID(userID))
+	q.Preload("GroupInfo").Find(&stockGroup)
 	return stockGroup
 }
 

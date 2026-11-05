@@ -775,6 +775,22 @@ func isSSRFBlockedHost(host string) bool {
 	return security.IsSSRFBlockedHost(host)
 }
 
+// ssrfRejectMessage 对目标主机做三态 SSRF 判定，放行时返回空串，拒绝时返回给用户的中文提示。
+//
+// 014 批次 F26（EDGE-13）：原实现一律提示「不允许访问内网地址」，
+// 但真实原因可能是「域名解析不了」（DNS 故障 / 域名下线 / .invalid 保留域）——
+// 两者是性质完全不同的事件（安全事件 vs 运维事件），混为一谈会让排查无从下手。
+func ssrfRejectMessage(host string) string {
+	verdict := security.CheckSSRFHost(host)
+	if verdict.Allowed {
+		return ""
+	}
+	if verdict.IsUnresolvable() {
+		return "目标域名无法解析（DNS 故障或域名不存在）：" + host
+	}
+	return "不允许访问内网地址"
+}
+
 // isPrivateIP 判断 IP 是否属于内网/保留/环回等不可公网访问的地址段。
 // 014 批次 T02：实现已迁至 backend/security，此处保留同名薄包装。
 func isPrivateIP(ip net.IP) bool {
@@ -2565,7 +2581,7 @@ func GenerateDailyReviewHandler(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
 	go func() {
 		_, err := agent.NewDailyReviewApi().GenerateDailyReview(context.Background(), userID, req.Date,
-			agent.FirstAiConfigId(req.AiConfigId), req.SysPromptId, false, req.AgentMode, "manual")
+			agent.FirstAiConfigId(req.AiConfigId, userID), req.SysPromptId, false, req.AgentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("Web 手动生成复盘报告失败：%v", err)
 		}
@@ -2622,7 +2638,7 @@ func GenerateMorningStrategyHandler(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
 	go func() {
 		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(context.Background(), userID, req.Date,
-			agent.FirstAiConfigId(req.AiConfigId), req.SysPromptId, false, req.AgentMode, "manual")
+			agent.FirstAiConfigId(req.AiConfigId, userID), req.SysPromptId, false, req.AgentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("Web 手动生成盘前策略失败：%v", err)
 		}
@@ -2696,9 +2712,10 @@ func SubmitAgentFeedbackHandler(c *gin.Context) {
 
 // GetPromptTemplateBacktestDetailHandler 提示词模板回测详情（对齐桌面端 GetPromptTemplateBacktestDetail）
 func GetPromptTemplateBacktestDetailHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	templateId, _ := strconv.Atoi(c.Query("templateId"))
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	stat, err := agent.NewRecommendBacktestApi().TemplateBacktestDetail(templateId, periodDays)
+	stat, err := agent.NewRecommendBacktestApi(userID).TemplateBacktestDetail(templateId, periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2729,12 +2746,14 @@ func StartMCPOAuthHandler(c *gin.Context) {
 
 // CreatePromptBacktestTaskHandler 创建提示词回测任务（需管理员；任务创建后引擎异步执行）
 func CreatePromptBacktestTaskHandler(c *gin.Context) {
+	// 014 批次 F17：提示词回测按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	var params agent.PromptBacktestCreateParams
 	if err := c.ShouldBindJSON(&params); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": err.Error()})
 		return
 	}
-	task, err := agent.NewPromptBacktestApi().CreatePromptBacktestTask(context.Background(), params)
+	task, err := agent.NewPromptBacktestApi(userID).CreatePromptBacktestTask(context.Background(), params)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2744,12 +2763,14 @@ func CreatePromptBacktestTaskHandler(c *gin.Context) {
 
 // DeletePromptBacktestTaskHandler 删除提示词回测任务（需管理员）
 func DeletePromptBacktestTaskHandler(c *gin.Context) {
+	// 014 批次 F17：提示词回测按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	id64, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id64 == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误"})
 		return
 	}
-	if err := agent.NewPromptBacktestApi().DeletePromptBacktestTask(uint(id64)); err != nil {
+	if err := agent.NewPromptBacktestApi(userID).DeletePromptBacktestTask(uint(id64)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
 	}
@@ -2758,7 +2779,9 @@ func DeletePromptBacktestTaskHandler(c *gin.Context) {
 
 // GetPromptBacktestTaskListHandler 提示词回测任务列表
 func GetPromptBacktestTaskListHandler(c *gin.Context) {
-	tasks, err := agent.NewPromptBacktestApi().GetPromptBacktestTaskList()
+	// 014 批次 F17：提示词回测按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
+	tasks, err := agent.NewPromptBacktestApi(userID).GetPromptBacktestTaskList()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2768,12 +2791,14 @@ func GetPromptBacktestTaskListHandler(c *gin.Context) {
 
 // GetPromptBacktestTaskDetailHandler 提示词回测任务详情（含模板聚合统计）
 func GetPromptBacktestTaskDetailHandler(c *gin.Context) {
+	// 014 批次 F17：提示词回测按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	id64, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id64 == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误"})
 		return
 	}
-	detail, err := agent.NewPromptBacktestApi().GetPromptBacktestTaskDetail(uint(id64))
+	detail, err := agent.NewPromptBacktestApi(userID).GetPromptBacktestTaskDetail(uint(id64))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2783,11 +2808,13 @@ func GetPromptBacktestTaskDetailHandler(c *gin.Context) {
 
 // GetPromptBacktestPicksHandler 提示词回测选股明细（分页）
 func GetPromptBacktestPicksHandler(c *gin.Context) {
+	// 014 批次 F17：提示词回测按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	taskId, _ := strconv.ParseUint(c.Query("taskId"), 10, 64)
 	templateId, _ := strconv.Atoi(c.DefaultQuery("templateId", "0"))
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	picks, err := agent.NewPromptBacktestApi().GetPromptBacktestPicks(uint(taskId), templateId, page, pageSize)
+	picks, err := agent.NewPromptBacktestApi(userID).GetPromptBacktestPicks(uint(taskId), templateId, page, pageSize)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2798,6 +2825,8 @@ func GetPromptBacktestPicksHandler(c *gin.Context) {
 // RunRecommendBacktestHandler 执行 AI 推荐效果回测（需管理员；异步执行——回放耗时可能超过 HTTP 超时，
 // 完成后自动入库，前端刷新即可见；引擎内置并发锁防重复）
 func RunRecommendBacktestHandler(c *gin.Context) {
+	// 014 批次 F16：回测按当前用户隔离（候选源、写入、读取一致）。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	var req struct {
 		PeriodDays int `json:"periodDays"`
 	}
@@ -2806,7 +2835,7 @@ func RunRecommendBacktestHandler(c *gin.Context) {
 		return
 	}
 	go func() {
-		if _, err := agent.NewRecommendBacktestApi().RunBacktest(req.PeriodDays); err != nil {
+		if _, err := agent.NewRecommendBacktestApi(userID).RunBacktest(req.PeriodDays); err != nil {
 			logger.SugaredLogger.Errorf("Web 执行推荐回测失败：%v", err)
 		}
 	}()
@@ -2815,10 +2844,11 @@ func RunRecommendBacktestHandler(c *gin.Context) {
 
 // ListRecommendBacktestHandler 分页查询回测结果
 func ListRecommendBacktestHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	result, err := agent.NewRecommendBacktestApi().ListBacktest(page, pageSize, periodDays)
+	result, err := agent.NewRecommendBacktestApi(userID).ListBacktest(page, pageSize, periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2828,10 +2858,12 @@ func ListRecommendBacktestHandler(c *gin.Context) {
 
 // ListRecommendBacktestByPromptHandler 按提示词文本过滤分页查询回测结果
 func ListRecommendBacktestByPromptHandler(c *gin.Context) {
+	// 014 批次 F16：回测结果按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	result, err := agent.NewRecommendBacktestApi().ListBacktestByPrompt(page, pageSize, c.Query("prompt"), c.Query("promptType"), periodDays)
+	result, err := agent.NewRecommendBacktestApi(userID).ListBacktestByPrompt(page, pageSize, c.Query("prompt"), c.Query("promptType"), periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2841,11 +2873,12 @@ func ListRecommendBacktestByPromptHandler(c *gin.Context) {
 
 // ListRecommendBacktestByTemplateHandler 按模板 ID 过滤分页查询回测结果
 func ListRecommendBacktestByTemplateHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	templateId, _ := strconv.Atoi(c.DefaultQuery("templateId", "0"))
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	result, err := agent.NewRecommendBacktestApi().ListBacktestByTemplate(page, pageSize, templateId, periodDays)
+	result, err := agent.NewRecommendBacktestApi(userID).ListBacktestByTemplate(page, pageSize, templateId, periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2855,10 +2888,12 @@ func ListRecommendBacktestByTemplateHandler(c *gin.Context) {
 
 // ListRecommendBacktestBySkillHandler 按技能 ID 过滤分页查询回测结果
 func ListRecommendBacktestBySkillHandler(c *gin.Context) {
+	// 014 批次 F16：回测结果按当前用户隔离。
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	result, err := agent.NewRecommendBacktestApi().ListBacktestBySkill(page, pageSize, c.Query("skillId"), periodDays)
+	result, err := agent.NewRecommendBacktestApi(userID).ListBacktestBySkill(page, pageSize, c.Query("skillId"), periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
@@ -2868,8 +2903,9 @@ func ListRecommendBacktestBySkillHandler(c *gin.Context) {
 
 // GetRecommendBacktestStatsHandler 回测聚合统计
 func GetRecommendBacktestStatsHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	periodDays, _ := strconv.Atoi(c.DefaultQuery("periodDays", "0"))
-	stats, err := agent.NewRecommendBacktestApi().BacktestStats(periodDays)
+	stats, err := agent.NewRecommendBacktestApi(userID).BacktestStats(periodDays)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return

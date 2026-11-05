@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -333,21 +335,27 @@ func UpdateAppConfig(c *gin.Context) {
 	// 014 批次 T06/T07：显式清除机密字段。
 	// 「留空 = 不修改」意味着常规保存无法删除密钥，因此提供显式清除入口：
 	// 请求体可携带 clearSensitiveFields: ["tushareToken", ...]。
+	//
+	// 014 批次 F25（EDGE-11）：**逐字段收集错误，不中断主流程**。
+	// 原实现遇到第一个失败就 return code:1 —— 而此时常规设置已经保存成功，
+	// 用户收到「清除字段失败」会把整体保存误判为失败（配置其实已生效）。
+	// 现在：常规保存的结果照常返回，清除失败以 message 追加说明。
+	var clearErrs []string
 	for _, field := range clearReq.ClearSensitiveFields {
 		if err := data.ClearSensitiveSetting(userID, field); err != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"code":    1,
-				"message": "清除字段失败：" + err.Error(),
-			})
-			return
+			clearErrs = append(clearErrs, fmt.Sprintf("%s：%v", field, err))
 		}
 	}
 
 	// 回读最新配置（同样走脱敏投影，前端据此刷新「已配置」标记）
 	latest := data.GetSettingConfigByUserID(userID)
+	message := "配置更新成功"
+	if len(clearErrs) > 0 {
+		message = "配置已保存，但部分敏感字段清除失败：" + strings.Join(clearErrs, "；")
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
-		"message": "配置更新成功",
+		"message": message,
 		"data":    data.ToPublicSettingConfig(latest),
 	})
 }

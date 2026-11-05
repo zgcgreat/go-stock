@@ -265,9 +265,25 @@ func Register(c *gin.Context) {
 		IsActive:    true,
 	}
 
-	if err := db.Dao.Create(&user).Error; err != nil {
-		logger.SugaredLogger.Errorf("创建用户失败: %v", err)
-		errMsg := err.Error()
+	// 014 批次 F29（Phase 7 灰度实测发现的额外缺陷）：未填邮箱时必须让 email 列写 NULL。
+	//
+	// users.email 上有唯一索引（models/user.go 的 `gorm:"uniqueIndex"`），
+	// 而 SQLite 的唯一索引把「空串」也视为一个具体值 —— 于是**第二个不填邮箱的用户
+	// 注册必然失败**（UNIQUE constraint failed: users.email），且提示是
+	// 「用户名或邮箱已被注册」，极具误导性（用户会反复改用户名）。
+	//
+	// SQL 的 NULL 不参与唯一性判定（NULL != NULL），所以「不填邮箱」正确地表达为 NULL。
+	// 这里用 Omit("email") 让 GORM 跳过该列 → 数据库写入 NULL。
+	// 不改模型、不改 schema、不动其它写入路径（桌面端 / 用户资料更新）→ 风险最低。
+	var createErr error
+	if req.Email == "" {
+		createErr = db.Dao.Omit("email").Create(&user).Error
+	} else {
+		createErr = db.Dao.Create(&user).Error
+	}
+	if createErr != nil {
+		logger.SugaredLogger.Errorf("创建用户失败: %v", createErr)
+		errMsg := createErr.Error()
 		if strings.Contains(errMsg, "UNIQUE constraint failed: users.email") || strings.Contains(errMsg, "UNIQUE constraint failed: users.username") {
 			c.JSON(http.StatusConflict, gin.H{"error": "REGISTER_FAILED", "message": "用户名或邮箱已被注册"})
 		} else {
@@ -286,7 +302,7 @@ func Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{
 		"message": "注册成功",
 		"userId":  user.ID,
-		"token":  token,
+		"token":   token,
 	})
 }
 

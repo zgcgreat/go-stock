@@ -20,6 +20,7 @@ import (
 	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/models"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,12 @@ func TestUserProfileGatherIsolatesByUser(t *testing.T) {
 
 // TestUserProfilePathsArePerUser 验证 014 批次 T14：
 // 不同用户的画像文件路径互不相同，且桌面端路径与改造前一致。
+//
+// 014 批次 F14 修正（EDGE-02）：Web 用户**不再回退**公共目录。
+// 旧设计「主路径未命中则回退公共目录」看似能保住迁移前历史画像，
+// 但公共目录是所有 Web 用户共享的同一份文件 —— 回退等于让任意用户
+// 读到他人画像。公共目录即 UserRootDir(0)（桌面端主路径），
+// 桌面端历史画像天然不丢，无需靠 Web 回退来「兜底」。
 func TestUserProfilePathsArePerUser(t *testing.T) {
 	origDao := db.Dao
 	defer func() {
@@ -112,6 +119,11 @@ func TestUserProfilePathsArePerUser(t *testing.T) {
 	if desktopFallback != "" {
 		t.Errorf("桌面端不应有回退路径，实际 %q", desktopFallback)
 	}
+	// 桌面端主路径必须就是公共目录本身，否则「桌面端历史画像不丢」的前提不成立。
+	if desktop != filepath.Join(RootDir(), "memory", "user_profile.md") {
+		t.Errorf("桌面端主路径应等于公共目录路径，实际 desktop=%q 期望=%q",
+			desktop, filepath.Join(RootDir(), "memory", "user_profile.md"))
+	}
 
 	p1, f1 := userProfilePaths(1)
 	p2, f2 := userProfilePaths(2)
@@ -121,11 +133,22 @@ func TestUserProfilePathsArePerUser(t *testing.T) {
 	if p1 == desktop || p2 == desktop {
 		t.Errorf("用户画像路径与桌面端路径冲突：desktop=%q p1=%q p2=%q", desktop, p1, p2)
 	}
-	if f1 == "" || f2 == "" {
-		t.Error("Web 端应保留公共目录回退路径（迁移前历史数据不丢）")
+	// F14：Web 用户不得回退到公共目录（共享文件 → 跨用户可读）。
+	if f1 != "" || f2 != "" {
+		t.Errorf("Web 用户不应有公共目录回退路径（跨用户可读，见 EDGE-02）：f1=%q f2=%q", f1, f2)
 	}
-	if f1 != f2 || f1 != desktop {
-		t.Errorf("回退路径应统一指向公共目录：desktop=%q f1=%q f2=%q", desktop, f1, f2)
+
+	// 禁用标记同样不得回退：公共目录的标记会让所有 Web 用户的画像被禁用。
+	d1, df1 := userProfileDisabledPaths(1)
+	d2, df2 := userProfileDisabledPaths(2)
+	if df1 != "" || df2 != "" {
+		t.Errorf("Web 用户禁用标记不应有公共目录回退路径：df1=%q df2=%q", df1, df2)
+	}
+	if d1 == d2 {
+		t.Errorf("两个用户的禁用标记路径相同：%q", d1)
+	}
+	if d1 == desktop {
+		t.Errorf("用户禁用标记路径与桌面端路径冲突：%q", d1)
 	}
 }
 

@@ -34,6 +34,12 @@ func (a *CronTaskApi) Create(task *models.CronTask) error {
 	if err := ValidateCronTaskReferences(task.Params, task.UserID); err != nil {
 		return err
 	}
+	// 014 批次 F28（GAP-04 / AC-8）：apiBase 的 SSRF 校验前移到入库之前。
+	// 此前只在执行期校验，内网地址可以先入库，直到被调度触发才被拦。
+	// 执行期的校验保留，双保险。
+	if err := ValidateCronTaskApiBase(task.Params); err != nil {
+		return err
+	}
 	return db.Dao.Create(task).Error
 }
 
@@ -47,6 +53,11 @@ func (a *CronTaskApi) Update(task *models.CronTask) error {
 		return err
 	}
 	if err := ValidateCronTaskReferences(task.Params, task.UserID); err != nil {
+		return err
+	}
+	// 014 批次 F28（GAP-04 / AC-8）：apiBase 的 SSRF 校验前移到入库之前，
+	// 避免把内网地址写进 params 后再等执行期才拦。执行期的校验保留，双保险。
+	if err := ValidateCronTaskApiBase(task.Params); err != nil {
 		return err
 	}
 
@@ -324,10 +335,11 @@ func (a *CronTaskApi) executeStockAnalysis(ctx context.Context, task *models.Cro
 	}
 
 	prompt := fmt.Sprintf("分析总结市场资讯，针对%s[%s]，找出潜在投资机会", params.StockName, params.StockCode)
-	prompt = data.NewPromptTemplateApi().GetPromptTemplateByID(params.PromptId)
+	prompt = data.NewPromptTemplateApi().GetUserPromptTemplateByID(params.PromptId, task.UserID)
 	var tools []data.Tool
 	tools = data.Tools(tools)
-	msgs := data.NewDeepSeekOpenAi(ctx, params.AiConfigId).NewChatStream(params.StockName, data.ConvertTushareCodeToStockCode(params.StockCode), prompt, &params.SysPromptId, tools, params.Thinking)
+	// 014 批次 F12：带上任务归属用户，老 SSE 工具链据此过滤私有数据。
+	msgs := data.NewDeepSeekOpenAi(ctx, params.AiConfigId, task.UserID).NewChatStream(params.StockName, data.ConvertTushareCodeToStockCode(params.StockCode), prompt, &params.SysPromptId, tools, params.Thinking)
 	content := &strings.Builder{}
 	for msg := range msgs {
 		if v, ok := msg["content"].(string); ok {
@@ -426,7 +438,7 @@ func (a *CronTaskApi) executeMarketAnalysis(ctx context.Context, task *models.Cr
 	}
 
 	prompt := "分析总结市场资讯，找出潜在投资机会"
-	prompt = data.NewPromptTemplateApi().GetPromptTemplateByID(params.PromptId)
+	prompt = data.NewPromptTemplateApi().GetUserPromptTemplateByID(params.PromptId, task.UserID)
 	content := &strings.Builder{}
 
 	ch := NewStockAiAgentApi().ChatWithContext(ctx, ChatRequest{
@@ -473,7 +485,7 @@ func (a *CronTaskApi) executeDailyReview(ctx context.Context, task *models.CronT
 			return err
 		}
 	}
-	review, err := NewDailyReviewApi().GenerateDailyReview(ctx, task.UserID, "", FirstAiConfigId(params.AiConfigId),
+	review, err := NewDailyReviewApi().GenerateDailyReview(ctx, task.UserID, "", FirstAiConfigId(params.AiConfigId, task.UserID),
 		params.SysPromptId, params.Thinking, params.AgentMode, "cron")
 	if err != nil {
 		return err
@@ -498,7 +510,7 @@ func (a *CronTaskApi) executeMorningStrategy(ctx context.Context, task *models.C
 			return err
 		}
 	}
-	strategy, err := NewMorningStrategyApi().GenerateMorningStrategy(ctx, task.UserID, "", FirstAiConfigId(params.AiConfigId),
+	strategy, err := NewMorningStrategyApi().GenerateMorningStrategy(ctx, task.UserID, "", FirstAiConfigId(params.AiConfigId, task.UserID),
 		params.SysPromptId, params.Thinking, params.AgentMode, "cron")
 	if err != nil {
 		return err
@@ -636,11 +648,9 @@ func isTradingTime() bool {
 func (a *CronTaskApi) executePromptPlazaSync(ctx context.Context, task *models.CronTask) error {
 	logger.SugaredLogger.Infof("执行提示词广场同步任务：%s", task.Name)
 
-	var params struct {
-		ApiBase  string `json:"apiBase"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+	// 014 批次 F28（GAP-04 / AC-8）：与创建/更新期共用同一份参数结构，
+	// 保证「入库前校验的字段」与「执行期实际使用的字段」严格一致。
+	var params cronPlazaSyncParams
 	if task.Params != "" {
 		if err := json.Unmarshal([]byte(task.Params), &params); err != nil {
 			logger.SugaredLogger.Errorf("解析任务参数失败：%v", err)

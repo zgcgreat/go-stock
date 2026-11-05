@@ -139,7 +139,9 @@ func GetFollowList(c *gin.Context) {
 	} else {
 		// 根据分组ID获取该分组下的股票（仅当前用户的分组）
 		groupApi := data.NewStockGroupApi(db.Dao)
-		groupStocks := groupApi.GetGroupStockByGroupId(groupId)
+		// 014 批次 F13：分组归属查询限定当前用户，
+		// 否则可用他人的 groupId 读到其分组内的自选股。
+		groupStocks := groupApi.GetGroupStockByGroupId(groupId, userID)
 		if len(groupStocks) == 0 {
 			c.JSON(http.StatusOK, gin.H{
 				"code":    0,
@@ -204,10 +206,25 @@ func SetCostPriceAndVolume(c *gin.Context) {
 		return
 	}
 
-	db.Dao.Model(&follow).Updates(map[string]interface{}{
-		"cost_price": costReq.CostPrice,
-		"volume":     costReq.Volume,
-	})
+	// 014 批次 F21（GAP-01）：FollowedStock **没有主键字段**（只有 user_id + stock_code
+	// 两个索引列），GORM 在 `Model(&follow)` 且未带任何 Where 条件时会拒绝执行 ——
+	// 报 "WHERE conditions required"。此前此处**丢弃了 error**，接口仍返回 200，
+	// 但成本价/持仓量从未落库（用户表现为"设了没反应"）。
+	//
+	// 改为显式 Where 定位（stock_code + user_id，归属校验已在上面做过），
+	// 并把 error / RowsAffected 回传，避免再次出现"静默失败"。
+	if err := db.Dao.Model(&data.FollowedStock{}).
+		Where("stock_code = ? AND user_id = ?", costReq.StockCode, userID).
+		Updates(map[string]interface{}{
+			"cost_price": costReq.CostPrice,
+			"volume":     costReq.Volume,
+		}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "Failed to update cost info",
+			"message": "更新成本信息失败",
+		})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,

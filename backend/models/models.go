@@ -315,6 +315,9 @@ type PromptTemplateQuery struct {
 	Name     string `form:"name" json:"name"`         // 模板名称筛选
 	Type     string `form:"type" json:"type"`         // 模板类型筛选
 	Content  string `form:"content" json:"content"`   // 内容模糊搜索
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端注入。
+	// 014 批次 F05：json:"-" 防止客户端伪造归属。
+	UserID uint `form:"-" json:"-"`
 }
 
 // PromptTemplatePageResp 分页查询响应
@@ -2401,6 +2404,10 @@ func (AgentFeedback) TableName() string { return "agent_feedback" }
 // 记录某条 AI 推荐在推荐后 N 日的实际表现，与基准对比，用于评估"判断质量"。
 type AiRecommendBacktest struct {
 	gorm.Model
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端注入。
+	// 014 批次 F16（EDGE-17）：此前本表无 user_id 列，回测明细
+	//（含 SystemPrompt / UserPrompt 全文快照）对所有登录用户可见。
+	UserID           uint      `json:"-" gorm:"column:user_id;index"`
 	RecommendID      uint      `json:"recommendId" gorm:"index"` // 关联 ai_recommend_stocks.id
 	StockCode        string    `json:"stockCode" gorm:"index;size:20"`
 	StockName        string    `json:"stockName" gorm:"size:50"`

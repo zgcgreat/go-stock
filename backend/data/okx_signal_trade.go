@@ -308,11 +308,15 @@ func okxSignalTradeDone(r models.SignalRecord, env string) bool {
 	}
 	msStart, msEnd, secStart, secEnd := okxSignalBarTimeWindows(r.BarTime)
 	var cnt int64
-	db.Dao.Model(&models.SignalTradeRecord{}).
+	// 014 批次 F08：去重键必须含用户维度 —— 否则用户 A 的成功流水会挡住用户 B 的同信号下单。
+	q := db.Dao.Model(&models.SignalTradeRecord{}).
 		Where("code = ? AND klt = ? AND family = ? AND "+
 			"((bar_time >= ? AND bar_time < ?) OR (bar_time >= ? AND bar_time < ?)) AND env = ? AND status = ?",
-			r.Code, r.Klt, r.Family, msStart, msEnd, secStart, secEnd, env, "success").
-		Limit(1).Count(&cnt)
+			r.Code, r.Klt, r.Family, msStart, msEnd, secStart, secEnd, env, "success")
+	if r.UserID > 0 {
+		q = q.Where("user_id = ?", r.UserID)
+	}
+	q.Limit(1).Count(&cnt)
 	return cnt > 0
 }
 
@@ -464,6 +468,8 @@ func okxResolveSignalAmount(simulated bool, fixedAmount float64, cfg okxSignalTr
 // simulated=true 走 OKX 模拟环境，false 走实盘（实盘密钥与真实资金）。
 func okxSignalTradeOne(r models.SignalRecord, cfg okxSignalTradeConf, amountUSDT float64, simulated bool) {
 	rec := models.SignalTradeRecord{
+		// 014 批次 F08：流水继承信号记录的归属（Web 端由 SaveSignalRecords 注入）。
+		UserID:      r.UserID,
 		Code:        r.Code,
 		Klt:         r.Klt,
 		Family:      r.Family,
@@ -934,6 +940,8 @@ func okxCloseOppositePosition(r models.SignalRecord, instId, instType string, re
 		res, err := placeOKXOrderWithEnv(closeReq, simulated)
 		// 平仓流水：family=reverse 与开仓（buysell）区分，不参与开仓去重；名义价值按平仓数量×面值×参考价
 		closeRec := models.SignalTradeRecord{
+			// 014 批次 F08：平仓流水同样继承信号归属。
+			UserID:      r.UserID,
 			Code:        r.Code,
 			InstId:      instId,
 			InstType:    instType,
@@ -1202,14 +1210,18 @@ func okxSwapFreshRemaining(simulated bool, instId string) time.Duration {
 // okxEntryScoreOf 查该合约在本环境最近一笔成功开仓的信号分数（入场分背书）：
 // 换仓分差守门比较「新信号分数 − 弱者入场分」。查无成功开仓记录的手动仓按 0 分
 // 处理（无信号背书，视为最弱候选）。
-func okxEntryScoreOf(simulated bool, instId string) float64 {
+func okxEntryScoreOf(simulated bool, instId string, userID uint) float64 {
 	if db.Dao == nil || strings.TrimSpace(instId) == "" {
 		return 0
 	}
 	var rec models.SignalTradeRecord
-	err := db.Dao.Where("inst_id = ? AND env = ? AND family = ? AND status = ?",
-		instId, okxTradeEnvLabel(simulated), "buysell", "success").
-		Order("at DESC").Limit(1).First(&rec).Error
+	q := db.Dao.Where("inst_id = ? AND env = ? AND family = ? AND status = ?",
+		instId, okxTradeEnvLabel(simulated), "buysell", "success")
+	// 014 批次 F08：入场分是「本用户」的开仓背书，不能读到他人流水的分数。
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
+	err := q.Order("at DESC").Limit(1).First(&rec).Error
 	if err != nil {
 		return 0
 	}
@@ -1219,17 +1231,21 @@ func okxEntryScoreOf(simulated bool, instId string) float64 {
 // okxSwapCountToday 本环境今日已发生的满仓换仓次数（swap 族成功流水计数，东八区自然日）。
 // 查询失败返回 -1（守门放行 fail-open：换仓仍有分差/截亏两道守门兜底，不宜因统计
 // 查询异常把整个机制卡死）。
-func okxSwapCountToday(simulated bool) int {
+func okxSwapCountToday(simulated bool, userID uint) int {
 	if db.Dao == nil {
 		return -1
 	}
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
 	var cnt int64
-	err := db.Dao.Model(&models.SignalTradeRecord{}).
+	q := db.Dao.Model(&models.SignalTradeRecord{}).
 		Where("env = ? AND family = ? AND status = ? AND at >= ?",
-			okxTradeEnvLabel(simulated), "swap", "success", dayStart).
-		Count(&cnt).Error
+			okxTradeEnvLabel(simulated), "swap", "success", dayStart)
+	// 014 批次 F08：单日换仓限额是「本用户」的额度，不能被他人换仓次数占满。
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
+	err := q.Count(&cnt).Error
 	if err != nil {
 		return -1
 	}
@@ -1292,7 +1308,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 守门 2：日限额
 	if cfg.SwapMaxPerDay > 0 {
-		if n := okxSwapCountToday(simulated); n >= cfg.SwapMaxPerDay {
+		if n := okxSwapCountToday(simulated, r.UserID); n >= cfg.SwapMaxPerDay {
 			return false, fmt.Sprintf("（换仓未触发：今日已换仓 %d 次达单日上限 %d 次）", n, cfg.SwapMaxPerDay)
 		}
 	}
@@ -1301,7 +1317,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 补齐入场分并按（浮亏深度、入场分）排序：最弱的最先被评估
 	for i := range cands {
-		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId)
+		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId, r.UserID)
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].uplRatio != cands[j].uplRatio {
@@ -1382,6 +1398,8 @@ func okxSwapClosePosition(simulated bool, cfg okxSignalTradeConf, r models.Signa
 	}
 	res, err := placeOKXOrderWithEnv(closeReq, simulated)
 	rec := models.SignalTradeRecord{
+		// 014 批次 F08：满仓换仓平仓流水继承信号归属。
+		UserID:      r.UserID,
 		Code:        r.Code,
 		InstId:      p.InstId,
 		InstType:    instType,
@@ -1543,6 +1561,11 @@ func (s *OKXSignalTradeService) GetSignalTradePage(query models.SignalTradeQuery
 	}
 	if query.EndTime > 0 {
 		dbQuery = dbQuery.Where("bar_time <= ?", query.EndTime)
+	}
+	// 014 批次 F08：用户隔离 —— Web 端只返回本用户信号的成交流水，
+	// 桌面端（userID=0）不过滤，沿用「全量可见」的桌面语义。
+	if query.UserID > 0 {
+		dbQuery = dbQuery.Where("user_id = ?", query.UserID)
 	}
 
 	var total int64

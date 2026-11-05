@@ -237,10 +237,11 @@ func SyncPlazaData(c *gin.Context) {
 			})
 			return
 		}
-		if isSSRFBlockedHost(parsedBase.Hostname()) {
+		// 014 批次 F26（EDGE-13）：三态判定，区分「解析到内网」与「域名解析不了」。
+		if msg := ssrfRejectMessage(parsedBase.Hostname()); msg != "" {
 			c.JSON(http.StatusBadRequest, gin.H{
 				"code":    1,
-				"message": "不允许访问内网地址",
+				"message": msg,
 			})
 			return
 		}
@@ -379,36 +380,92 @@ func GetPlazaSyncStatus(c *gin.Context) {
 	})
 }
 
-// sanitizePlazaProxyPath 归一化并校验广场代理的相对路径（014 批次 T18）。
+// sanitizePlazaProxyPath 归一化并校验广场代理的相对路径（014 批次 T18，014 批次 F24 强化）。
 //
 // 规则：
 //   - 空串 → "/"（根路径）；
 //   - 反斜杠先统一成正斜杠，避免 Windows 风格变体绕过；
-//   - 任何一段为 ".." 一律拒绝（先拒绝再归一化，不做"清理后放行"，
-//     避免 `....//`、编码变体等绕过）；
-//   - URL 编码的 %2e%2e 变体解码后同样按 ".." 段拒绝；
-//   - 归一化结果必须以 "/" 开头。
+//   - **循环解码直到稳定**（上限 5 轮），每轮都做段校验 —— 单轮解码挡不住双重编码；
+//   - 任何一段以 ".." 开头一律拒绝（不只是段等于 ".."），
+//     因为 `..;`（Tomcat/Spring 语义）、`..%00`（NUL 截断）等变体在上游会被当作 `..` 处理；
+//   - 拒绝含 NUL（\x00）、分号（;）的段 —— 前者会在部分 C 库被截断，后者是路径参数分隔符；
+//   - 归一化结果必须以 "/" 开头，且不含 ".." 前缀残留。
+//
+// 014 批次 F24（EDGE-08）：原实现只解码一轮、只拒绝「段等于 ..」，实测 12 种变体被放行，
+// 其中 6 种归一化结果仍含 `..` 前缀（`/..%252f`、`/..;`、`/..%00`、`/..／` 等）。
+// 当时靠第二道防线 `pathWithinBase` 才没穿出去 —— 但那只保证「发出去的字符串」安全，
+// **不保证「上游解码后的路径」安全**：若上游广场服务（或其前置 Nginx/CDN）会做二次 URL 解码，
+// `/api/..%252f` 在上游看到的就是 `/api/../`，可跳出 base 前缀。
+// 本次把校验做在解码收敛之后，让发出去的路径本身就不含穿越语义。
 func sanitizePlazaProxyPath(raw string) (string, bool) {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return "/", true
 	}
 	p = strings.ReplaceAll(p, "\\", "/")
-	for _, candidate := range []string{p} {
-		if decoded, err := url.PathUnescape(candidate); err == nil && decoded != candidate {
-			candidate = decoded
+
+	// 1) 在**解码副本**上做多轮收敛校验。
+	//
+	// 输出仍保留原始编码态（不改变发给上游的字节），但校验看到的是「上游最终会看到的语义」。
+	//
+	// 每轮都对**当前**副本做段校验，而不是等解码结束后才校验 ——
+	// 否则 `..%252f` 第一轮解码成 `..%2f`（不含 `..` 段）会被放过。
+	decoded := p
+	for i := 0; i < 5; i++ {
+		if !plazaProxyPathSegmentsSafe(decoded, false) {
+			return "", false
 		}
-		for _, seg := range strings.Split(strings.ReplaceAll(candidate, "\\", "/"), "/") {
-			if seg == ".." {
-				return "", false
-			}
+		next, err := url.PathUnescape(decoded)
+		if err != nil || next == decoded {
+			// 解码失败（非法转义）或已收敛 → 以当前形态为准
+			break
 		}
+		decoded = next
 	}
+	// 收敛后再做一次严格段校验（含 '%' 残留检查）：
+	// 此时若仍有 '%'，说明存在无法解码的转义序列，其语义无法判定 → 拒绝。
+	if !plazaProxyPathSegmentsSafe(decoded, true) {
+		return "", false
+	}
+
+	// 2) 归一化（保留原始编码态，避免改变发给上游的字节）。
 	cleaned := path.Clean("/" + strings.TrimPrefix(p, "/"))
 	if !strings.HasPrefix(cleaned, "/") {
 		return "", false
 	}
+	// 3) 归一化结果本身也不允许残留穿越语义（path.Clean 不会处理 "..;" 这类）。
+	if !plazaProxyPathSegmentsSafe(cleaned, false) {
+		return "", false
+	}
 	return cleaned, true
+}
+
+// plazaProxyPathSegmentsSafe 判断路径的每一段是否安全。
+//
+// 拒绝条件：
+//   - 段以 ".." 开头（含 ".." / "..;" / "..%00" / "..%2f" 等全部变体）；
+//   - 段含 NUL（\x00）—— 部分上游会截断字符串，使 "..%00" 变成 ".."；
+//   - 段含分号（;）—— Tomcat/Spring 把它当路径参数分隔符，"..;" 会被还原成 ".."；
+//   - strict 为 true 时，段含残留的 '%' 也拒绝 —— 说明解码未收敛（非法转义残留），
+//     无法判定其真实语义。
+//
+// 注意：解码**之前**不能检查 '%'（合法的 %20 等必然含 %），只在收敛后检查。
+func plazaProxyPathSegmentsSafe(p string, strict bool) bool {
+	for _, seg := range strings.Split(strings.ReplaceAll(p, "\\", "/"), "/") {
+		if seg == "" {
+			continue
+		}
+		if strings.HasPrefix(seg, "..") {
+			return false
+		}
+		if strings.ContainsAny(seg, "\x00;") {
+			return false
+		}
+		if strict && strings.Contains(seg, "%") {
+			return false
+		}
+	}
+	return true
 }
 
 // pathWithinBase 判断目标路径是否仍在 base 路径前缀之内。
@@ -426,12 +483,12 @@ func pathWithinBase(target, basePath string) bool {
 // 这里由服务端转发，请求始终同源。目标地址需通过内网/保留地址校验（SSRF 防护）。
 func PlazaProxy(c *gin.Context) {
 	var req struct {
-		Method  string            `json:"method"`
-		ApiBase string            `json:"apiBase"`
-		Path    string            `json:"path"`
-		Query   map[string]any    `json:"query"`
-		Body    string            `json:"body"`
-		Token   string            `json:"token"`
+		Method  string         `json:"method"`
+		ApiBase string         `json:"apiBase"`
+		Path    string         `json:"path"`
+		Query   map[string]any `json:"query"`
+		Body    string         `json:"body"`
+		Token   string         `json:"token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
@@ -484,8 +541,9 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 	// SSRF 防护：禁止代理到内网/保留地址
-	if isSSRFBlockedHost(parsedBase.Hostname()) {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问内网地址"})
+	// 014 批次 F26（EDGE-13）：三态判定，区分「解析到内网」与「域名解析不了」。
+	if msg := ssrfRejectMessage(parsedBase.Hostname()); msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": msg})
 		return
 	}
 
@@ -508,8 +566,8 @@ func PlazaProxy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问外部主机"})
 		return
 	}
-	if isSSRFBlockedHost(targetURL.Hostname()) {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问内网地址"})
+	if msg := ssrfRejectMessage(targetURL.Hostname()); msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": msg})
 		return
 	}
 	if !pathWithinBase(targetURL.Path, parsedBase.Path) {
@@ -555,6 +613,9 @@ func PlazaProxy(c *gin.Context) {
 		return method == "GET" || method == "DELETE"
 	})
 	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
+	// 014 批次 F15：拨号时解析 + 校验 + 固定 IP，消除「校验与建连两次解析」的
+	// DNS rebinding 窗口（EDGE-04）。
+	client.SetTransport(security.NewPinnedSSRFTransport())
 
 	// Token 由服务端会话注入（011 批次）：前端不再持有/传递凭据与 Token（req.Token 字段保留但作废）
 	user, ok := plazaUserFromContext(c)
@@ -568,7 +629,15 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 	request := client.R().SetHeader("Content-Type", "application/json")
-	request.SetHeader("Authorization", "Bearer "+session.Token)
+	// 014 批次 F15（EDGE-03）：服务端广场会话 Token **只转发给可信广场主机**。
+	// req.ApiBase 完全由请求体控制，此前无条件转发 Authorization，
+	// 等于把服务端凭据送到用户指定的任意主机。
+	trusted := plazaTrustedProxyHosts(user.ID)
+	if trusted[strings.ToLower(parsedBase.Hostname())] {
+		request.SetHeader("Authorization", "Bearer "+session.Token)
+	} else {
+		logger.SugaredLogger.Warnf("广场代理目标主机 %s 不在可信列表，已剥离会话 Token", parsedBase.Hostname())
+	}
 	for k, v := range req.Query {
 		// 值宽容任意 JSON 标量（前端会传 page:1 等数字），统一转字符串
 		request.SetQueryParam(k, fmt.Sprint(v))
@@ -582,7 +651,7 @@ func PlazaProxy(c *gin.Context) {
 	//（401 表示外部未处理该请求，重试安全）。判断依据：HTTP 401 或业务码 401。
 	if err == nil && (resp.StatusCode() == http.StatusUnauthorized || isExternalCode401(resp.Body())) {
 		plazaSessionInvalidate(user.ID)
-		if s2, e2 := plazaSessionGet(user); e2 == nil {
+		if s2, e2 := plazaSessionGet(user); e2 == nil && trusted[strings.ToLower(parsedBase.Hostname())] {
 			request.SetHeader("Authorization", "Bearer "+s2.Token)
 			resp, err = request.Execute(method, target)
 		}
@@ -625,6 +694,7 @@ func parseIntWithDefault(s string, defaultVal int) int {
 	}
 	return val
 }
+
 // ===================== 技能广场本地缓存（011 批次：定时同步进库 + 前端直查） =====================
 
 // syncPlazaSkillsFor 用当前登录用户的广场服务端会话同步技能数据到本地表。返回同步条数。
@@ -701,4 +771,40 @@ func GetPlazaSkillCategories(c *gin.Context) {
 	var categories []string
 	db.Dao.Model(&models.PlazaSkill{}).Distinct("category").Where("category != ''").Pluck("category", &categories)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": categories})
+}
+
+// plazaTrustedProxyHosts 返回「允许接收服务端广场会话 Token」的主机名集合（小写）。
+//
+// 014 批次 F15（EDGE-03）：广场会话 Token 是服务端持有的凭据，
+// 代理目标主机由请求体控制，无条件转发会把凭据送到任意第三方。
+//
+// 可信集合 =
+//
+//	① 服务端已知的广场服务地址（默认地址 + 官方 fallback）；
+//	② 该用户自己配置的自建广场地址（私有部署场景，仍需用户本人配置）。
+//
+// 目标主机不在集合内时，请求照常发出（不转发凭据），不泄露服务端会话。
+func plazaTrustedProxyHosts(userID uint) map[string]bool {
+	hosts := map[string]bool{}
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+			hosts[strings.ToLower(u.Hostname())] = true
+			return
+		}
+		if u, err := url.Parse("https://" + raw); err == nil && u.Hostname() != "" {
+			hosts[strings.ToLower(u.Hostname())] = true
+		}
+	}
+	for _, b := range data.PromptPlazaApiBases("") {
+		add(b)
+	}
+	// 用户自建广场地址（私有部署）
+	if cfg := data.GetSettingConfigByUserID(userID); cfg != nil && cfg.Settings != nil {
+		add(cfg.PromptPlazaApiBase)
+	}
+	return hosts
 }

@@ -153,7 +153,8 @@ func splitNames(raw string) []string {
 // findOrCreateGroup 按名查找分组（大小写无关），找不到则创建，返回分组 ID
 func findOrCreateGroup(name string, userID uint) (int, error) {
 	groupApi := NewStockGroupApi(db.Dao)
-	groups := groupApi.GetGroupList()
+	// 014 批次 F12：只在本人分组内查重，避免同名分组命中他人分组 ID。
+	groups := groupApi.GetGroupList(userID)
 	lower := strings.ToLower(name)
 	for _, g := range groups {
 		if strings.ToLower(g.Name) == lower {
@@ -165,7 +166,7 @@ func findOrCreateGroup(name string, userID uint) (int, error) {
 		return 0, fmt.Errorf("创建分组失败：%s", name)
 	}
 	// 重新拉取获取 ID
-	for _, g := range groupApi.GetGroupList() {
+	for _, g := range groupApi.GetGroupList(userID) {
 		if strings.ToLower(g.Name) == lower {
 			return int(g.ID), nil
 		}

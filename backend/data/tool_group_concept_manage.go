@@ -81,9 +81,10 @@ func addStockToConceptsByName(normalizedCode, conceptNames string, userID uint) 
 }
 
 // findGroupByName 按名称查找分组（大小写无关），不创建。返回 (id, true) 或 (0, false)。
-func findGroupByName(name string) (int, bool) {
+// 014 批次 F12：只在本人分组内查找，避免同名分组命中他人分组 ID。
+func findGroupByName(name string, userID uint) (int, bool) {
 	lower := strings.ToLower(name)
-	for _, g := range NewStockGroupApi(db.Dao).GetGroupList() {
+	for _, g := range NewStockGroupApi(db.Dao).GetGroupList(userID) {
 		if strings.ToLower(g.Name) == lower {
 			return int(g.ID), true
 		}
@@ -128,8 +129,9 @@ func finishWrite(ctx *ToolContext, funcArguments, content string) {
 func handleGetStockGroups(o *OpenAi, funcArguments string, ctx *ToolContext) error {
 	sendToolCallLog(ctx, "GetStockGroups", funcArguments)
 	groupApi := NewStockGroupApi(db.Dao)
-	groups := groupApi.GetGroupList()
-	allStocks := groupApi.GetAllGroupStocks()
+	// 014 批次 F12：分组与归属都只返回本人数据。
+	groups := groupApi.GetGroupList(ctx.UserID)
+	allStocks := groupApi.GetAllGroupStocks(ctx.UserID)
 
 	// 按分组ID聚合股票
 	stocksByGroup := map[int][]string{}
@@ -249,7 +251,7 @@ func handleRemoveStockFromGroup(o *OpenAi, funcArguments string, ctx *ToolContex
 		finishWrite(ctx, funcArguments, "❌ 参数 groupName 不能为空。")
 		return nil
 	}
-	gid, ok := findGroupByName(groupName)
+	gid, ok := findGroupByName(groupName, ctx.UserID)
 	if !ok {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("❌ 分组「%s」不存在", groupName))
 		return nil
@@ -540,7 +542,7 @@ func handleReorganizeStockGroups(o *OpenAi, funcArguments string, ctx *ToolConte
 	var stocksByCode map[string][]int
 	if clearExisting {
 		stocksByCode = map[string][]int{}
-		for _, gs := range groupApi.GetAllGroupStocks() {
+		for _, gs := range groupApi.GetAllGroupStocks(ctx.UserID) {
 			stocksByCode[gs.StockCode] = append(stocksByCode[gs.StockCode], int(gs.GroupID))
 		}
 	}

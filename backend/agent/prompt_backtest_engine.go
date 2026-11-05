@@ -434,6 +434,8 @@ func runPromptBacktestTask(ctx context.Context, taskId uint) error {
 						continue
 					}
 					pick := models.PromptBacktestPick{
+						// 014 批次 F17：选股继承任务归属。
+						UserID:     task.UserID,
 						TaskId:     task.ID,
 						TemplateId: tmpl.ID,
 						RunIndex:   run,

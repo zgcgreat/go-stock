@@ -421,7 +421,8 @@ func (o *OpenAi) NewChatStream(stock, stockCode, userQuestion string, sysPromptI
 			"stockName":     RemoveAllBlankChar(stock),
 			"stockCode":     RemoveAllBlankChar(stockCode),
 		}
-		followedStock := NewStockDataApi().GetFollowedStockByStockCode(stockCode)
+		// 014 批次 F12：自选股查询限定归属（o.UserID 由服务端注入）。
+		followedStock := NewStockDataApi().GetFollowedStockByStockCode(stockCode, o.UserID)
 		stockData, err := NewStockDataApi().GetStockCodeRealTimeData(stockCode)
 		if err == nil && len(*stockData) > 0 {
 			msg = append(msg, map[string]interface{}{

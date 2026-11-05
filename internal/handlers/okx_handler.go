@@ -343,6 +343,8 @@ func parseSignalTradeQuery(c *gin.Context) models.SignalTradeQuery {
 		EndTime:   parseQueryInt64(c, "endTime"),
 		Page:      int(parseQueryInt64(c, "page")),
 		PageSize:  int(parseQueryInt64(c, "pageSize")),
+		// 014 批次 F08：归属由服务端注入，不接受客户端传参。
+		UserID: getUserID(c),
 	}
 }
 

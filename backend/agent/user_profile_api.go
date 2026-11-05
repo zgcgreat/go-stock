@@ -197,11 +197,20 @@ func (a *UserProfileApi) SetProfileLearnAiConfigIdByUserID(userID uint, aiConfig
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		def := data.Settings{}
 		if e := db.Dao.Where("user_id = ?", 0).First(&def).Error; e == nil {
-			// 复制系统默认配置为新用户行（对齐 GetSettingConfigByUserID 的复制语义）
-			def.ID = 0
-			def.UserID = userID
-			def.ProfileLearnAiConfigId = aiConfigId
-			if e := db.Dao.Create(&def).Error; e != nil {
+			// 014 批次 F01：复制系统默认配置时**只复制公开字段**。
+			//
+			// 修复前是整行浅拷贝（def 原样 Create），会把全局行的 14 个机密
+			// 凭据（tushare / okx 实盘 Key·Secret·Passphrase / 钉钉 / 飞书 / 问财 / 东财 …）
+			// 一并复制进用户行 —— 这与同项目 data.CopyPublicSettingValues 的正确做法
+			// 自相矛盾，是 013 审计 P0「全局密钥泄露」的又一条复制路径。
+			//
+			// 现在统一走 CopyPublicSettingValues：公开字段继承、机密字段留空、
+			// 身份类字段（ID / CreatedAt / UpdatedAt）不继承。
+			newRow := data.Settings{}
+			data.CopyPublicSettingValues(&newRow, &def)
+			newRow.UserID = userID
+			newRow.ProfileLearnAiConfigId = aiConfigId
+			if e := db.Dao.Create(&newRow).Error; e != nil {
 				return fmt.Errorf("初始化用户设置失败: %w", e)
 			}
 			logger.SugaredLogger.Infof("画像学习模型已设置为 aiConfigId=%d (userID=%d，自默认配置复制)", aiConfigId, userID)

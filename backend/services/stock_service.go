@@ -230,18 +230,22 @@ func (s *StockService) UpdateTradingPrices(stockCode string, entryPrice, takePro
 }
 
 // GetFollowedList 获取关注列表
-func (s *StockService) GetFollowedList(groupId int) *[]data.FollowedStock {
+// 014 批次 F13：userID>0 时只返回本人的自选（变参：桌面端不传=不过滤）。
+func (s *StockService) GetFollowedList(groupId int, userID ...uint) *[]data.FollowedStock {
 	var result *[]data.FollowedStock
+	uid := data.FirstUserID(userID)
 
 	if groupId == 0 {
-		db.Dao.Model(&data.FollowedStock{}).Order("sort ASC, time DESC").Find(&result)
+		q := data.ApplyUserFilter(db.Dao.Model(&data.FollowedStock{}), uid)
+		q.Order("sort ASC, time DESC").Find(&result)
 	} else {
 		groupAPI := data.NewStockGroupApi(db.Dao)
-		infos := groupAPI.GetGroupStockByGroupId(groupId)
+		infos := groupAPI.GetGroupStockByGroupId(groupId, uid)
 		codes := lo.FlatMap(infos, func(info data.GroupStock, idx int) []string {
 			return []string{info.StockCode}
 		})
-		db.Dao.Model(&data.FollowedStock{}).Where("stock_code IN ?", codes).Order("sort ASC, time DESC").Find(&result)
+		q := data.ApplyUserFilter(db.Dao.Model(&data.FollowedStock{}), uid)
+		q.Where("stock_code IN ?", codes).Order("sort ASC, time DESC").Find(&result)
 	}
 
 	return result

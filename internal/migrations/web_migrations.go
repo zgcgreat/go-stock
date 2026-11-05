@@ -3,6 +3,7 @@ package migrations
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	"go-stock/backend/data"
 	"go-stock/backend/db"
@@ -11,7 +12,12 @@ import (
 // ApplyWebCompatibilityMigrations applies SQLite column patches required by the Web edition.
 // Keep these Web-specific compatibility patches outside webserver route registration to reduce
 // conflicts when syncing upstream server.go changes.
-func ApplyWebCompatibilityMigrations() {
+//
+// 014 批次 F23（EDGE-14）：返回错误，Web 端据此决定是否拒绝启动。
+// 用户隔离 schema 迁移若出现「隔离失效级失败」（目标表没能补上 user_id 列），
+// 该表的跨用户过滤在运行时是不成立的 —— 服务照常启动等于对外宣称隔离有效而实际越权。
+// 因此这里把该类失败向上传递，由 web/main.go 做 fail-closed（拒绝启动）。
+func ApplyWebCompatibilityMigrations() error {
 	migrateUserIDColumns([]string{
 		"settings",              // data.Settings
 		"ai_config",             // data.AIConfig
@@ -36,9 +42,19 @@ func ApplyWebCompatibilityMigrations() {
 	// 014 批 T08：用户隔离 schema 迁移（8 张表补 user_id 列 + daily_reviews/morning_strategies
 	// 单列日期唯一索引重建为 (user_id, 日期) 复合唯一索引）。
 	// 实现在 backend/data，桌面 main.go 同步调用，保证共用同一 stock.db 的两侧 schema 一致。
-	data.MigrateUserIsolationSchema()
+	report := data.MigrateUserIsolationSchema()
+	for _, d := range report.Degraded {
+		log.Printf("[WARN] 用户隔离迁移功能降级：%s", d)
+	}
 
 	migrateFollowedFundLegacyFields()
+
+	if report.HasFatal() {
+		return fmt.Errorf("用户隔离 schema 迁移失败（%d 项隔离失效）：%s；"+
+			"为避免「隔离声明存在、实际越权」，Web 端拒绝启动。请检查数据库文件权限/占用后重启",
+			len(report.Fatal), strings.Join(report.Fatal, "; "))
+	}
+	return nil
 }
 
 // migrateFollowedFundLegacyFields 回填 followed_fund 的 legacy 字段（code/name）。

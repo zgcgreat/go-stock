@@ -13,19 +13,22 @@ import (
 type PromptTemplateApi struct {
 }
 
-func (t PromptTemplateApi) GetPromptTemplates(name string, promptType string) *[]models.PromptTemplate {
+// GetPromptTemplates 提示词模板列表。
+// 014 批次 F05：userID>0 时只返回本用户的模板（变参：桌面端不传=不过滤）。
+func (t PromptTemplateApi) GetPromptTemplates(name string, promptType string, userID ...uint) *[]models.PromptTemplate {
 	var result []models.PromptTemplate
+	uid := firstUserID(userID)
 	if name != "" && promptType != "" {
-		db.Dao.Model(&models.PromptTemplate{}).Where("name LIKE ? and type=?", "%"+name+"%", promptType).Find(&result)
+		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ? and type=?", "%"+name+"%", promptType).Find(&result)
 	}
 	if name != "" && promptType == "" {
-		db.Dao.Model(&models.PromptTemplate{}).Where("name LIKE ?", "%"+name+"%").Find(&result)
+		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ?", "%"+name+"%").Find(&result)
 	}
 	if name == "" && promptType != "" {
-		db.Dao.Model(&models.PromptTemplate{}).Where("type=?", promptType).Find(&result)
+		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("type=?", promptType).Find(&result)
 	}
 	if name == "" && promptType == "" {
-		db.Dao.Model(&models.PromptTemplate{}).Find(&result)
+		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Find(&result)
 	}
 
 	return &result
@@ -37,6 +40,8 @@ func (t PromptTemplateApi) GetPromptTemplateList(query *models.PromptTemplateQue
 	var total int64
 
 	q := db.Dao.Model(&models.PromptTemplate{})
+	// 014 批次 F05：按 query.UserID 隔离（桌面端 0=不过滤）。
+	q = ApplyUserFilter(q, query.UserID)
 
 	// 构建查询条件
 	if query.Name != "" {
@@ -156,6 +161,12 @@ func (t PromptTemplateApi) DelPrompt(Id uint, userID uint) string {
 	return "模板信息不存在"
 }
 
+// GetPromptTemplateByID 按 ID 读取模板内容（**平台预置/桌面语义，不做用户过滤**）。
+//
+// 用途：读取系统提示词（sysPromptId 指向 user_id=0 的平台预置模板）。
+// 若按当前用户过滤，Web 用户将读不到任何系统提示词 —— 这是功能回归。
+//
+// 用户私有模板的读取必须走 GetUserPromptTemplateByID。
 func (t PromptTemplateApi) GetPromptTemplateByID(id int) string {
 	prompt := &models.PromptTemplate{}
 	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
@@ -163,10 +174,34 @@ func (t PromptTemplateApi) GetPromptTemplateByID(id int) string {
 	return prompt.Content
 }
 
+// GetUserPromptTemplateByID 按 ID 读取**用户私有**模板内容。
+//
+// 014 批次 F05：userID>0 时只允许读取本用户的模板，
+// 否则可按 ID 遍历读出任意用户的私有提示词全文（BLIND-05）。
+// userID=0（桌面端）不过滤，沿用桌面语义。
+func (t PromptTemplateApi) GetUserPromptTemplateByID(id int, userID uint) string {
+	prompt := &models.PromptTemplate{}
+	q := ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), userID)
+	q.Where("id=?", id).First(prompt)
+	logger.SugaredLogger.Infof("GetUserPromptTemplateByID:%d %s", id, prompt.Content)
+	return prompt.Content
+}
+
 // GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
+// GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
+// 平台预置/桌面语义，不过滤（与 GetPromptTemplateByID 一致）。
 func (t PromptTemplateApi) GetPromptTemplateByIDWithVersion(id int) (string, int) {
 	prompt := &models.PromptTemplate{}
 	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
+	return prompt.Content, prompt.Version
+}
+
+// GetUserPromptTemplateByIDWithVersion 按 ID 读取用户私有模板内容与版本号。
+// 014 批次 F05：userID>0 时只允许读取本用户的模板。
+func (t PromptTemplateApi) GetUserPromptTemplateByIDWithVersion(id int, userID uint) (string, int) {
+	prompt := &models.PromptTemplate{}
+	q := ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), userID)
+	q.Where("id=?", id).First(prompt)
 	return prompt.Content, prompt.Version
 }
 

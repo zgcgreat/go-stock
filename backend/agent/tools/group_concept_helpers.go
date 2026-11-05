@@ -28,9 +28,11 @@ func normalizeStockCodeEino(stockCode string) string {
 }
 
 // findGroupByNameEino 按名称查找分组（大小写无关），不创建。
-func findGroupByNameEino(name string) (int, bool) {
+// 014 批次 F04：userID>0 时只在本人分组内查找，
+// 否则同名分组会命中他人的分组 ID，导致后续写入落到他人分组下。
+func findGroupByNameEino(name string, userID uint) (int, bool) {
 	lower := strings.ToLower(name)
-	for _, g := range data.NewStockGroupApi(db.Dao).GetGroupList() {
+	for _, g := range data.NewStockGroupApi(db.Dao).GetGroupList(userID) {
 		if strings.ToLower(g.Name) == lower {
 			return int(g.ID), true
 		}
@@ -52,14 +54,14 @@ func findConceptByNameEino(name string) (int, bool) {
 // findOrCreateGroupEino 查找分组，不存在则创建，返回分组 ID。
 // 014 批次 T05：分组有用户维度，userID 必须贯穿「查找/创建/归属写入」整条链路。
 func findOrCreateGroupEino(name string, userID uint) (int, error) {
-	if id, ok := findGroupByNameEino(name); ok {
+	if id, ok := findGroupByNameEino(name, userID); ok {
 		return id, nil
 	}
 	groupApi := data.NewStockGroupApi(db.Dao)
 	if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}, userID) {
 		return 0, fmt.Errorf("创建分组失败：%s", name)
 	}
-	if id, ok := findGroupByNameEino(name); ok {
+	if id, ok := findGroupByNameEino(name, userID); ok {
 		return id, nil
 	}
 	return 0, fmt.Errorf("创建分组后未找到：%s", name)
@@ -142,7 +144,7 @@ func groupConceptRemoveStock(args, kind string, userID uint) (string, error) {
 	}
 	normalized := normalizeStockCodeEino(stockCode)
 	if kind == "group" {
-		gid, ok := findGroupByNameEino(name)
+		gid, ok := findGroupByNameEino(name, userID)
 		if !ok {
 			return fmt.Sprintf("❌ 分组「%s」不存在", name), nil
 		}

@@ -569,19 +569,34 @@ func UpdateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 	return nil
 }
 
+// GetSettingConfig 读取**桌面端（全局）**配置。
+//
+// 014 批次 F09（修 EDGE-18）：原实现 `db.Dao.Model(&Settings{}).First(settings)`
+// **不带任何条件**，取的是「插入顺序最靠前的行」——在 Web 端已有多用户的库里，
+// 那可能是任意一个 Web 用户的行（连同他的飞书机器人密钥等机密）。
+//
+// 桌面端的语义应当是「读全局配置行（user_id=0）」，因此这里显式限定 user_id=0：
+//   - 桌面单用户库：只有全局行，行为与修复前完全一致；
+//   - Web 多用户库：只读全局行，不再误取某个 Web 用户的私有行。
+//
+// AI 配置同理：只加载全局（user_id=0）的 AI 配置，
+// 避免把全体用户的明文 ApiKey 一次性载入进程内存。
+//
+// 注意：Web 端路径必须走 GetSettingConfigByUserID(userID)，本函数仅供桌面端与
+// 「全局出网配置」（行情客户端 / 推送 / 爬虫等与用户无关的场景）使用。
 func GetSettingConfig() *SettingConfig {
 	settingConfig := &SettingConfig{}
 	settings := &Settings{}
 	aiConfigs := make([]*AIConfig, 0)
 	// 处理数据库查询可能返回的空结果
-	result := db.Dao.Model(&Settings{}).First(settings)
+	result := db.Dao.Model(&Settings{}).Where("user_id = ?", 0).First(settings)
 	// 新用户无设置记录时，默认开启「合约行情」页（仅补该字段，不改动既有 DarkTheme/OpenAiEnable 默认逻辑）
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		settings.EnableContracts = true
 	}
 	if settings.OpenAiEnable {
-		// 处理AI配置查询可能出现的错误
-		result = db.Dao.Model(&AIConfig{}).Find(&aiConfigs)
+		// 处理AI配置查询可能出现的错误（014 批次 F09：只取全局 AI 配置）
+		result = db.Dao.Model(&AIConfig{}).Where("user_id = ?", 0).Find(&aiConfigs)
 		if result.Error != nil {
 			logger.SugaredLogger.Error("查询AI配置失败:", result.Error)
 		} else if len(aiConfigs) > 0 {

@@ -880,6 +880,9 @@ func AskAiWithToolsDepth(o *OpenAi, err error, messages []map[string]interface{}
 					Model:                model,
 					Source:               o.ChatSource,
 					SystemPrompt:         extractSystemPrompt(&messages),
+					// 014 批次 F12：把归属透传给工具 handler，
+					// 使其私有数据查询按用户过滤。
+					UserID: o.UserID,
 				}); hErr != nil {
 					logger.SugaredLogger.Errorf("tool %s error: %s", call.Name, hErr.Error())
 					ch <- map[string]any{

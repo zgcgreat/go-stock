@@ -409,7 +409,9 @@ func handleUpdateDailyOperationPlan(o *OpenAi, funcArguments string, ctx *ToolCo
 	}
 
 	// 查询已有计划
-	existing, err := NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID)
+	// 014 批次 F27（GAP-02 / AC-17）：按 ID 读取也必须限定归属，
+	// 否则可遍历 ID 读出他人的操作计划内容。
+	existing, err := NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID, ctx.UserID)
 	if err != nil || existing.ID == 0 {
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 			ctx.CurrentCallID, ctx.FuncName, funcArguments, fmt.Sprintf("❌ 计划 ID %d 不存在", planID))
@@ -504,7 +506,9 @@ func handleUpdateDailyOperationPlanStatus(o *OpenAi, funcArguments string, ctx *
 		return nil
 	}
 
-	existing, err := NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID)
+	// 014 批次 F27（GAP-02 / AC-17）：按 ID 读取也必须限定归属，
+	// 否则可遍历 ID 读出他人的操作计划内容。
+	existing, err := NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID, ctx.UserID)
 	if err != nil || existing.ID == 0 {
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 			ctx.CurrentCallID, ctx.FuncName, funcArguments, fmt.Sprintf("❌ 计划 ID %d 不存在", planID))

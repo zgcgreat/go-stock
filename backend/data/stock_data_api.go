@@ -724,18 +724,25 @@ func (receiver StockDataApi) SetTradingPrice(entryPrice, takeProfitPrice, stopLo
 	}
 	return "设置成功"
 }
-func (receiver StockDataApi) GetFollowList(groupId int) *[]FollowedStock {
+
+// GetFollowList 自选股列表。
+// 014 批次 F03：userID>0 时只返回本用户的自选股（变参：桌面端不传=不过滤）。
+// 工具层「GetFollowedStocks」必须显式传 userID，否则普通用户能读到他人自选与成本价。
+func (receiver StockDataApi) GetFollowList(groupId int, userID ...uint) *[]FollowedStock {
 	//logger.SugaredLogger.Infof("GetFollowList %d", groupId)
 
+	uid := firstUserID(userID)
 	var result *[]FollowedStock
 	if groupId == 0 {
-		db.Dao.Model(&FollowedStock{}).Order("sort asc,time desc").Find(&result)
+		q := ApplyUserFilter(db.Dao.Model(&FollowedStock{}), uid)
+		q.Order("sort asc,time desc").Find(&result)
 	} else {
-		infos := NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId)
+		infos := NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId, uid)
 		codes := lo.FlatMap(infos, func(info GroupStock, idx int) []string {
 			return []string{info.StockCode}
 		})
-		db.Dao.Model(&FollowedStock{}).Where("stock_code in ?", codes).Order("sort asc,time desc").Find(&result)
+		q := ApplyUserFilter(db.Dao.Model(&FollowedStock{}), uid)
+		q.Where("stock_code in ?", codes).Order("sort asc,time desc").Find(&result)
 		//logger.SugaredLogger.Infof("GetFollowList %+v", result)
 	}
 	return result
@@ -854,9 +861,12 @@ func fundCodeToTsCode(code string) string {
 	return code + ".SH"
 }
 
-func (receiver StockDataApi) GetFollowedStockByStockCode(code string) FollowedStock {
+// GetFollowedStockByStockCode 按代码查自选股。
+// 014 批次 F03：userID>0 时只命中本用户的自选行。
+func (receiver StockDataApi) GetFollowedStockByStockCode(code string, userID ...uint) FollowedStock {
 	var result FollowedStock
-	db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(code)).First(&result)
+	q := ApplyUserFilter(db.Dao.Model(&FollowedStock{}), firstUserID(userID))
+	q.Where("stock_code = ?", normalizeStockCode(code)).First(&result)
 	return result
 }
 
@@ -2835,6 +2845,9 @@ func (receiver StockDataApi) fillTradingRecordCloseSnapshot(record *TradingRecor
 func (receiver StockDataApi) GetTradingRecordList(query TradingRecordListQuery) (*TradingRecordPageData, error) {
 	var records []TradingRecord
 	q := db.Dao.Model(&TradingRecord{})
+	// 014 批次 F02：query.UserID 此前被完全忽略 → 任何调用方（含 Agent 工具层）
+	// 都能读到全站交易记录。这里按用户隔离，桌面端 userID=0 不过滤。
+	q = ApplyUserFilter(q, query.UserID)
 
 	page := query.Page
 	pageSize := query.PageSize
@@ -3087,7 +3100,9 @@ func (receiver StockDataApi) GetTradingRecordList(query TradingRecordListQuery) 
 
 // GetTradingRecordStatistics 获取交易日志统计数据
 // 统计始终基于全部历史记录构建FIFO，确保总盈亏与当日盈亏真实准确，不受列表筛选条件影响
-func (receiver StockDataApi) GetTradingRecordStatistics() (*TradingRecordStatistics, error) {
+// GetTradingRecordStatistics 持仓/盈亏统计。
+// 014 批次 F02：userID>0 时只统计本用户的交易记录（变参：桌面端不传=不过滤）。
+func (receiver StockDataApi) GetTradingRecordStatistics(userID ...uint) (*TradingRecordStatistics, error) {
 	// FIFO 持仓批次，使用指针便于卖出扣减时直接修改剩余数量
 	type BuyRecord struct {
 		Volume  int64
@@ -3097,7 +3112,8 @@ func (receiver StockDataApi) GetTradingRecordStatistics() (*TradingRecordStatist
 
 	// 统计基于全部记录，FIFO需要完整历史才能正确计算持仓成本与已实现盈亏
 	var records []TradingRecord
-	err := db.Dao.Model(&TradingRecord{}).Order("trading_time ASC, id ASC").Find(&records).Error
+	sq := ApplyUserFilter(db.Dao.Model(&TradingRecord{}), firstUserID(userID))
+	err := sq.Order("trading_time ASC, id ASC").Find(&records).Error
 	if err != nil {
 		logger.SugaredLogger.Errorf("获取交易日志统计失败: %s", err.Error())
 		return nil, err

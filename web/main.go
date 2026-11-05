@@ -46,7 +46,13 @@ func main() {
 	data.InitAnalyzeSentiment()
 
 	// 数据库迁移
-	webserver.MigrateAllTables()
+	//
+	// 014 批次 F23（EDGE-14）：迁移失败必须 fail-closed —— 拒绝启动。
+	// 用户隔离 schema 迁移若出现隔离失效级失败（目标表缺 user_id 列），
+	// 该表的跨用户过滤在运行时不成立；继续启动会让服务「看起来隔离正常、实际可越权」。
+	if err := webserver.MigrateAllTables(); err != nil {
+		log.Fatalf("数据库迁移失败，服务拒绝启动: %v", err)
+	}
 
 	// 确保初始管理员账户存在
 	handlers.AdminEnsureInitialAdmin()

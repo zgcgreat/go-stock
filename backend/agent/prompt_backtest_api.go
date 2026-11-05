@@ -16,10 +16,35 @@ import (
 )
 
 // PromptBacktestApi 提示词模板主动回测 API。
-type PromptBacktestApi struct{}
+// PromptBacktestApi 提示词回测 API。
+type PromptBacktestApi struct {
+	// userID 用户隔离：本次请求的归属用户（Web 端 >0；桌面端 0）。
+	// 014 批次 F17（EDGE-16）：任务与选股两张表虽已有 user_id 列，
+	// 但写入不赋值、读取不过滤 —— 任务详情（含私有提示词与 AI 原始输出）跨用户可读。
+	userID uint
+}
 
-func NewPromptBacktestApi() *PromptBacktestApi {
-	return &PromptBacktestApi{}
+// NewPromptBacktestApi 构造提示词回测 API 实例。
+// 014 批次 F17：userID 变参 —— 传入时，任务的创建/列表/详情/选股/删除都按该用户隔离。
+func NewPromptBacktestApi(userID ...uint) *PromptBacktestApi {
+	uid := uint(0)
+	if len(userID) > 0 {
+		uid = userID[0]
+	}
+	return &PromptBacktestApi{userID: uid}
+}
+
+// ownedTask 按 ID 取回**本用户**的回测任务（归属不符视同不存在）。
+func (a *PromptBacktestApi) ownedTask(taskId uint) (*models.PromptBacktestTask, error) {
+	var task models.PromptBacktestTask
+	q := db.Dao.Model(&models.PromptBacktestTask{})
+	if a.userID > 0 {
+		q = q.Where("user_id = ?", a.userID)
+	}
+	if err := q.First(&task, taskId).Error; err != nil {
+		return nil, fmt.Errorf("任务不存在")
+	}
+	return &task, nil
 }
 
 // PromptBacktestCreateParams 创建任务参数。
@@ -114,13 +139,15 @@ func (a *PromptBacktestApi) CreatePromptBacktestTask(ctx context.Context, params
 		}
 		params.Name = strings.Join(names, " vs ") + "（" + params.StartDate + "~" + params.EndDate + "）"
 	}
-	aiConfigId := FirstAiConfigId(params.AiConfigId)
+	aiConfigId := FirstAiConfigId(params.AiConfigId, a.userID)
 
 	idStrs := make([]string, len(ids))
 	for i, v := range ids {
 		idStrs[i] = fmt.Sprintf("%d", v)
 	}
 	task := models.PromptBacktestTask{
+		// 014 批次 F17：任务归属创建者（服务端注入）。
+		UserID:           a.userID,
 		Name:             params.Name,
 		TemplateIds:      strings.Join(idStrs, ","),
 		AiConfigId:       aiConfigId,
@@ -143,7 +170,12 @@ func (a *PromptBacktestApi) CreatePromptBacktestTask(ctx context.Context, params
 // GetPromptBacktestTaskList 任务列表（按创建时间倒序）。
 func (a *PromptBacktestApi) GetPromptBacktestTaskList() ([]*models.PromptBacktestTask, error) {
 	var list []*models.PromptBacktestTask
-	if err := db.Dao.Model(&models.PromptBacktestTask{}).Order("created_at desc").Limit(100).Find(&list).Error; err != nil {
+	// 014 批次 F17：任务列表按用户隔离。
+	q := db.Dao.Model(&models.PromptBacktestTask{})
+	if a.userID > 0 {
+		q = q.Where("user_id = ?", a.userID)
+	}
+	if err := q.Order("created_at desc").Limit(100).Find(&list).Error; err != nil {
 		return nil, err
 	}
 	return list, nil
@@ -151,9 +183,10 @@ func (a *PromptBacktestApi) GetPromptBacktestTaskList() ([]*models.PromptBacktes
 
 // DeletePromptBacktestTask 删除任务及其全部选股记录（运行中的任务不可删）。
 func (a *PromptBacktestApi) DeletePromptBacktestTask(taskId uint) error {
-	var task models.PromptBacktestTask
-	if err := db.Dao.First(&task, taskId).Error; err != nil {
-		return fmt.Errorf("任务不存在")
+	// 014 批次 F17：删除前校验归属，防止删掉他人任务。
+	task, err := a.ownedTask(taskId)
+	if err != nil {
+		return err
 	}
 	if task.Status == "running" && time.Since(task.UpdatedAt) < 30*time.Minute {
 		return fmt.Errorf("任务正在执行中，无法删除")
@@ -166,10 +199,12 @@ func (a *PromptBacktestApi) DeletePromptBacktestTask(taskId uint) error {
 
 // GetPromptBacktestTaskDetail 任务详情：任务 + 各模板统计（含净值曲线与 Jaccard 稳定性）。
 func (a *PromptBacktestApi) GetPromptBacktestTaskDetail(taskId uint) (*PromptBacktestTaskDetail, error) {
-	var task models.PromptBacktestTask
-	if err := db.Dao.First(&task, taskId).Error; err != nil {
-		return nil, fmt.Errorf("任务不存在")
+	// 014 批次 F17：详情按 ID 直取前必须校验归属。
+	taskPtr, err := a.ownedTask(taskId)
+	if err != nil {
+		return nil, err
 	}
+	task := *taskPtr
 	var picks []models.PromptBacktestPick
 	if err := db.Dao.Where("task_id = ?", taskId).Find(&picks).Error; err != nil {
 		return nil, err
@@ -193,6 +228,10 @@ func (a *PromptBacktestApi) GetPromptBacktestPicks(taskId uint, templateId int, 
 	}
 	if pageSize <= 0 || pageSize > 200 {
 		pageSize = 20
+	}
+	// 014 批次 F17：选股明细先校验任务归属，防止用他人 taskId 读私有选股与 AI 原始输出。
+	if _, err := a.ownedTask(taskId); err != nil {
+		return PromptBacktestPickPageData{}, err
 	}
 	q := db.Dao.Model(&models.PromptBacktestPick{}).Where("task_id = ?", taskId)
 	if templateId > 0 {

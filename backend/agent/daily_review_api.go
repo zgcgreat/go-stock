@@ -467,11 +467,24 @@ func prevTradeDate(date string) string {
 }
 
 // FirstAiConfigId aiConfigId 为 0 时回退到第一个 AI 配置（保证默认任务开箱即用）
-func FirstAiConfigId(aiConfigId int) int {
+func FirstAiConfigId(aiConfigId int, userID uint) int {
+	// 014 批次 F18（EDGE-19）：只从**当前用户**的 AI 配置里选，
+	// 且传入的 aiConfigId 必须属于当前用户，否则拒绝使用。
+	//
+	// 原实现有两个缺陷：
+	//   ① aiConfigId > 0 时原样返回，不校验归属 → 可指定他人配置；
+	//   ② 回退用 data.GetSettingConfig()（全局语义），会取到 id 最小的
+	//      任意用户的配置，其 ApiKey 会被 cron 任务带去调用外部模型。
+	config := data.GetSettingConfigByUserID(userID)
 	if aiConfigId > 0 {
-		return aiConfigId
+		for _, c := range config.AiConfigs {
+			if c != nil && int(c.ID) == aiConfigId {
+				return aiConfigId
+			}
+		}
+		// 归属不符：宁可不选，也不使用他人的配置。
+		return 0
 	}
-	config := data.GetSettingConfig()
 	if len(config.AiConfigs) > 0 {
 		return int(config.AiConfigs[0].ID)
 	}

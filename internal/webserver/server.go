@@ -649,6 +649,9 @@ func (ws *WebServer) initRouter() {
 
 func (ws *WebServer) Start() error {
 	log.Printf("Starting web server on port %s", ws.port)
+	// 014 批次 F21（EDGE-09）：启动吊销令牌黑名单的周期清扫协程，
+	// 防止「吊销后再未被访问」的条目永久驻留内存（反复登出可致黑名单无界增长）。
+	middleware.StartRevokedTokenJanitor()
 	return ws.router.Run(":" + ws.port)
 }
 
@@ -657,7 +660,11 @@ func (ws *WebServer) GetRouter() *gin.Engine {
 }
 
 // MigrateAllTables 执行所有数据库表迁移
-func MigrateAllTables() {
+//
+// 014 批次 F23（EDGE-14）：返回错误。Web 端在「用户隔离 schema 迁移出现隔离失效级失败」时
+// 必须拒绝启动（fail-closed）—— 缺 user_id 列意味着该表的跨用户过滤在运行时根本不成立，
+// 服务照常启动等于对外宣称隔离有效而实际可越权。
+func MigrateAllTables() error {
 	db.Dao.AutoMigrate(
 		&data.Group{},
 		&data.GroupStock{},
@@ -707,7 +714,10 @@ func MigrateAllTables() {
 	)
 
 	// Web 端 SQLite 兼容迁移：用户隔离列与历史 settings 缺列补丁。
-	migrations.ApplyWebCompatibilityMigrations()
+	if err := migrations.ApplyWebCompatibilityMigrations(); err != nil {
+		return err
+	}
+	return nil
 }
 
 // parseCORSOrigins 将逗号分隔的源字符串解析为去空白后的列表。

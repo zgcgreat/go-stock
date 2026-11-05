@@ -40,6 +40,18 @@ func ApplyUserFilter(dbQuery *gorm.DB, userID uint) *gorm.DB {
 	return dbQuery
 }
 
+// FirstUserID 取「变参 userID」中的第一个值，供 services 层复用同一套语义：
+// 变参为空或首个为 0 时返回 0（桌面端语义：不过滤）。
+//
+// 014 批次 F13：services 层此前无法复用 data 包的私有 firstUserID，
+// 导致自选股列表的过滤逻辑无法下沉到统一助手。
+func FirstUserID(userID []uint) uint {
+	if len(userID) == 0 {
+		return 0
+	}
+	return userID[0]
+}
+
 // identitySettingFields 是「身份类」字段：不属于配置语义，复制配置时必须跳过，
 // 否则新用户的配置行会继承全局行的主键与时间戳。
 var identitySettingFields = map[string]struct{}{
@@ -442,6 +454,12 @@ func ApplySensitiveWritePolicy(updates map[string]any, s *Settings) map[string]a
 //
 // 「留空 = 不修改」意味着常规保存无法删除密钥，因此提供显式清除入口：
 // Web 的 POST /config 可携带 clearSensitiveFields 数组，由 handler 调用本函数。
+//
+// 014 批次 F25（EDGE-11）：用户**没有配置行**时改为幂等成功（返回 nil）。
+//
+// 原实现返回「用户 %d 尚无配置」错误，而 handler 收到错误就**中断整个响应**并返回 code:1 ——
+// 此时用户的其它设置其实已经保存成功，用户却收到「清除字段失败」的提示，
+// 前端会误判为整体保存失败。语义上「本来就没有密钥，清除也算成功」是更自然的。
 func ClearSensitiveSetting(userID uint, jsonName string) error {
 	column, ok := sensitiveSettingColumns[jsonName]
 	if !ok {
@@ -455,8 +473,9 @@ func ClearSensitiveSetting(userID uint, jsonName string) error {
 	if result.Error != nil && !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("查询现有配置失败: %w", result.Error)
 	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("用户 %d 尚无配置", userID)
+	if result.RowsAffected == 0 || existing.ID == 0 {
+		// 幂等：用户尚无配置行 → 没有可清除的机密字段，视为成功。
+		return nil
 	}
 	return db.Dao.Model(&Settings{}).Where("id = ?", existing.ID).Update(column, "").Error
 }

@@ -60,6 +60,46 @@ var cronTaskPromptRefKeys = []string{"promptId", "prompt_id", "sysPromptId", "sy
 // cronTaskAIConfigRefKeys 任务参数中引用 AI 配置的键名。
 var cronTaskAIConfigRefKeys = []string{"aiConfigId", "ai_config_id"}
 
+// cronPlazaSyncParams 提示词广场同步任务的参数结构。
+//
+// 014 批次 F28（GAP-04 / AC-8）：创建/更新期与执行期共用同一份结构，
+// 保证「入库前被校验的字段」与「执行期实际使用的字段」严格一致。
+// encoding/json 的字段名匹配是大小写不敏感的，若两处各写各的解析，
+// 大小写变体（如 APiBase）可能在校验侧被漏掉、在执行侧却照样生效，形成绕过。
+type cronPlazaSyncParams struct {
+	ApiBase  string `json:"apiBase"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// ValidateCronTaskApiBase 校验任务参数里的 apiBase 是否可安全访问（SSRF 防护）。
+//
+// 014 批次 F28（GAP-04 / AC-8）：SSRF 校验此前只发生在执行期
+// （executePromptPlazaSync），内网地址可以在创建/更新时直接入库，
+// 直到任务被调度触发才被拦。这里把同一套判定前移到入库之前（执行期校验保留，双保险）。
+//
+// 语义是「跳过」而不是「误杀」——只有参数里确实带了 apiBase 才拦：
+//   - 参数为空：跳过；
+//   - 参数不是合法 JSON：跳过（非法 JSON 由 ValidateCronTaskReferences 负责报错）；
+//   - 参数里没有 apiBase 字段：跳过（普通任务类型不带这个参数）；
+//   - apiBase 为空字符串：跳过（执行期会回落到默认地址并照常校验）。
+//
+// 带 apiBase 且非空时，走与执行期完全相同的 ValidatePlazaApiBase 判定。
+func ValidateCronTaskApiBase(paramsJSON string) error {
+	if strings.TrimSpace(paramsJSON) == "" {
+		return nil
+	}
+	var params cronPlazaSyncParams
+	if err := json.Unmarshal([]byte(paramsJSON), &params); err != nil {
+		return nil
+	}
+	apiBase := strings.TrimSpace(params.ApiBase)
+	if apiBase == "" {
+		return nil
+	}
+	return ValidatePlazaApiBase(apiBase)
+}
+
 // ValidateCronTaskReferences 校验任务参数里引用的提示词模板 / AI 配置是否属于当前用户。
 //
 // 规则：

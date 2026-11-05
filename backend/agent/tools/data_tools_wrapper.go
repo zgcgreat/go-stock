@@ -1924,7 +1924,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"AddDailyOperationPlan",
 		"创建每日操作计划：将 AI 生成的操作方案结构化保存，支持多情景方案、操作纪律、盘中量化预警（触发价/止损/目标价区间）和多渠道通知（软件内/飞书/钉钉）",
 		map[string]*schema.ParameterInfo{
@@ -1983,7 +1983,7 @@ func GetAllDataTools() []tool.BaseTool {
 					`默认 ["app","feishu","dingding"]。示例：["app","feishu"]`,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			stockCode := strings.TrimSpace(gjson.Get(args, "stockCode").String())
 			stockName := strings.TrimSpace(gjson.Get(args, "stockName").String())
 			if stockCode == "" || stockName == "" {
@@ -2025,7 +2025,8 @@ func GetAllDataTools() []tool.BaseTool {
 				EnableAlert:     enableAlert,
 				NotifyChannels:  string(channelsJSON),
 			}
-			result := data.NewDailyOperationPlanApi().SaveDailyOperationPlan(plan)
+			// 014 批次 F06：新建计划归属当前用户（服务端注入，不信任模型入参）。
+			result := data.NewDailyOperationPlanApi().SaveDailyOperationPlan(plan, agentUserID(ctx))
 			var lines []string
 			if strings.Contains(result, "成功") {
 				lines = append(lines, fmt.Sprintf("✅ %s(%s) 操作计划已创建，计划日期 %s", stockName, stockCode, planDate))
@@ -2046,7 +2047,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetDailyOperationPlanList",
 		"查询每日操作计划列表，返回 Markdown 格式的计划详情（含情景方案、量化价位、操作纪律等），供分析。支持按股票代码/名称/日期/状态筛选。",
 		map[string]*schema.ParameterInfo{
@@ -2075,9 +2076,10 @@ func GetAllDataTools() []tool.BaseTool {
 				Desc: "每页条数，默认 20，最大 100",
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			query := data.BuildPlanQuery(args)
-			result, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanList(query)
+			// 014 批次 F06：只列当前用户的操作计划。
+			result, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanList(query, agentUserID(ctx))
 			if err != nil {
 				return "❌ 查询失败: " + err.Error(), nil
 			}
@@ -2085,7 +2087,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"UpdateDailyOperationPlan",
 		"编辑修改已有操作计划（部分更新，仅更新传入的字段，未传入字段保持原值）。需要先通过 GetDailyOperationPlanList 获取计划 ID。",
 		map[string]*schema.ParameterInfo{
@@ -2140,12 +2142,14 @@ func GetAllDataTools() []tool.BaseTool {
 				Desc: `通知渠道 JSON 数组字符串（可选）：app/feishu/dingding。示例：["app","feishu"]`,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			planID := uint(gjson.Get(args, "planId").Int())
 			if planID == 0 {
 				return "❌ 参数 planId 不能为空。可先调用 GetDailyOperationPlanList 查询计划列表获取 ID。", nil
 			}
-			existing, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID)
+			// 014 批次 F27（GAP-02 / AC-17）：按 ID 读取也必须限定归属，
+			// 否则可遍历 ID 读出他人的操作计划内容。
+			existing, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID, agentUserID(ctx))
 			if err != nil || existing.ID == 0 {
 				return fmt.Sprintf("❌ 计划 ID %d 不存在", planID), nil
 			}
@@ -2194,7 +2198,7 @@ func GetAllDataTools() []tool.BaseTool {
 				channelsJSON, _ := json.Marshal(channels)
 				updated.NotifyChannels = string(channelsJSON)
 			}
-			result := data.NewDailyOperationPlanApi().SaveDailyOperationPlan(updated)
+			result := data.NewDailyOperationPlanApi().SaveDailyOperationPlan(updated, agentUserID(ctx))
 			if strings.Contains(result, "成功") {
 				return fmt.Sprintf("✅ %s(%s) 操作计划已更新\n📋 计划ID：%d，计划日期：%s\n👉 可在「研究中心 → 每日操作计划」页面查看详情",
 					updated.StockName, updated.StockCode, planID, updated.PlanDate), nil
@@ -2203,7 +2207,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"UpdateDailyOperationPlanStatus",
 		"快速更新操作计划状态。需要计划 ID 和新状态值。",
 		map[string]*schema.ParameterInfo{
@@ -2218,7 +2222,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			planID := uint(gjson.Get(args, "planId").Int())
 			status := strings.TrimSpace(gjson.Get(args, "status").String())
 			if planID == 0 {
@@ -2228,11 +2232,13 @@ func GetAllDataTools() []tool.BaseTool {
 			if !validStatus[status] {
 				return "❌ 参数 status 无效，可选值：pending(待执行)、executing(执行中)、done(已完成)、cancelled(已取消)", nil
 			}
-			existing, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID)
+			// 014 批次 F27（GAP-02 / AC-17）：按 ID 读取也必须限定归属，
+			// 否则可遍历 ID 读出他人的操作计划内容。
+			existing, err := data.NewDailyOperationPlanApi().GetDailyOperationPlanByID(planID, agentUserID(ctx))
 			if err != nil || existing.ID == 0 {
 				return fmt.Sprintf("❌ 计划 ID %d 不存在", planID), nil
 			}
-			if err := data.NewDailyOperationPlanApi().UpdateDailyOperationPlanStatus(planID, status); err != nil {
+			if err := data.NewDailyOperationPlanApi().UpdateDailyOperationPlanStatus(planID, status, agentUserID(ctx)); err != nil {
 				return "❌ 状态更新失败: " + err.Error(), nil
 			}
 			return fmt.Sprintf("✅ %s(%s) 操作计划状态已更新", existing.StockName, existing.StockCode), nil
@@ -2542,7 +2548,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetFollowedStocks",
 		"获取用户关注/自选的股票列表",
 		map[string]*schema.ParameterInfo{
@@ -2552,7 +2558,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			type followedRow struct {
 				StockCode string  `md:"股票代码"`
 				Name      string  `md:"股票名称"`
@@ -2560,11 +2566,13 @@ func GetAllDataTools() []tool.BaseTool {
 				Volume    int64   `md:"持仓数量"`
 			}
 			groupId := int(gjson.Get(args, "groupId").Int())
+			// 014 批次 F03：自选股归属取自 ctx，避免读到他人自选与成本价。
+			uid := agentUserID(ctx)
 			var rows []followedRow
 			if groupId > 0 {
-				groupStocks := data.NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId)
+				groupStocks := data.NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId, uid)
 				for _, gs := range groupStocks {
-					stockInfo := data.NewStockDataApi().GetFollowedStockByStockCode(gs.StockCode)
+					stockInfo := data.NewStockDataApi().GetFollowedStockByStockCode(gs.StockCode, uid)
 					if stockInfo.StockCode != "" {
 						rows = append(rows, followedRow{
 							StockCode: stockInfo.StockCode,
@@ -2575,7 +2583,7 @@ func GetAllDataTools() []tool.BaseTool {
 					}
 				}
 			} else {
-				list := data.NewStockDataApi().GetFollowList(0)
+				list := data.NewStockDataApi().GetFollowList(0, uid)
 				if list != nil {
 					for _, s := range *list {
 						rows = append(rows, followedRow{
@@ -6204,14 +6212,16 @@ func GetAllDataTools() []tool.BaseTool {
 
 	// === 分组与概念标签管理（16 个工具）===
 	// 1. GetStockGroups
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetStockGroups",
 		"获取所有股票分组列表，以及每个分组下的股票代码。可用于查看分组结构、确认分组ID。",
 		map[string]*schema.ParameterInfo{},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			// 014 批次 F04：分组与分组内股票都按当前用户过滤。
+			uid := agentUserID(ctx)
 			groupApi := data.NewStockGroupApi(db.Dao)
-			groups := groupApi.GetGroupList()
-			allStocks := groupApi.GetAllGroupStocks()
+			groups := groupApi.GetGroupList(uid)
+			allStocks := groupApi.GetAllGroupStocks(uid)
 			stocksByGroup := map[int][]string{}
 			for _, gs := range allStocks {
 				stocksByGroup[int(gs.GroupID)] = append(stocksByGroup[int(gs.GroupID)], gs.StockCode)
@@ -6254,7 +6264,7 @@ func GetAllDataTools() []tool.BaseTool {
 			}
 			groupApi := data.NewStockGroupApi(db.Dao)
 			lower := strings.ToLower(name)
-			for _, g := range groupApi.GetGroupList() {
+			for _, g := range groupApi.GetGroupList(agentUserID(ctx)) {
 				if strings.ToLower(g.Name) == lower {
 					return fmt.Sprintf("✅ 分组「%s」已就绪（ID: %d）", name, g.ID), nil
 				}
@@ -6262,7 +6272,7 @@ func GetAllDataTools() []tool.BaseTool {
 			if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}, agentUserID(ctx)) {
 				return fmt.Sprintf("❌ 创建分组失败：%s", name), nil
 			}
-			for _, g := range groupApi.GetGroupList() {
+			for _, g := range groupApi.GetGroupList(agentUserID(ctx)) {
 				if strings.ToLower(g.Name) == lower {
 					return fmt.Sprintf("✅ 分组「%s」已就绪（ID: %d）", name, g.ID), nil
 				}
@@ -6553,7 +6563,7 @@ func GetAllDataTools() []tool.BaseTool {
 			var stocksByCode map[string][]int
 			if clearExisting {
 				stocksByCode = map[string][]int{}
-				for _, gs := range groupApi.GetAllGroupStocks() {
+				for _, gs := range groupApi.GetAllGroupStocks(agentUserID(ctx)) {
 					stocksByCode[gs.StockCode] = append(stocksByCode[gs.StockCode], int(gs.GroupID))
 				}
 			}
@@ -6566,13 +6576,13 @@ func GetAllDataTools() []tool.BaseTool {
 				}
 				normalized := normalizeStockCodeEino(rawCode)
 				// 查找/创建分组
-				gid, found := findGroupByNameEino(gName)
+				gid, found := findGroupByNameEino(gName, agentUserID(ctx))
 				if !found {
 					if !groupApi.AddGroup(data.Group{Name: gName, Sort: 1}, agentUserID(ctx)) {
 						fail = append(fail, rawCode)
 						continue
 					}
-					gid, found = findGroupByNameEino(gName)
+					gid, found = findGroupByNameEino(gName, agentUserID(ctx))
 					if !found {
 						fail = append(fail, rawCode)
 						continue
@@ -6603,7 +6613,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetTradingRecordList",
 		"查询用户交易日志（买入/卖出记录）。可按股票代码或名称关键词、买卖方向、交易日期范围筛选，并支持分页。返回包含盈亏金额、盈亏率等信息。",
 		map[string]*schema.ParameterInfo{
@@ -6638,7 +6648,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			page := int(gjson.Get(args, "page").Int())
 			pageSize := int(gjson.Get(args, "pageSize").Int())
 			if page <= 0 {
@@ -6648,6 +6658,8 @@ func GetAllDataTools() []tool.BaseTool {
 				pageSize = 20
 			}
 			pageData, err := data.NewStockDataApi().GetTradingRecordList(data.TradingRecordListQuery{
+				// 014 批次 F02：归属取自 ctx（服务端注入），不信任模型入参。
+				UserID:    agentUserID(ctx),
 				Keyword:   gjson.Get(args, "keyword").String(),
 				Direction: gjson.Get(args, "direction").String(),
 				StartDate: gjson.Get(args, "startDate").String(),
@@ -6697,12 +6709,13 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetTradingRecordStatistics",
 		"获取用户交易日志的统计概况，包括累计买入/卖出金额、总盈亏、收益率、当前持仓数、持仓成本与市值，以及当日盈亏与收益率。基于全部历史记录按FIFO计算，无需传参。",
 		map[string]*schema.ParameterInfo{},
-		func(args string) (string, error) {
-			stats, err := data.NewStockDataApi().GetTradingRecordStatistics()
+		func(ctx context.Context, args string) (string, error) {
+			// 014 批次 F02：统计只覆盖本用户的交易记录。
+			stats, err := data.NewStockDataApi().GetTradingRecordStatistics(agentUserID(ctx))
 			if err != nil {
 				return "", err
 			}
@@ -6733,7 +6746,7 @@ func GetAllDataTools() []tool.BaseTool {
 	))
 
 	// ==================== 提示词模板管理（4 个工具） ====================
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"ListPromptTemplates",
 		"查询提示词模板列表。可按名称关键词模糊搜索（如传\"龙头\"可命中\"龙头战法复盘\"）、按类型筛选，为空则返回全部。返回摘要列表（content 截断为 200 字预览）。当用户想查看已有提示词模板、查找某个模板时使用。",
 		map[string]*schema.ParameterInfo{
@@ -6748,10 +6761,11 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			name := gjson.Get(args, "name").String()
 			promptType := gjson.Get(args, "type").String()
-			templates := data.NewPromptTemplateApi().GetPromptTemplates(name, promptType)
+			// 014 批次 F05：只列本用户的提示词模板。
+			templates := data.NewPromptTemplateApi().GetPromptTemplates(name, promptType, agentUserID(ctx))
 			type summary struct {
 				ID        int    `json:"id"`
 				Name      string `json:"name"`
@@ -6779,7 +6793,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetPromptTemplate",
 		"按 ID 获取单个提示词模板的完整内容。当需要查看模板全文时使用。",
 		map[string]*schema.ParameterInfo{
@@ -6789,12 +6803,14 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			id := gjson.Get(args, "id").Int()
 			if id <= 0 {
 				return "参数 id 不能为空且必须为正整数", nil
 			}
-			content := data.NewPromptTemplateApi().GetPromptTemplateByID(int(id))
+			// 014 批次 F05：按 ID 读取也必须限定归属，
+			// 否则可遍历 ID 读出任意用户的私有提示词全文。
+			content := data.NewPromptTemplateApi().GetUserPromptTemplateByID(int(id), agentUserID(ctx))
 			if content == "" {
 				return fmt.Sprintf("未找到 id=%d 的提示词模板", id), nil
 			}

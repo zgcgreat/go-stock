@@ -580,8 +580,17 @@ func (s *TradingService) UpdateTradingRecord(record data.TradingRecord) error {
 		return err
 	}
 	// Updates(struct) 会忽略零值字段，收盘价快照单独写入保证落库
-	if err := db.Dao.Model(&data.TradingRecord{}).Where("id = ?", record.ID).
-		Update("recorded_close_price", record.RecordedClosePrice).Error; err != nil {
+	//
+	// 014 批次 F07（修 BLIND-07）：这条补写语句原先只按 id 定位，
+	// 漏了 user_id 条件 —— 用户 B 只要猜到 id 就能改写用户 A 的收盘价快照。
+	//
+	// 这里**重新构造**查询对象而不是复用上面的 q：GORM 的链式查询对象在执行
+	// Updates 后 statement 里会残留 SET 子句，复用可能产生意料外的 SQL。
+	snapshotQ := db.Dao.Model(&data.TradingRecord{}).Where("id = ?", record.ID)
+	if record.UserID > 0 {
+		snapshotQ = snapshotQ.Where("user_id = ?", record.UserID)
+	}
+	if err := snapshotQ.Update("recorded_close_price", record.RecordedClosePrice).Error; err != nil {
 		logger.SugaredLogger.Errorf("更新交易日志收盘价快照失败: %s", err.Error())
 		return err
 	}

@@ -51,6 +51,10 @@ type SignalTradeQuery struct {
 	EndTime   int64  `json:"endTime"`
 	Page      int    `json:"page"`
 	PageSize  int    `json:"pageSize"`
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端按登录用户注入。
+	// 014 批次 F08：信号交易流水继承信号记录的归属，查询侧必须按此过滤，
+	// 否则普通用户可读到他人信号的成交明细（订单号/金额/盈亏）。
+	UserID uint `json:"-"`
 }
 
 // SignalTradePageData 模拟交易流水分页结果。

@@ -33,6 +33,11 @@ type OpenAi struct {
 	// 避免配置名混入模型维度统计。
 	ConfigName string `json:"config_name"`
 	ChatSource string `json:"-"`
+	// UserID 用户隔离：本次对话的归属用户（Web 端 >0；桌面端/服务端级任务 0）。
+	// 014 批次 F12：老 SSE 工具链（openai_tools.go → tool_registry.go 的 ToolHandler）
+	// 通过本字段拿到归属，使工具层的私有数据查询按用户过滤。
+	// 不放在 ctx 里是因为这条链路没有 context.Context 透传。
+	UserID uint `json:"-"`
 }
 
 func (o *OpenAi) Ctx() context.Context     { return o.ctx }
@@ -50,7 +55,10 @@ func (o OpenAi) String() string {
 		o.BaseUrl, o.Model, o.MaxTokens, o.Temperature, o.Prompt, o.TimeOut, o.QuestionTemplate, o.CrawlTimeOut, o.KDays, o.BrowserPath)
 }
 
-func NewDeepSeekOpenAi(ctx context.Context, aiConfigId int) *OpenAi {
+// NewDeepSeekOpenAi 构造对话实例。
+// 014 批次 F12：userID 变参 —— 传入时，工具链的私有数据查询按该用户过滤。
+// 不传（桌面端、服务端级飞书机器人）时保持 0 = 不过滤。
+func NewDeepSeekOpenAi(ctx context.Context, aiConfigId int, userID ...uint) *OpenAi {
 	settingConfig := GetSettingConfig()
 	aiConfig, find := lo.Find(settingConfig.AiConfigs, func(item *AIConfig) bool {
 		return uint(aiConfigId) == item.ID
@@ -88,6 +96,7 @@ func NewDeepSeekOpenAi(ctx context.Context, aiConfigId int) *OpenAi {
 		CrawlTimeOut:     settingConfig.CrawlTimeOut,
 		KDays:            settingConfig.KDays,
 		BrowserPath:      settingConfig.BrowserPath,
+		UserID:           firstUserID(userID),
 	}
 	return o
 }
