@@ -1915,9 +1915,11 @@ function handleTreemap() {
 </script>
 
 <template>
-  <!-- [增量叠加] 上游新版「市场概览」区块；下方 Web 自研的异动分析套件保持原样，不替换、不删减 -->
-  <MarketOverview :dark-theme="darkTheme" :chart-height="chartHeight"/>
-
+  <!-- [增量叠加] 上游新版「市场概览」区块（跑马灯 / 市场情绪 / 指数分时·涨跌停·融资融券 / 韩国市场），原样叠加不改。
+       Web 自研的异动分析套件（「主要股指」折叠块）经 #after-marquee 插槽插入到跑马灯之下：
+       即向左流动的全球股指跑马灯在上、「主要股指」在下；图表内容、折叠开关与后端接口均保持原样。 -->
+  <MarketOverview :dark-theme="darkTheme" :chart-height="chartHeight">
+    <template #after-marquee>
   <n-collapse :trigger-areas="triggerAreas" :default-expanded-names="['1']" display-directive="show">
     <n-collapse-item  name="1" >
       <template #header>
@@ -2043,6 +2045,9 @@ function handleTreemap() {
       </n-collapse-transition>
     </n-collapse-item>
   </n-collapse>
+    </template>
+  </MarketOverview>
+
   <n-modal v-model:show="showDimensionModal" preset="card" :title="dimensionModalTitle" style="width: 800px;max-width: calc(100vw - 32px);" :mask-closable="true">
     <div ref="dimensionDetailChartRef" style="width: 100%;height: 450px;--wails-draggable:no-drag"></div>
   </n-modal>

@@ -6,7 +6,6 @@ import {
   GetIndexTline,
   GetSectorAnchors,
   GetMarketEmotion,
-  GetIndexQuotes,
   GlobalStockIndexes,
   RzrqTrend,
   GetGlobalIndexTrend,
@@ -158,40 +157,15 @@ const emotion = ref(null)          // 市场情绪数据
 // 全球主要股指
 const globalIndexes = ref([])
 
-// A股四大指数（上证指数/深证成指/创业板指/科创50）- 从财联社API获取
-const aShareIndexNames = ['上证指数', '深证成指', '创业板指', '科创50']
-const aShareIndexes = ref([])
-async function handleIndexQuotes() {
-  try {
-    const quotes = await GetIndexQuotes()
-    if (!quotes || quotes.length === 0) return
-    aShareIndexes.value = aShareIndexNames
-      .map(n => {
-        const q = quotes.find(i => i.secu_name === n || i.secu_name.startsWith(n) || n.startsWith(i.secu_name))
-        return q ? {
-          name: q.secu_name,
-          lastPx: q.last_px,
-          change: (q.change * 100).toFixed(2) + '%'
-        } : null
-      })
-      .filter(Boolean)
-    console.log('[AnalyzeMartket] aShareIndexes:', aShareIndexes.value)
-  } catch (error) {
-    console.error('获取A股指数行情失败:', error)
-  }
-}
-
 onMounted(() => {
   handleChart()
   handleTlineChart()
   handleKoreaCharts()
   handleRzrqChart()
   handleGlobalIndexes()
-  handleIndexQuotes()
   handleEmotion()
   handleChartInterval = setInterval(function () {
     handleGlobalIndexes()
-    handleIndexQuotes()
     handleEmotion()
     // 韩国KOSPI指数与SK海力士分时始终为当日实时数据（KST交易时段与A股不同，不受日期筛选影响）
     handleKoreaCharts()
@@ -1039,6 +1013,11 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
       </span>
     </n-marquee>
 
+    <!-- [Web 增量插槽] 跑马灯下方、「市场情绪」上方的扩展位。
+         Web 自研的「主要股指」异动分析套件经此插槽插入到跑马灯之下（即主要股指之上方区域的起点）；
+         上游桌面端无此插槽，移除即还原为上游原生布局。 -->
+    <slot name="after-marquee" />
+
     <!-- 市场情绪 + 成交额 + 日期选择 + A股四大指数 -->
     <n-flex justify="space-between" align="center" :wrap="false" style="margin-bottom: 8px;padding: 0 4px">
       <n-flex :wrap="false" align="center" style="gap:12px">
@@ -1078,26 +1057,16 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
 
     <!-- 指数分时图 + 涨跌停图 + 融资融券走势 三图一行（右上角可全屏查看） -->
     <div style="display:flex;gap:8px;align-items:flex-start;--wails-draggable:no-drag">
-      <div style="flex:1.4;min-width:0;display:flex;flex-direction:column;--wails-draggable:no-drag">
-        <!-- A股四大指数实时报价：置于「指数分时」图表正上方 -->
-        <div style="height:22px;display:flex;align-items:center;gap:14px;flex-wrap:nowrap;overflow:hidden;padding:0 2px;--wails-draggable:no-drag">
-          <n-text v-for="idx in aShareIndexes" :key="idx.name" :type="getChangeType(idx.change)" strong style="font-size:12px;white-space:nowrap;line-height:18px">
-            {{ idx.name }}
-            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ idx.lastPx?.toFixed(2) }}</n-text>
-            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ formatChange(idx.change) }}</n-text>
-          </n-text>
-        </div>
-        <div style="position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
-          <div ref="tlineChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
-          <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
-                    @click="openFullscreen('tline')">
-            <template #icon>
-              <n-icon :component="ExpandOutline"/>
-            </template>
-          </n-button>
-        </div>
+      <div style="flex:1.4;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div ref="tlineChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
+                  @click="openFullscreen('tline')">
+          <template #icon>
+            <n-icon :component="ExpandOutline"/>
+          </template>
+        </n-button>
       </div>
-      <div style="flex:1;min-width:0;margin-top:22px;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
         <div ref="limitChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
         <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
                   @click="openFullscreen('limit')">
@@ -1106,7 +1075,7 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
           </template>
         </n-button>
       </div>
-      <div style="flex:1;min-width:0;margin-top:22px;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
         <div ref="rzrqChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
         <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
                   @click="openFullscreen('rzrq')">
