@@ -1,0 +1,161 @@
+{
+  "currentPhase": 8,
+  "gates": {
+    "G0": {
+      "passed": true,
+      "at": "2026-11-05T08:10:55.708Z",
+      "type": "auto"
+    },
+    "G1": {
+      "passed": true,
+      "at": "2026-11-05T08:13:17.404Z",
+      "type": "auto"
+    },
+    "G2": {
+      "passed": true,
+      "at": "2026-11-05T04:00:33.570Z",
+      "type": "manual"
+    },
+    "G2.5": {
+      "passed": true,
+      "at": "2026-11-05T08:14:27.146Z",
+      "type": "manual"
+    },
+    "G3": {
+      "passed": true,
+      "at": "2026-11-05T08:34:44.996Z",
+      "type": "manual"
+    },
+    "G3.5": {
+      "passed": true,
+      "at": "2026-11-05T08:35:01.218Z",
+      "type": "manual"
+    },
+    "G4": {
+      "passed": true,
+      "at": "2026-11-05T08:37:43.606Z",
+      "type": "auto"
+    },
+    "G5": {
+      "passed": true,
+      "at": "2026-11-05T14:31:55.527Z",
+      "type": "manual"
+    },
+    "G6": {
+      "passed": true,
+      "at": "2026-11-05T14:32:01.014Z",
+      "type": "auto"
+    },
+    "G7": {
+      "passed": true,
+      "at": "2026-11-05T14:32:05.492Z",
+      "type": "manual"
+    },
+    "G7.5": {
+      "passed": true,
+      "at": "2026-11-05T14:32:10.142Z",
+      "type": "manual"
+    },
+    "G8": {
+      "passed": true,
+      "at": "2026-11-05T14:34:24.275Z",
+      "type": "auto"
+    }
+  },
+  "outputs": {
+    "00-strategy.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\00-strategy.md",
+      "at": "2026-11-05T08:10:55.705Z"
+    },
+    "01-analysis.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\01-analysis.md",
+      "at": "2026-11-05T08:13:17.401Z"
+    },
+    "01b-context.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\01b-context.md",
+      "at": "2026-11-05T08:14:27.139Z"
+    },
+    "02-design.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\02-design.md",
+      "at": "2026-11-05T08:34:44.990Z"
+    },
+    "02a-variants.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\02a-variants.md",
+      "at": "2026-11-05T08:35:01.211Z"
+    },
+    "03-tasks.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\03-tasks.md",
+      "at": "2026-11-05T08:37:43.603Z"
+    },
+    "04-wave-logs.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\04-wave-logs.md",
+      "at": "2026-11-05T14:31:55.425Z"
+    },
+    "05-test-report.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\05-test-report.md",
+      "at": "2026-11-05T14:32:01.012Z"
+    },
+    "06-review.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\06-review.md",
+      "at": "2026-11-05T14:32:05.486Z"
+    },
+    "07-canary.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\07-canary.md",
+      "at": "2026-11-05T14:32:10.135Z"
+    },
+    "08-archive.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\014-user-isolation-fix-2026-11-05\\08-archive.md",
+      "at": "2026-11-05T14:34:24.272Z"
+    }
+  },
+  "mode": "strict",
+  "skips": [],
+  "approvals": {
+    "G2": {
+      "note": "用户 2026-11-05 11:32 通过选择题确认：Strict 模式 / 审计+修复+分层提交 / 本地自研改动先单独提交隔离；Phase 2a 采用变体 B",
+      "noteHash": "e458ecf752805deb",
+      "at": "2026-11-05T04:00:33.567Z",
+      "via": "cli"
+    },
+    "G2.5": {
+      "note": "用户 2026-11-05 16:05 确认 4 项决策；Phase 1b 捕获 8 项技术选型，核心=配置三分类模型 + 桌面端零改动约束",
+      "noteHash": "2f63f2dfe29a9b1f",
+      "at": "2026-11-05T08:14:27.145Z",
+      "via": "cli"
+    },
+    "G3": {
+      "note": "用户 2026-11-05 16:05 确认 4 项决策；Phase 2 产出 25 项决策 + 7 条 ADR；Phase 2a 枪战 3 个高风险决策点，胜出 A2/B3/C2",
+      "noteHash": "5e22aff36b4bd2ee",
+      "at": "2026-11-05T08:34:44.995Z",
+      "via": "cli"
+    },
+    "G3.5": {
+      "note": "Phase 2a 枪战 3 个高风险决策点：VD-1 脱敏落点 A2 白名单投影 / VD-2 收口 B3 分域混合 / VD-3 文件隔离 C2 画像+报告归档；加权得分 4.90 / 4.70 / 4.35",
+      "noteHash": "a9ac25db1a1b2efb",
+      "at": "2026-11-05T08:35:01.216Z",
+      "via": "cli"
+    },
+    "G5": {
+      "note": "W1~W5 实施完成，产物 04-wave-logs.md 已落盘",
+      "noteHash": "d29038e414fb6bb7",
+      "at": "2026-11-05T14:31:55.526Z",
+      "via": "cli"
+    },
+    "G7": {
+      "note": "三层对抗审查完成：Blind 10 项 + EDGE 19 项 + Acceptance 层 8 项（GAP-01~08）全部闭环，P0 0 项遗留、P1 0 项遗留；黑盒 24/24 PASS、静态 STATIC-01~05 全通过、浏览器实机 6/6 PASS",
+      "noteHash": "464cdfeb13c2a19b",
+      "at": "2026-11-05T14:32:05.491Z",
+      "via": "cli"
+    },
+    "G7.5": {
+      "note": "灰度验证通过：黑盒 24/24、静态 STATIC-01~05、浏览器实机 6/6（成本价/持仓量/报警位落库、跨用户隔离、localStorage 命名空间、0 pageerror）",
+      "noteHash": "29206c0e79e71a24",
+      "at": "2026-11-05T14:32:10.141Z",
+      "via": "cli"
+    }
+  },
+  "aiContextDoc": ".workbuddy/memory/MEMORY.md",
+  "lastIntelScan": null,
+  "createdAt": "2026-11-05T03:34:16.349Z",
+  "updatedAt": "2026-11-05T14:34:24.276Z"
+}
