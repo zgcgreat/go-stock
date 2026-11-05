@@ -43,6 +43,9 @@ import { extractOHLCV } from './bars'
 import { BUY_SELL_SCORE_OPTIONS, CN_TZ, DAILY_LIKE_KLT, DEFAULT_ADJUST, INTERVALS } from './constants'
 import { chartTimeToUtcMs } from './time'
 import { claimAlertToneOnce, playBuySellAlertTone, playTemaConfirmAlertTone, primeAlertAudio, primeAlertSpeech, speakAlertText } from './alertSound'
+// 014 批次 W3：本地持久化 key 按用户命名空间化（u:<userId>: 前缀），
+// 避免 A 用户的监控配置串到 B 用户。桌面端无 user_info 时 scopedKey 原样返回 key。
+import { scopedKey } from '../../utils/auth.js'
 
 /** 监控池上限（单轮取数总量上限，防止把 tick 预算撑爆；股票/OKX 池各自独立计数） */
 export const SIGNAL_POOL_LIMIT = 50

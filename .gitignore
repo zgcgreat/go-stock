@@ -117,6 +117,8 @@ logs/
 dist/
 dist-old-*/
 tmp-dist-*/
+dist-w5tmp/
+dist-*tmp/
 ai-assistant-web/data/*.db*
 ai-assistant-web/static/
 *.exe
