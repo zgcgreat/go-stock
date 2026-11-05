@@ -143,3 +143,6 @@ frontend/dist-sync-test/
 
 # 临时诊断目录
 .diag/
+
+# 编译临时产物（编辑器/工具生成的备份后缀）
+*.exe~

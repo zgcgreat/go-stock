@@ -20,8 +20,25 @@
 
 ## 核心设计原则
 - **桌面端不改动**；**用户隔离**：`userID=0` 桌面不过滤，`userID>0` Web 过滤，公共数据不按 userID 过滤
+- **✅ 014 批次（2026-11-05）已完成闭环**，commit `1f791fe`（55 文件）+ `c284f21`。三层对抗审查共 29 项缺陷（BLIND 10 + EDGE 19）+ 灰度发现 F29 = **37 项全部闭环**。
+  产物：`.devflow/014-user-isolation-fix-2026-11-05/`（00~08 全套 + 三份审查底稿）；教训沉淀 `.devflow/memory/LESSONS.md` L-5~L-9。
+  验证：黑盒 24/24 · 静态 5/5 · **灰度实机 17/17** · 单元守卫全绿 · build/vet 全绿。
+  - **⚠️ 根因（最重要）**：013 审计**只覆盖 HTTP handler 路径**，漏掉两条平行 Agent 工具链。
+    老 SSE 链（`backend/data/openai_tools.go`→`tool_registry.go`→`ToolContext`）**完全不经过 handler**，
+    且 `ToolContext.UserID` 字段**早已存在却从未被填充**（恒 0）→ 过滤代码形同虚设且**编译期零报错**。
+    已用 `backend/agent/tools/tool_isolation_guard_test.go`（5 用例，含负向验证）固化为机器判据。
+  - **⚠️ 变参 userID 范式**：`func Foo(x int, userID ...uint)` —— 漏传**不报错**，静默退化为不过滤 → 必须靠静态守卫兜底。
+  - **⚠️ 提示词语义二分（易误伤）**：`GetPromptTemplateByID`=系统提示词**不过滤**；`GetUserPromptTemplateByID(id,userID)`=私有模板才过滤。
+    误加过滤会让 Web 读不到任何系统提示词（功能回归）。
+  - **⚠️ 安全判定要分级**：迁移失败分 Fatal（缺 user_id 列→Web 拒绝启动）/ Degraded（唯一索引降级→仅告警）；
+    SSRF 三态（内网 / 不可解析），fail-closed 不变但**原因要可区分**。
+  - **⚠️ 验收矩阵盲区**：IV 只注册**一个**用户 → 漏掉「第二个不填邮箱的用户必注册失败」
+    （`users.email` 唯一索引 + 空串≠NULL）→ 已修 F29（`Omit("email")` 写 NULL）。**验收矩阵必须覆盖「同一操作执行两次」**。
+  - **遗留**（下一批次）：`backend/data/tool_*.go` 约 170 工具仍无 ctx 构造器；多实例 token 吊销需共享存储；
+    `GetUserIDFromContext` 的 `ok` 被 89 处 handler 忽略（当前不可达）；SSRF 三态未全覆盖（`web_handler.go:801/860/2504`、`cron_task_guard.go:170`）。
 - **⚠️ 013 批次实机审计结论（2026-11-05，纯审计零改动）**：隔离**不完整**，已实机复现 7 项高危。
-  报告在 `.devflow/013-user-isolation-audit-2026-11-05/audit-report.md`
+  **→ 该结论已被 014 批次推翻并修复**：真实缺陷为 29 项（013 只审了 handler 路径，漏掉 Agent 工具链），全部闭环。
+  报告在 `.devflow/013-user-isolation-audit-2026-11-05/audit-report.md`（**以下细节保留供追溯，结论以 014 为准**）
   - **全局密钥泄露（P0）**：`GetSettingConfigByUserID`（`backend/data/settings_api.go:629-650`）把 `user_id=0`
     的 settings **整行浅拷贝**给新用户 → `GET /config` 实测泄露 13 个密钥（含 OKX **实盘** Key/Secret/Passphrase）；
     `GET /ai/configs` 泄露全局 LLM ApiKey。**注册不 seed settings 行** → 新用户必然命中。
@@ -145,6 +162,12 @@
 - 根因：2026-10-24 一次外部清理同时删了仓库 26 个 AI 元数据文件 + 模块缓存部分文件
 
 ## 待办欠账
+- **014 — 用户隔离后续（2026-11-05 闭环后移交）**：
+  - Agent 工具链**数据面**补齐：`backend/data/tool_*.go` 约 170 个工具仍无 ctx 构造器（多数是公共行情工具）
+  - 多实例部署的 token 吊销需共享存储（当前进程内 `sync.Map`，多实例时登出只吊销本实例）
+  - `GetUserIDFromContext` 的 `ok` 返回值：89 处 handler 用 `userID, _ :=` 忽略（当前不可达，`AuthOptional` 是死代码）
+  - SSRF 三态未全覆盖：`web_handler.go:801/860/2504` + `cron_task_guard.go:170` 仍是二值判定
+  - **一次无法复现的偶发失败**：并行跑 `go test ./backend/agent/... ./internal/...` 曾出现一次无断言整体 FAIL（疑似 `log.Fatalf`→`os.Exit`）；随后 13 轮采样全绿
 - **009/014 — Web K线图 5 原语未接线**（012 复核仍 0/5）：Measure / TDSequential / Divergence / BuySell / TemaTurn。buySellPrimitive.js/temaTurnPrimitive.js 已在库但组件无 `buySellMinScore`/数据管线 → 14 路共振后台已生效但图表看不到买卖点标注、无阈值 UI。**禁止整取上游图表组件**（会丢 Web 重写版适配）
 - **013 — 31 端点级三层接线**（财联社/行业/TDX/复盘·盘前/币安/概念资金流/期货·龙虎·融资/KB 图谱/Agent 反馈/回测·画像）+ 16 业务型假 stub + 2 部分覆盖；模板见 alignment-matrix.md §7.2
   - 012b 已划走 7 项（财联社 5 + 韩股 1 + 融资融券 1）→ 剩 24 项
