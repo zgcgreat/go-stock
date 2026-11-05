@@ -536,6 +536,24 @@ function handleUserMenuSelect(key) {
   padding: 8px 0;
   box-sizing: border-box;
   transition: width 0.2s ease;
+  /* Firefox 细滚动条 */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+}
+
+/* WebKit（Chrome/Edge/Safari）细滚动条：默认细且半透明，hover 才加深 */
+.web-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+.web-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.web-sidebar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+  border-radius: 3px;
+}
+.web-sidebar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.32);
 }
 
 .web-sidebar.collapsed {
