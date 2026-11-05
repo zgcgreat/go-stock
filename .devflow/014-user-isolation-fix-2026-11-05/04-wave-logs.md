@@ -422,9 +422,133 @@ T05 改造的 Agent 工具（关注 / 分组 / 成本价 / 止盈止损 / 删分
 
 ---
 
-## Wave 4（T20–T23，4 任务并行）
+## Wave 4（T20–T23，4 任务并行）✅ 已完成
 
-> 待执行。
+> 本波次产出「验证器 + 清洗工具 + 守卫测试 + 静态检查」四件套，
+> 目的是让「隔离是否正确」从人工审查变成**可重复执行的机器判据**。
+
+### 4.1 T20：`tools/isolation-verify` 黑盒验证器（AC-1~AC-28 的自动化载体）
+
+**设计原则（决定了本波次全部实现方式）**：
+
+1. **黑盒优先**：验证器只通过 **HTTP + 数据库查询**做断言，**不引用本批次新增的内部符号**。
+   这样同一份用例代码既能跑「修复后 HEAD」，也能跑「修复前基线」，
+   两份报告可逐条对比 → 用例的判别力可被证明，而不是靠人相信。
+2. **完全隔离**：验证器起独立 `httptest.Server` + 独立 DB 副本（`VACUUM INTO` 快照，
+   能读穿 WAL 产出一致快照；失败回退「主文件 + wal + shm」三件套复制），
+   不碰生产库，不占固定端口。
+3. **不泄露生产密钥**：库里的密钥用**哨兵值**（`IV_SENTINEL_*`）覆盖后再断言，
+   报告里只打印掩码，任何时候都不打印真实密钥。
+
+**24 条用例**：IV-01~IV-21 + IV-24（核心，黑盒）+ IV-22/IV-23（依赖新符号，
+用 Go build tag `!baseline` / `baseline` 隔离，基线构建下标记为 SKIP 而不是悄悄消失）。
+
+**双向验证结果**：
+
+| 版本 | 结果 | 说明 |
+|---|---|---|
+| 修复后 HEAD | **24/24 PASS** | 全绿 |
+| 修复前基线（`a383bd2` 快照 + `-tags baseline`） | **4 PASS / 18 FAIL / 2 SKIP** | 逐条确认用例能抓住真实漏洞 |
+
+基线 FAIL 清单（每条都对应一个真实缺陷，非误报）：
+IV-01（泄露 13 个全局密钥）、IV-02（apiKey 明文）、IV-03（新用户继承全局密钥）、
+IV-04（留空被清空）、IV-05（读取阶段即泄露）、IV-06（普通用户删全站流水返回 200）、
+IV-07（MCP 凭据可读）、IV-08（内网监听器收到 1 次请求，SSRF 未拦）、
+IV-10（普通用户建/删策略成功）、IV-11（侧信道未关）、IV-14（画像素材含他人记录）、
+IV-15（agent_feedback 无 user_id 列）、IV-17（前端无命名空间）、
+IV-18（admin 自我提权成功）、IV-19（4 张表留下孤儿行）、
+IV-20（路径穿越未拦）、IV-21（fallback key 43 字节非法）、IV-24（5 张表缺 user_id）。
+
+基线 PASS（诚实发现，修复前本就正确）：IV-09（定时任务写路径带 userID）、
+IV-12（自选股写路径正确）、IV-13（提示词/分组/基金写路径正确）、
+IV-16（服务端 token 吊销本就存在，W3 修的是前端调用）。
+
+### 4.2 T21：存量清洗（AC-25/26/27）
+
+- `backend/data/user_isolation_cleanup.go`：清洗**核心逻辑**放在 data 层，
+  命令行工具与验证器 IV-22 **共用同一份实现** —— 避免「测的和跑的不是一个东西」。
+- `tools/fix-user-isolation/main.go`：默认 dry-run（连接开 `_pragma=query_only(1)`，
+  任何写操作被 SQLite 直接拒绝）→ `--apply` 前自动备份 → 事务内执行 → 幂等复核。
+- 清洗语义（**只清扩散副本，不动用户私有配置**）：
+  ① 用户行中与全局行**逐字节相同**的密钥字段清空；② `ai_config` 中 `user_id IS NULL`
+  归位到 `user_id=0`；③ 归属无法自动判定的（如 `signal_trade_record` 历史行）只出清单。
+
+**实机端到端验证（对生产库 VACUUM 副本）**：
+
+| 步骤 | 结果 |
+|---|---|
+| dry-run | 识别 7 项密钥副本 + 9 项孤儿 AI 配置；库指纹**逐字节未变**（零写入成立） |
+| `--apply` | 16 项变更；备份 `test1.db.20261105-185741.bak` 生成 |
+| SQL-13 | user_id=0 全局行完好；user_id=1 的扩散副本已清空，**用户私有 `em_CW2…` 完整保留** |
+| SQL-14 | 孤儿 0 行；ai_config 总行数 89 不变；9 行归位到 user_id=0 |
+| 幂等复跑 | **0 项变更**，复核通过 |
+| 备份完整性 | 备份内仍为清洗前状态（user_id=1/5 的 tushare 仍在、9 行孤儿仍在）→ 可回滚 |
+
+### 4.3 T22：`backend/data/user_filter_test.go` 守卫测试
+
+| 测试 | 覆盖 |
+|---|---|
+| `TestPublicSettingFieldRegistry` | Settings 101 字段（公开 87 + 敏感 14）、AIConfig 20 字段（公开 18 + 敏感 2）**全部已登记**，未登记则失败并打印字段名 |
+| `TestSensitiveFieldRegistryConsistency` | 两份名单**互斥**（同时出现 = 以原值泄露） |
+| `TestSensitiveColumnMappingComplete` | 敏感字段 ↔ 数据库列名映射**双向完整**（缺映射 = 「留空=不修改」失效） |
+| `TestApplyUserFilterSemantics` | userID=0 **不产生任何 Where**；userID>0 落在 `user_id` 列并绑定当前用户 ID |
+| `TestPublicSettingConfigProjection` | 投影输出**无敏感原值键**、**无明文残留**、每个敏感字段有 `xxxConfigured` 布尔位 |
+| `TestPublicAIConfigProjection` | apiKey / extraHeaders 同样脱敏 |
+| `TestCopyPublicSettingValuesNoSecret` | 复制全局配置给新用户时**不带走机密**，也不继承 ID / CreatedAt |
+| `TestApplySensitiveWritePolicy` | 「留空 = 不修改」的写入语义 |
+
+### 4.4 T23：`tools/isolation-verify/static_checks.sh` 静态检查
+
+| 编号 | 检查内容 | 结论 |
+|---|---|---|
+| STATIC-01 | `ApplyUserFilter` 调用点 54 个（阈值 ≥5）；手写 `Where("user_id = ?")` 残留 69 处（列出清单，属已知欠账，不判 FAIL） | PASS |
+| STATIC-02 | `devFallbackKey` = 32 字节（AES 合法）；`normalizeKey` 存在；无 43 字节历史常量残留 | PASS |
+| STATIC-03 | 336 条路由逐条匹配中间件，受保护路由全部挂了 `AuthRequired` / `AdminRequired`；免认证清单仅 `public/health` | PASS |
+| STATIC-04 | 与基线做集合差：本批次**未引入**基线中没有的 SQLite 专有语法 | PASS |
+| STATIC-05 | handlers → server.go → 前端请求路径 三处成对集合差 | PASS |
+
+**STATIC-05 的判定口径（关键设计）**：
+
+1. 第三层用**前端实际请求路径**而不是 bridge 的导出函数名 —— 函数名可能与 handler 名不同
+   （`GetStockBasics` ↔ `getStockBasics`），但**路径必须落地**。
+2. 前端路径必须同时捕获**单引号静态路径**与**模板字符串动态路径**
+   （`client.get(\`/stocks/${code}/kline\`)`），`${...}` 与后端 `:param` 双向归一为通配符。
+3. 引入 **基线差集**：本项目 Web 端长期存在「桌面端有、Web 端未接线」的存量欠账
+   （013 批次已登记 24 项）。静态检查若把存量欠账也算 FAIL，就没有可执行的结论。
+   因此只有「当前不可达 − 基线不可达」才判 FAIL。
+   → 实测：**新增 0 条**；基线既有 7 条（`/stocks/*/tdx/*` 与 `/stocks/*/chip-distribution`）
+   被识别为 013 批次登记的 TDX 接线欠账，单独列出可见。
+
+### 4.5 本波次的工具性教训
+
+1. **黑盒验证器是「用例有判别力」的证明手段**：只有同一份代码在修复前 FAIL、
+   修复后 PASS，才说明用例测到了真东西。基线快照用 `git archive a383bd2 | tar -xf -`
+   获取（只读、不动工作树、不用 git stash / worktree）。
+2. **黑盒验证器不能「引用新符号」**：一旦引用，基线就编译不过，差集对比无从谈起。
+   确实依赖新符号的用例（IV-22/IV-23）用 Go build tag 隔离，基线下标 SKIP 而非消失。
+3. **断言太弱 = 假通过**：IV-20 原断言只看 `code != 0`，修复前实现会把穿越后的路径
+   真的发出去、上游失败后也返回 `code:1` → 基线也 PASS。加固为
+   「必须 HTTP 400 **且** 拒绝原因指向 path/路径」后才具备判别力。
+   同理 IV-01 增加「`tushareTokenConfigured` 必须为 true」防止「读不到数据」导致的空洞通过。
+4. **`modernc.org/sqlite` 的时间戳陷阱**：`datetime('now')` 写入的是 TEXT，
+   驱动回读时**不会**转成 `time.Time`，GORM 扫描直接报
+   `unsupported Scan, storing driver.Value type string into type *time.Time`，
+   整条读链路**静默失败**返回空列表 → 看起来「没有泄露」。
+   必须用 GORM 绑定 `time.Time` 回填（驱动写成 `time.Time.String()` 格式才可回读）。
+5. **AES 密钥长度必须先固定**：修复前 `getKey()` 不做归一化，43 字节 fallback
+   会让 `aes.NewCipher` 报错 → 依赖加密参数的用例**假通过**。
+   验证器启动期断言固定密钥恰好 32 字节。
+6. **Windows 版 Python 的 stdout 默认 CRLF**：给 TSV 最后一列带上 `\r`，
+   导致 bash 的 `[ -n "$mws" ]` 恒真 → 「无中间件」被误判为「有中间件」。
+   解析器抽成独立脚本 `_static_routes.py`，主流程与基线差集**共用同一个解析器**，
+   保证两侧口径一致。
+7. **gin 的 `Group()` 会继承父组中间件**：静态检查若不模拟继承，
+   所有 admin 子组路由都会被误判为「没挂 AuthRequired」。
+8. **路径穿越校验必须排在主机可达性判断之前**：路径穿越是**纯输入校验**，
+   与目标主机无关。若排在 SSRF 主机检查之后，主机 DNS 不可达时
+   （`IsSSRFBlockedHost` 把解析失败按可疑处理返回 true），请求会先命中
+   「不允许访问内网地址」，真正的穿越请求被一个**语义无关的拒绝码**吞掉，
+   既掩盖问题，也让「路径穿越已被拒绝」无法被独立验证。
 
 ---
 

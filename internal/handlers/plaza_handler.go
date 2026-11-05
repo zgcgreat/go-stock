@@ -444,6 +444,28 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T18：路径穿越防护（**刻意排在 apiBase 解析与 SSRF 主机校验之前**）
+	//
+	// req.Path 由前端传入，若直接拼接就可能用 `..` 跳出 base 的路径前缀，
+	// 代理到广场服务的未授权端点（如 /admin/*）。这里做三件事：
+	//   1. 归一化前先拒绝任何含 `..` 段的路径（不做"清理后再放行"，
+	//      避免 `....//` 之类的编码变体绕过）；
+	//   2. path.Clean 归一化，保证最终路径以 `/` 开头且不含 `.` / `..` 段；
+	//   3. 拼接后再解析一次完整 URL，确认主机未被拼接结果改写，
+	//      且最终路径仍落在 base 的路径前缀之内（第 3 步在下方，需要 base）。
+	//
+	// 为什么前移：路径穿越是**纯输入校验**，与目标主机无关。若排在 SSRF 主机
+	// 检查之后，当 apiBase 主机 DNS 不可达时（IsSSRFBlockedHost 把解析失败
+	// 按可疑处理返回 true），请求会先命中"不允许访问内网地址"，真正的路径
+	// 穿越请求被一个语义无关的拒绝码吞掉，既掩盖了问题，也让"路径穿越已被
+	// 拒绝"这件事无法被独立验证。前移后，任何 `..` 路径都稳定以 400 +
+	// 明确的 path 理由被拒绝。
+	cleanPath, ok := sanitizePlazaProxyPath(req.Path)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "path 不合法：不允许包含 .. 路径穿越片段"})
+		return
+	}
+
 	base := strings.TrimSpace(req.ApiBase)
 	if base == "" {
 		// 空串 = 使用后端配置的广场地址（默认反代优先 + fallbacks 兜底）：
@@ -467,20 +489,8 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 
-	// 014 批次 T18：路径穿越防护
-	//
-	// req.Path 由前端传入，若直接拼接就可能用 `..` 跳出 base 的路径前缀，
-	// 代理到广场服务的未授权端点（如 /admin/*）。这里做三件事：
-	//   1. 归一化前先拒绝任何含 `..` 段的路径（不做"清理后再放行"，
-	//      避免 `....//` 之类的编码变体绕过）；
-	//   2. path.Clean 归一化，保证最终路径以 `/` 开头且不含 `.` / `..` 段；
-	//   3. 拼接后再解析一次完整 URL，确认主机未被拼接结果改写，
-	//      且最终路径仍落在 base 的路径前缀之内。
-	cleanPath, ok := sanitizePlazaProxyPath(req.Path)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "path 不合法：不允许包含 .. 路径穿越片段"})
-		return
-	}
+	// 014 批次 T18：路径穿越防护已完成（第 1/2 步在方法校验之后立刻执行），
+	// 此处继续第 3 步：拼接结果复核 + base 路径前缀约束。
 
 	target := base
 	if !strings.HasPrefix(cleanPath, "/") {
