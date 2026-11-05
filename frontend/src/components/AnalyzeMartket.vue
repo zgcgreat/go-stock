@@ -70,6 +70,18 @@ const showDimensionModal = ref(false);
 const dimensionModalTitle = ref('');
 const dimensionDetailChartRef = ref(null);
 const triggerAreas=ref(["main","extra","arrow"])
+// 复用同一 DOM 上已有的 ECharts 实例：
+// echarts.init 对已初始化 dom 会返回 undefined → 后续 setOption 抛错被 catch 吞掉，
+// 导致定时刷新（handleChart 60s / handleChangeRank 10s / handleTreemap 10s）中断，图表不再更新。
+// 容器不可见（0 宽高）时返回 null，避免初始化出永远空白的图表；等容器可见后由调用方重新渲染。
+function getOrInitChart(el) {
+  if (!el) return null
+  if (!el.clientWidth || !el.clientHeight) return null
+  const exist = echarts.getInstanceByDom(el)
+  if (exist) return exist
+  return echarts.init(el)
+}
+
 let handleChartInterval=null
 let handleIndexInterval=null
 let treemapchart =null;
@@ -200,7 +212,8 @@ async function handleChart(){
 function renderUpDownChart(data) {
   if (!chartRef.value || !data || data.length === 0) return
   
-  const chart = echarts.init(chartRef.value)
+  const chart = getOrInitChart(chartRef.value)
+    if (!chart) return
   
   const times = data.map(d => d.dataTime)
   const upCounts = data.map(d => d.upCount)
@@ -390,13 +403,14 @@ function renderUpDownChart(data) {
     ]
   }
   
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 function renderLimitChart(data) {
   if (!limitChartRef.value || !data || data.length === 0) return
   
-  const chart = echarts.init(limitChartRef.value)
+  const chart = getOrInitChart(limitChartRef.value)
+    if (!chart) return
   
   const times = data.map(d => d.dataTime)
   const limitUps = data.map(d => d.limitUp)
@@ -542,7 +556,7 @@ function renderLimitChart(data) {
     ]
   }
   
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 function aggregateByDate(data) {
@@ -573,7 +587,8 @@ async function handleDailyChart() {
 function renderDailyUpDownChart(data) {
   if (!dailyUpDownChartRef.value || !data || data.length === 0) return
 
-  const chart = echarts.init(dailyUpDownChartRef.value)
+  const chart = getOrInitChart(dailyUpDownChartRef.value)
+    if (!chart) return
 
   const dates = data.map(d => d.dataDate)
   const upCounts = data.map(d => d.upCount)
@@ -761,13 +776,14 @@ function renderDailyUpDownChart(data) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 function renderDailyLimitChart(data) {
   if (!dailyLimitChartRef.value || !data || data.length === 0) return
 
-  const chart = echarts.init(dailyLimitChartRef.value)
+  const chart = getOrInitChart(dailyLimitChartRef.value)
+    if (!chart) return
 
   const dates = data.map(d => d.dataDate)
   const limitUps = data.map(d => d.limitUp)
@@ -912,7 +928,7 @@ function renderDailyLimitChart(data) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 async function handleChangeStats() {
@@ -935,7 +951,8 @@ async function handleChangeStats() {
 function renderChangeStatsChart(data) {
   if (!changeStatsChartRef.value || !data || data.length === 0) return
 
-  const chart = echarts.init(changeStatsChartRef.value)
+  const chart = getOrInitChart(changeStatsChartRef.value)
+    if (!chart) return
 
   const dates = data.map(d => d.changeDate)
   const totalCounts = data.map(d => d.totalCount)
@@ -1093,7 +1110,7 @@ function renderChangeStatsChart(data) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.off('click')
   chart.on('click', function(params) {
     if (params.componentType === 'series' && params.name) {
@@ -1105,7 +1122,8 @@ function renderChangeStatsChart(data) {
 function renderChangeTypeChart(data) {
   if (!changeTypeChartRef.value || !data || data.length === 0) return
 
-  const chart = echarts.init(changeTypeChartRef.value)
+  const chart = getOrInitChart(changeTypeChartRef.value)
+    if (!chart) return
 
   const dateSet = [...new Set(data.map(d => d.changeDate))].sort()
 
@@ -1237,7 +1255,7 @@ function renderChangeTypeChart(data) {
     series: series
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.off('click')
   chart.on('click', function(params) {
     if (params.componentType === 'series' && params.seriesName) {
@@ -1279,7 +1297,8 @@ async function handleDimensionDetail() {
 function renderDimensionDetailChart(data) {
   if (!dimensionDetailChartRef.value) return
 
-  const chart = echarts.init(dimensionDetailChartRef.value)
+  const chart = getOrInitChart(dimensionDetailChartRef.value)
+    if (!chart) return
 
   const dates = data.map(d => d.changeDate)
   const upCounts = data.map(d => d.upCount)
@@ -1379,13 +1398,14 @@ function renderDimensionDetailChart(data) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 function renderDateTypeChart(data) {
   if (!dimensionDetailChartRef.value) return
 
-  const chart = echarts.init(dimensionDetailChartRef.value)
+  const chart = getOrInitChart(dimensionDetailChartRef.value)
+    if (!chart) return
 
   const typeNames = data.map(d => d.typeName).reverse()
   const upValues = data.map(d => d.upCount).reverse()
@@ -1473,7 +1493,7 @@ function renderDateTypeChart(data) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 async function handleChangeRank() {
@@ -1510,7 +1530,8 @@ async function handleChangeRank() {
 function renderRankChart(chartRef, title, items, dimension) {
   if (!chartRef.value || !items || items.length === 0) return
 
-  const chart = echarts.init(chartRef.value)
+  const chart = getOrInitChart(chartRef.value)
+    if (!chart) return
 
   const names = items.map(d => d.name).reverse()
   const upValues = items.map(d => d.upCount).reverse()
@@ -1631,7 +1652,7 @@ function renderRankChart(chartRef, title, items, dimension) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.off('click')
   chart.on('click', function(params) {
     if (params.componentType === 'series') {
@@ -1685,7 +1706,8 @@ async function handleBullBearRank() {
 function renderBullBearChart(chartRefVal, title, items, direction, dimension) {
   if (!chartRefVal.value || !items || items.length === 0) return
 
-  const chart = echarts.init(chartRefVal.value)
+  const chart = getOrInitChart(chartRefVal.value)
+    if (!chart) return
 
   const names = items.map(d => d.name).reverse()
   const mainValues = direction === 'up'
@@ -1806,7 +1828,7 @@ function renderBullBearChart(chartRefVal, title, items, direction, dimension) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.off('click')
   chart.on('click', function(params) {
     if (params.componentType === 'series') {
@@ -1819,14 +1841,17 @@ function renderBullBearChart(chartRefVal, title, items, direction, dimension) {
 }
 
 function handleTreemap() {
+  // 未展开「查看热词」时不渲染：否则 10s 定时器会反复触发无限重试链（每 500ms 一次），
+  // 既刷屏 warn 又高频请求热词接口；展开渲染由 showTreemap 的 watch 负责。
+  if (!showTreemap.value) return
   if (!treemapRef.value) {
-    console.warn('[DEBUG] treemapRef not ready, retry...');
-    setTimeout(handleTreemap, 500);
-    return;
+    // 容器尚未挂载（折叠块收起时内容不渲染），交由 showTreemap 的 watch 在展开后触发
+    return
   }
   const formatUtil = echarts.format;
   AnalyzeSentimentWithFreqWeight("").then((res) => {
-    treemapchart = echarts.init(treemapRef.value);
+    treemapchart = getOrInitChart(treemapRef.value);
+    if (!treemapchart) return;
     let data = res['frequencies'].map(item => ({
       name: item.Word,
       frequency: item.Frequency,
@@ -1922,7 +1947,7 @@ function handleTreemap() {
         }
       ]
     };
-    treemapchart.setOption(option);
+    treemapchart.setOption(option, true);
   })
 }
 </script>

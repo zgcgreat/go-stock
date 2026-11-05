@@ -24,6 +24,18 @@ const {darkTheme, chartHeight} = defineProps({
     default: false
   }
 })
+// 复用同一 DOM 上已有的 ECharts 实例：
+// echarts.init 对已初始化 dom 会返回 undefined → 后续 setOption 抛错被 catch 吞掉，
+// 导致定时刷新（handleChart 60s / handleChangeRank 10s / handleTreemap 10s）中断，图表不再更新。
+// 容器不可见（0 宽高）时返回 null，避免初始化出永远空白的图表；等容器可见后由调用方重新渲染。
+function getOrInitChart(el) {
+  if (!el) return null
+  if (!el.clientWidth || !el.clientHeight) return null
+  const exist = echarts.getInstanceByDom(el)
+  if (exist) return exist
+  return echarts.init(el)
+}
+
 const limitChartRef = ref(null);
 const tlineChartRef = ref(null);
 const rzrqChartRef = ref(null);
@@ -291,7 +303,8 @@ function renderKoreaCard(key) {
 
 function renderKoreaTrendChart(chartRef, result, defaultName, yUnit) {
   if (!chartRef.value || !result || !result.items || result.items.length === 0) return
-  const chart = echarts.init(chartRef.value)
+  const chart = getOrInitChart(chartRef.value)
+    if (!chart) return
 
   const times = result.items.map(d => (d.time || '').split(' ')[1])
   const prices = result.items.map(d => d.price)
@@ -397,14 +410,15 @@ function renderKoreaTrendChart(chartRef, result, defaultName, yUnit) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.resize()
 }
 
 // 韩股日K：蜡烛图 + MA5/10/20 + 成交量（数据源 Naver，KLineData 字段为字符串）
 function renderKoreaDayChart(chartRef, klines, name) {
   if (!chartRef.value || !klines || klines.length === 0) return
-  const chart = echarts.init(chartRef.value)
+  const chart = getOrInitChart(chartRef.value)
+    if (!chart) return
 
   const dates = klines.map(k => k.day)
   const opens = klines.map(k => parseFloat(k.open))
@@ -517,7 +531,7 @@ function renderKoreaDayChart(chartRef, klines, name) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
   chart.resize()
 }
 
@@ -607,7 +621,8 @@ function renderLimitChart(data, el) {
   const target = el || limitChartRef.value
   if (!target || !data || data.length === 0) return
 
-  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+  const chart = getOrInitChart(target)
+    if (!chart) return
 
   const times = data.map(d => d.dataTime)
   const limitUps = data.map(d => d.limitUp)
@@ -690,14 +705,15 @@ function renderLimitChart(data, el) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 function renderTlineChart(items, anchors, el) {
   const target = el || tlineChartRef.value
   if (!target || !items || items.length === 0) return
 
-  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+  const chart = getOrInitChart(target)
+    if (!chart) return
 
   const times = items.map(d => minuteToTime(d.minute))
   const prices = items.map(d => d.last_px)
@@ -879,7 +895,7 @@ function renderTlineChart(items, anchors, el) {
     ]
   }
 
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 
 // 融资融券走势图
@@ -903,7 +919,8 @@ async function handleRzrqChart() {
 function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
   const target = el || rzrqChartRef.value
   if (!target || !items || items.length === 0) return
-  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+  const chart = getOrInitChart(target)
+    if (!chart) return
   const dates = items.map(i => i.date)
   const rzyeVals = items.map(i => parseFloat(i.rzye) || 0)
   const rzjlrVals = items.map(i => parseFloat(i.rzjlr) || 0)
@@ -996,7 +1013,7 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
       {type: 'inside', xAxisIndex: [0], start: 0, end: 100}
     ]
   }
-  chart.setOption(option)
+  chart.setOption(option, true)
 }
 </script>
 
