@@ -98,6 +98,7 @@ import {
   TimerOutline,
   AnalyticsOutline,
   GlobeOutline,
+  InformationCircleOutline,
 } from '@vicons/ionicons5'
 import { Robot } from '@vicons/fa'
 import { useResponsive } from '../../composables/useResponsive'
@@ -260,6 +261,7 @@ const mainTabs = [
   { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' } },
   { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' } },
   { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' } },
+  { key: 'about', label: '关于', icon: InformationCircleOutline, route: { name: 'about' } },
   { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true },
 ]
 

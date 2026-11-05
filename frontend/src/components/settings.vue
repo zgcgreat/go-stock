@@ -96,6 +96,7 @@ const formValue = ref({
   enableNews: false,
   darkTheme: true,
   enableFund: false,
+  enableContracts: true,
   enablePushNews: true,
   enableOnlyPushRedNews: true,
   sponsorCode: "",
@@ -373,6 +374,9 @@ onMounted(() => {
     formValue.value.enableNews = res.enableNews
     formValue.value.darkTheme = res.darkTheme
     formValue.value.enableFund = res.enableFund
+    if (typeof res.enableContracts === 'boolean') {
+      formValue.value.enableContracts = res.enableContracts
+    }
     formValue.value.enablePushNews = res.enablePushNews
     formValue.value.enableOnlyPushRedNews = res.enableOnlyPushRedNews
     formValue.value.sponsorCode = res.sponsorCode
@@ -544,6 +548,7 @@ function saveConfig() {
     enableNews: formValue.value.enableNews,
     darkTheme: formValue.value.darkTheme,
     enableFund: formValue.value.enableFund,
+    enableContracts: formValue.value.enableContracts,
     enablePushNews: formValue.value.enablePushNews,
     enableOnlyPushRedNews: formValue.value.enableOnlyPushRedNews,
     sponsorCode: formValue.value.sponsorCode,
@@ -714,6 +719,9 @@ function importConfig() {
       formValue.value.enableNews = config.enableNews
       formValue.value.darkTheme = config.darkTheme
       formValue.value.enableFund = config.enableFund
+      if (typeof config.enableContracts === 'boolean') {
+        formValue.value.enableContracts = config.enableContracts
+      }
       formValue.value.enablePushNews = config.enablePushNews
       formValue.value.enableOnlyPushRedNews = config.enableOnlyPushRedNews
       formValue.value.sponsorCode = config.sponsorCode
@@ -878,6 +886,9 @@ function deletePrompt(ID) {
             </n-form-item-gi>
            <n-form-item-gi :span="3" label="指数基金：" path="enableFund">
               <n-switch v-model:value="formValue.enableFund"/>
+            </n-form-item-gi>
+            <n-form-item-gi :span="3" label="合约行情：" path="enableContracts">
+              <n-switch v-model:value="formValue.enableContracts"/>
             </n-form-item-gi>
             <n-form-item-gi :span="3" label="AI智能体：" path="enableAgent">
               <n-switch v-model:value="formValue.enableAgent"/>
