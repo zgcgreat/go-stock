@@ -129,6 +129,12 @@ var toolGroupMap = map[string]ToolGroup{
 	"WebSearch": GroupNewsResearch,
 	"WebFetch":  GroupNewsResearch,
 
+	// 路透社全球新闻
+	"GetReutersNews": GroupNewsResearch,
+
+	// 舆情情绪分析（内置词表，只读）
+	"AnalyzeNewsSentiment": GroupNewsResearch,
+
 	"FilterStocks":            GroupScreening,
 	"SearchStockByIndicators": GroupScreening,
 
@@ -201,6 +207,24 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetMACSymbolInfo":    GroupMarket,
 	"GetTdxMinuteTrend":   GroupMarket,
 
+	// 财联社市场情绪/板块异动
+	"GetMarketEmotion": GroupMarket,
+	"GetClsIndexTline": GroupMarket,
+	"GetSectorAnchors": GroupMarket,
+
+	// 两市统计/韩股
+	"GetMarketStatistic": GroupMarket,
+	"GetKoreaStockKLine": GroupMarket,
+	"GetKoreaStockTrend": GroupMarket,
+
+	// Tushare 数据源
+	"QueryTushareDaily": GroupStockAnalysis,
+
+	// 同花顺概念/行业板块详情
+	"GetConceptPlates":         GroupStockAnalysis,
+	"GetConceptIndustryDetail": GroupStockAnalysis,
+	"GetConceptIndustryKLine":  GroupStockAnalysis,
+
 	"AiRecommendStocks":    GroupAIAnalysis,
 	"GetAIAnalysisHistory": GroupAIAnalysis,
 	"GetAIAnalysisDetail":  GroupAIAnalysis,
@@ -271,6 +295,21 @@ var toolGroupMap = map[string]ToolGroup{
 	"ListMCPServerTools": GroupOperations,
 	"GetMCPToolDetail":   GroupOperations,
 
+	// 信号记录/统计（signal_record，只读）
+	"GetSignalRecords": GroupOperations,
+	"GetSignalStats":   GroupOperations,
+
+	// 每日复盘查询（agent 包自有工具，仅 Agent 链路）
+	"GetDailyReview": GroupOperations,
+
+	// 自定义策略管理（增删为写操作）
+	"ListCustomStrategies": GroupOperations,
+	"SaveCustomStrategy":   GroupOperations,
+	"DeleteCustomStrategy": GroupOperations,
+
+	// Excel 导出（写操作）
+	"ExportTableToXLSX": GroupOperations,
+
 	// 币安 USDT-M 永续合约（加密资产/美股永续，24/7 交易）：单独成组，
 	// 仅当问题命中加密相关关键词时注入，避免与 A股/港股工具混用。
 	"GetBinanceFuturesMarket":      GroupCrypto,
@@ -284,6 +323,10 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetOKXOrders":    GroupCrypto,
 	"PlaceOKXOrder":   GroupCrypto,
 	"CancelOKXOrder":  GroupCrypto,
+
+	// OKX 排行榜 / 交易所公告（公共接口）：与币安合约工具同属加密组；定制版本不注册
+	"GetOKXRankings":           GroupCrypto,
+	"GetExchangeAnnouncements": GroupCrypto,
 }
 
 type groupKeywords struct {
@@ -317,6 +360,8 @@ var groupKeywordsList = []groupKeywords{
 		"前复权", "后复权", "复权",
 		"可比公司", "对标公司", "同行对比", "行业对标",
 		"机构预测", "券商预测", "目标价", "一致性预期",
+		"tushare",
+		"概念列表", "概念详情", "行业详情", "概念K线", "行业K线", "概念定义", "实时龙头",
 		"分析一下", "分析",
 	}},
 	{GroupMarket, []string{
@@ -333,6 +378,8 @@ var groupKeywordsList = []groupKeywords{
 		"宏观", "GDP", "CPI", "PPI", "PMI", "社融", "M2", "LPR",
 		"期货", "期权", "波动率", "持仓", "行权",
 		"北向资金", "南向资金", "沪深港通", "沪股通", "深股通", "港股通", "AH溢价",
+		"大盘情绪", "市场情绪", "赚钱效应", "涨跌停分布", "指数分时", "两市成交", "板块异动",
+		"韩股", "KOSPI", "三星电子", "SK海力士", "韩国指数",
 	}},
 	{GroupScreening, []string{
 		"筛选", "选股", "过滤", "条件选股", "指标选股",
@@ -379,6 +426,8 @@ var groupKeywordsList = []groupKeywords{
 		"华尔街见闻", "见闻快讯", "全球快讯", "7x24",
 		"美元指数", "非农", "美联储", "降息", "加息", "通胀数据",
 		"财经日历", "经济数据公布", "重要数据",
+		"路透", "Reuters", "全球新闻", "国际新闻", "外媒",
+		"舆情", "情绪分析", "情绪得分",
 	}},
 	{GroupAIAnalysis, []string{
 		"AI分析", "AI推荐", "AI 分析", "AI 推荐",
@@ -395,8 +444,12 @@ var groupKeywordsList = []groupKeywords{
 		"GDP", "CPI", "PPI", "PMI", "宏观经济",
 		"关注", "自选", "加自选", "加入分组", "设置概念", "概念标签", "归类", "持仓", "持仓量",
 		"交易日志", "交易记录", "盈亏",
+		"信号记录", "信号统计", "信号流水", "胜率", "买卖点记录",
+		"复盘", "复盘报告", "每日复盘",
 		"操作计划", "每日计划", "操作方案", "明日操作", "明天操作", "盘中预警",
 		"生成图片", "转成图片", "转为图片", "导出图片", "保存为图片", "图片形式", "长图", "渲染图片", "markdown转图片",
+		"自定义策略", "策略库", "保存策略", "删除策略",
+		"导出Excel", "导出excel", "导出表格", "存成表格", "Excel文件", "xlsx",
 	}},
 	{GroupCrypto, []string{
 		"币安", "币安合约", "币安永续", "永续", "永续合约", "合约行情",
@@ -405,6 +458,7 @@ var groupKeywordsList = []groupKeywords{
 		"BTC", "ETH", "SOL", "BNB", "DOGE",
 		"美股永续", "美股合约", "资金费率", "未平仓", "多空比", "bn:",
 		"OKX", "欧易", "ok:", "挂单", "撤单", "杠杆", "开多", "开空", "平仓",
+		"涨幅榜", "跌幅榜", "成交额榜", "资金费率榜", "多空比榜", "排行榜", "新币上线", "交易所公告",
 	}},
 }
 

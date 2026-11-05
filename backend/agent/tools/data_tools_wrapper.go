@@ -282,6 +282,62 @@ func GetAllDataTools() []tool.BaseTool {
 	if !CustomBuild {
 		// 币安 USDT-M 永续合约（加密资产）：与 OpenAI 直连同名工具复用 data 层纯函数
 		tools = append(tools, GetBinanceFuturesTools()...)
+
+		// OKX 排行榜 / 交易所公告（公共接口）：与币安合约工具同属加密生态，定制版本一并剔除
+		tools = append(tools, NewDataToolWrapper(
+			"GetOKXRankings",
+			"获取 OKX USDT 永续合约排行榜（公共接口，无需 API 凭证）：24h 涨幅榜、跌幅榜、成交额榜、资金费率榜、多空持仓人数比榜。",
+			map[string]*schema.ParameterInfo{
+				"kind": {
+					Type:     "string",
+					Desc:     "榜单类型：gainers=涨幅（默认），losers=跌幅，volume=成交额，funding=资金费率，longshort=多空比",
+					Required: false,
+				},
+				"limit": {
+					Type:     "integer",
+					Desc:     "返回条数，默认 15，最大 50",
+					Required: false,
+				},
+			},
+			func(args string) (string, error) {
+				kind := strings.TrimSpace(gjson.Get(args, "kind").String())
+				limit := int(gjson.Get(args, "limit").Int())
+				return data.OKXRankingsToMarkdown(kind, data.GetOKXRankings(kind, limit)), nil
+			},
+		))
+
+		tools = append(tools, NewDataToolWrapper(
+			"GetExchangeAnnouncements",
+			"获取币安/OKX 交易所公告与广场动态：标题、发布时间、分类、摘要与链接。适合追踪新币上线、规则变更、活动等交易所动态。",
+			map[string]*schema.ParameterInfo{
+				"source": {
+					Type:     "string",
+					Desc:     "来源：all=全部（默认），binance=币安公告，binancenews=币安广场，okx=OKX公告，okxorbit=OKX动态",
+					Required: false,
+				},
+				"catalog": {
+					Type:     "string",
+					Desc:     "可选，币安分类 ID 或 OKX annType（如 announcements-new-listings=新币上线），空=全部",
+					Required: false,
+				},
+				"page": {
+					Type:     "integer",
+					Desc:     "页码，从 1 起，默认 1",
+					Required: false,
+				},
+			},
+			func(args string) (string, error) {
+				parsed := gjson.Parse(args)
+				page := int(parsed.Get("page").Int())
+				if page <= 0 {
+					page = 1
+				}
+				list := data.FetchExchangeAnnouncements(
+					strings.TrimSpace(parsed.Get("source").String()),
+					strings.TrimSpace(parsed.Get("catalog").String()), page)
+				return data.ExchangeAnnouncementsToMarkdown(list), nil
+			},
+		))
 	}
 
 	tools = append(tools, NewDataToolWrapper(
@@ -7255,6 +7311,577 @@ func GetAllDataTools() []tool.BaseTool {
 				sections = append(sections, section)
 			}
 			return strings.Join(sections, "\r\n\r\n"), nil
+		},
+	))
+
+	// ==================== 财联社市场情绪（原 App 桌面绑定，补 AI 工具） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetMarketEmotion",
+		"获取财联社市场情绪速览：市场热度、两市成交额及变化、上涨比例、获利率、开板率、涨停表现，涨跌停分布（上涨/下跌/平盘/涨停/跌停/停牌家数）、连板梯队（一板到高度板家数与连板率），并附主要指数最新行情。回答大盘情绪、市场热度、赚钱效应、涨停梯队类问题时使用。",
+		map[string]*schema.ParameterInfo{},
+		func(args string) (string, error) {
+			emotion, err := data.NewClsMarketApi().GetMarketEmotion()
+			if err != nil || emotion == nil {
+				return "获取市场情绪数据失败，请稍后重试。", nil
+			}
+			quotes, _ := data.NewClsMarketApi().GetIndexQuotes()
+			return data.MarketEmotionToMarkdown(emotion, quotes), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetClsIndexTline",
+		"获取财联社指数分时数据与两市成交额：当日（或指定日期）分时价格走势抽样、两市总成交额及较上一交易日的放量/缩量变化。",
+		map[string]*schema.ParameterInfo{
+			"date": {
+				Type:     "string",
+				Desc:     "可选，日期格式 YYYY-MM-DD 或 YYYYMMDD，不传默认当日",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			res, err := data.NewClsMarketApi().GetIndexTline(strings.TrimSpace(gjson.Get(args, "date").String()))
+			if err != nil || res == nil {
+				return "获取指数分时数据失败，请稍后重试。", nil
+			}
+			return data.IndexTlineToMarkdown(res), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetSectorAnchors",
+		"获取财联社板块异动时间点：当日（或指定日期）哪些板块在什么时间异动拉升/跳水，适合复盘板块轮动节奏。",
+		map[string]*schema.ParameterInfo{
+			"date": {
+				Type:     "string",
+				Desc:     "可选，日期格式 YYYY-MM-DD 或 YYYYMMDD，不传默认当日",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			list, err := data.NewClsMarketApi().GetSectorAnchors(strings.TrimSpace(gjson.Get(args, "date").String()))
+			if err != nil {
+				return "获取板块异动数据失败，请稍后重试。", nil
+			}
+			return data.SectorAnchorsToMarkdown(list), nil
+		},
+	))
+
+	// ==================== 两市统计（本地库，cron 每5分钟采集） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetMarketStatistic",
+		"查询两市涨跌家数统计快照（上涨/下跌/涨停/跌停家数、涨跌比、市场情绪描述、沪深深分开统计）。数据由系统每 5 分钟自动采集入本地库，支持查当日、指定日期或最近 N 天，适合分析市场情绪随时间的变化。",
+		map[string]*schema.ParameterInfo{
+			"date": {
+				Type:     "string",
+				Desc:     "可选，查询指定日期（YYYY-MM-DD），优先于 days",
+				Required: false,
+			},
+			"days": {
+				Type:     "integer",
+				Desc:     "可选，查询最近 N 天的数据（如 5）。都不传则返回当日（当日无数据回退最近一天）",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			api := data.NewMarketStatisticApi()
+			date := strings.TrimSpace(gjson.Get(args, "date").String())
+			days := int(gjson.Get(args, "days").Int())
+			var list []models.MarketStatistic
+			switch {
+			case date != "":
+				list = api.GetByDate(date)
+			case days > 0:
+				list = api.GetRecentDaysData(days)
+			default:
+				list = api.GetTodayData()
+			}
+			return data.MarketStatisticToMarkdown(list), nil
+		},
+	))
+
+	// ==================== 韩股（Naver fchart） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetKoreaStockKLine",
+		"获取韩股或韩国指数日K线数据（Naver 数据源）。stockCode 形如 \"100.KS11\"（韩国KOSPI指数）、\"177.005930\"（三星电子）、\"177.000660\"（SK海力士）。",
+		map[string]*schema.ParameterInfo{
+			"stockCode": {
+				Type:     "string",
+				Desc:     "韩股代码，如 100.KS11（KOSPI）、177.005930（三星电子）",
+				Required: true,
+			},
+			"days": {
+				Type:     "integer",
+				Desc:     "返回最近 N 个交易日，默认 30，最大 250",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			stockCode := strings.TrimSpace(gjson.Get(args, "stockCode").String())
+			days := int(gjson.Get(args, "days").Int())
+			if days <= 0 {
+				days = 30
+			}
+			if days > 250 {
+				days = 250
+			}
+			list := data.GetKoreaDayKLine(stockCode, days)
+			if list == nil || len(*list) == 0 {
+				return "获取韩股日K数据失败。stockCode 形如 \"100.KS11\"（韩国KOSPI）、\"177.005930\"（三星电子）。", nil
+			}
+			return data.KoreaKLineToMarkdown(stockCode, *list), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetKoreaStockTrend",
+		"获取韩股当日实时分时走势（Naver 数据源）。注意 KOSPI 指数（100.KS11）不支持分时，韩股个股可用。",
+		map[string]*schema.ParameterInfo{
+			"stockCode": {
+				Type:     "string",
+				Desc:     "韩股个股代码，如 177.005930（三星电子）",
+				Required: true,
+			},
+		},
+		func(args string) (string, error) {
+			res := data.GetKoreaMinuteTrend(strings.TrimSpace(gjson.Get(args, "stockCode").String()))
+			if res == nil || len(res.Items) == 0 {
+				return "获取韩股分时数据失败。注意 Naver 分时不支持 KOSPI 指数，韩股个股（如 \"177.005930\"）可用。", nil
+			}
+			return data.KoreaTrendToMarkdown(res), nil
+		},
+	))
+
+	// ==================== Tushare 日线（需配置 tushareToken） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"QueryTushareDaily",
+		"通过 Tushare 数据源查询股票日线行情（开盘/收盘/最高/最低/涨跌幅/成交量/成交额）。需在设置中配置 tushareToken。按 tsCode 后缀自动选择 A股/港股/美股日线。",
+		map[string]*schema.ParameterInfo{
+			"tsCode": {
+				Type:     "string",
+				Desc:     "证券代码，如 000001.SZ、600000.SH、00700.HK",
+				Required: true,
+			},
+			"startDate": {
+				Type:     "string",
+				Desc:     "开始日期，格式 YYYYMMDD，如 20250101",
+				Required: false,
+			},
+			"endDate": {
+				Type:     "string",
+				Desc:     "结束日期，格式 YYYYMMDD，不传默认今天",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			parsed := gjson.Parse(args)
+			tsCode := strings.TrimSpace(parsed.Get("tsCode").String())
+			if tsCode == "" {
+				return "请提供 tsCode（如 000001.SZ、600000.SH、00700.HK）。", nil
+			}
+			csv := data.NewTushareApi(data.GetSettingConfig()).GetDaily(tsCode,
+				strings.TrimSpace(parsed.Get("startDate").String()),
+				strings.TrimSpace(parsed.Get("endDate").String()), 30)
+			if csv == "" {
+				return "查询失败：请确认已在设置中配置 tushareToken，且 tsCode/日期区间有效。", nil
+			}
+			return data.TushareDailyToMarkdown(tsCode, csv), nil
+		},
+	))
+
+	// ==================== 路透社全球新闻 ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetReutersNews",
+		"获取路透社（Reuters）全球新闻列表：标题、发布时间、来源与摘要。适合了解国际宏观、地缘政治与全球市场动态。",
+		map[string]*schema.ParameterInfo{
+			"limit": {
+				Type:     "integer",
+				Desc:     "返回条数，默认 10",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			limit := int(gjson.Get(args, "limit").Int())
+			if limit <= 0 {
+				limit = 10
+			}
+			news := data.NewMarketNewsApi().ReutersNew()
+			if news == nil || news.StatusCode != 200 || len(news.Result.Articles) == 0 {
+				return "获取路透社新闻失败，请稍后重试。", nil
+			}
+			return data.ReutersNewsToMarkdown(news, limit), nil
+		},
+	))
+
+	// ==================== 同花顺概念/行业板块详情 ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetConceptPlates",
+		"查询同花顺概念板块或行业板块字典（代码+名称），支持按关键字过滤。用于把板块名称解析成代码，或浏览全部板块。",
+		map[string]*schema.ParameterInfo{
+			"type": {
+				Type:     "string",
+				Desc:     "板块类型：concept=概念板块（默认），industry=行业板块",
+				Required: false,
+			},
+			"keyword": {
+				Type:     "string",
+				Desc:     "可选，按名称或代码模糊过滤，如「人工智能」「半导体」",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			plateType := gjson.Get(args, "type").String()
+			keyword := strings.TrimSpace(gjson.Get(args, "keyword").String())
+			var plates []data.ConceptPlate
+			if strings.EqualFold(plateType, "industry") {
+				for _, p := range data.NewMarketNewsApi().GetAllIndustryPlates() {
+					plates = append(plates, data.ConceptPlate{Code: p.Code, Name: p.Name})
+				}
+			} else {
+				plates = data.NewMarketNewsApi().GetAllConceptPlates()
+			}
+			return data.ConceptPlatesToMarkdown(plateType, plates, keyword), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetConceptIndustryDetail",
+		"获取同花顺概念板块或行业板块的详情：板块定义、实时行情（今开/昨收/涨跌幅/涨跌排名/上涨下跌家数/成交额/净流入）与成分股列表（前20）。",
+		map[string]*schema.ParameterInfo{
+			"type": {
+				Type:     "string",
+				Desc:     "板块类型：concept=概念板块（默认），industry=行业板块",
+				Required: false,
+			},
+			"code": {
+				Type:     "string",
+				Desc:     "板块代码（与 name 二选一），如 885640",
+				Required: false,
+			},
+			"name": {
+				Type:     "string",
+				Desc:     "板块名称（与 code 二选一），如「人工智能」，自动解析为代码",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			parsed := gjson.Parse(args)
+			plateType := parsed.Get("type").String()
+			code, name, ok := data.ResolvePlateCode(plateType, parsed.Get("code").String(), parsed.Get("name").String())
+			if !ok {
+				return "请提供板块代码 code 或名称 name（可先用 GetConceptPlates 查询板块字典）。", nil
+			}
+			api := data.NewMarketNewsApi()
+			if strings.EqualFold(plateType, "industry") {
+				return data.ConceptDetailToMarkdown("行业", name, code, api.IndustryDetail(code), api.IndustryRealHead(code)), nil
+			}
+			return data.ConceptDetailToMarkdown("概念", name, code, api.ConceptDetail(code), api.ConceptRealHead(code)), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetConceptIndustryKLine",
+		"获取同花顺概念板块或行业板块的日K线数据（开盘/收盘/最高/最低/成交量）。",
+		map[string]*schema.ParameterInfo{
+			"type": {
+				Type:     "string",
+				Desc:     "板块类型：concept=概念板块（默认），industry=行业板块",
+				Required: false,
+			},
+			"code": {
+				Type:     "string",
+				Desc:     "板块代码（与 name 二选一）",
+				Required: false,
+			},
+			"name": {
+				Type:     "string",
+				Desc:     "板块名称（与 code 二选一），自动解析为代码",
+				Required: false,
+			},
+			"bars": {
+				Type:     "integer",
+				Desc:     "返回最近 N 根日K，默认 60",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			parsed := gjson.Parse(args)
+			plateType := parsed.Get("type").String()
+			code, name, ok := data.ResolvePlateCode(plateType, parsed.Get("code").String(), parsed.Get("name").String())
+			if !ok {
+				return "请提供板块代码 code 或名称 name（可先用 GetConceptPlates 查询板块字典）。", nil
+			}
+			bars := int(parsed.Get("bars").Int())
+			if bars <= 0 {
+				bars = 60
+			}
+			api := data.NewMarketNewsApi()
+			var kline *models.ConceptKLineData
+			if strings.EqualFold(plateType, "industry") {
+				kline = api.IndustryKLine(code)
+			} else {
+				kline = api.ConceptKLine(code)
+			}
+			return data.ConceptKLineToMarkdown(name, code, kline, bars), nil
+		},
+	))
+
+	// ==================== 信号记录/统计（本地库，只读） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"GetSignalRecords",
+		"查询买卖信号流水记录（本地库）：信号时间、代码、名称、买卖方向、信号族（buysell 买卖点共振 / tema / hull）、K线周期、信号价格、共振路数与命中说明。支持按关键字、时间区间、来源（crypto/stock）、方向（buy/sell）过滤，分页返回。",
+		map[string]*schema.ParameterInfo{
+			"keyword": {
+				Type:     "string",
+				Desc:     "可选，按代码或名称模糊搜索",
+				Required: false,
+			},
+			"startTime": {
+				Type:     "integer",
+				Desc:     "可选，开始时间 Unix 时间戳（秒），按信号所在K线时间过滤",
+				Required: false,
+			},
+			"endTime": {
+				Type:     "integer",
+				Desc:     "可选，结束时间 Unix 时间戳（秒）",
+				Required: false,
+			},
+			"source": {
+				Type:     "string",
+				Desc:     "可选，来源过滤：crypto=仅加密标的，stock=仅股票，空=全部",
+				Required: false,
+			},
+			"kind": {
+				Type:     "string",
+				Desc:     "可选，方向过滤：buy=仅买点，sell=仅卖点，空=全部",
+				Required: false,
+			},
+			"page": {
+				Type:     "integer",
+				Desc:     "页码，默认 1",
+				Required: false,
+			},
+			"pageSize": {
+				Type:     "integer",
+				Desc:     "每页条数，默认 20，最大 100",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			query := &models.SignalRecordQuery{
+				Keyword:   strings.TrimSpace(gjson.Get(args, "keyword").String()),
+				StartTime: gjson.Get(args, "startTime").Int(),
+				EndTime:   gjson.Get(args, "endTime").Int(),
+				Source:    strings.TrimSpace(gjson.Get(args, "source").String()),
+				Kind:      strings.TrimSpace(gjson.Get(args, "kind").String()),
+				Page:      int(gjson.Get(args, "page").Int()),
+				PageSize:  int(gjson.Get(args, "pageSize").Int()),
+			}
+			pageData, err := data.NewSignalRecordService().GetSignalRecordPage(*query, 0)
+			if err != nil {
+				return "查询信号记录失败：" + err.Error(), nil
+			}
+			return data.SignalRecordsToMarkdown(pageData), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"GetSignalStats",
+		"查询买卖信号的操作收益统计（本地库）：按「买点开仓、卖点平仓」逐笔配对，返回整体与分股票的已平仓笔数、盈利笔数、胜率、累计收益率与持仓中笔数。支持按时间区间与来源（crypto/stock）过滤。",
+		map[string]*schema.ParameterInfo{
+			"startTime": {
+				Type:     "integer",
+				Desc:     "可选，开始时间 Unix 时间戳（秒）",
+				Required: false,
+			},
+			"endTime": {
+				Type:     "integer",
+				Desc:     "可选，结束时间 Unix 时间戳（秒）",
+				Required: false,
+			},
+			"source": {
+				Type:     "string",
+				Desc:     "可选，来源过滤：crypto=仅加密标的，stock=仅股票，空=全部",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			query := &models.SignalStatQuery{
+				StartTime: gjson.Get(args, "startTime").Int(),
+				EndTime:   gjson.Get(args, "endTime").Int(),
+				Source:    strings.TrimSpace(gjson.Get(args, "source").String()),
+			}
+			result, err := data.NewSignalRecordService().GetSignalStats(*query, 0)
+			if err != nil {
+				return "查询信号统计失败：" + err.Error(), nil
+			}
+			return data.SignalStatsToMarkdown(result), nil
+		},
+	))
+
+	// ==================== 自定义策略管理（本地库；增删为写操作） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"ListCustomStrategies",
+		"查询用户自定义策略列表（本地库）：策略 ID、名称、描述与排序。自定义策略保存了问财查询语句，可在前端一键执行。",
+		map[string]*schema.ParameterInfo{
+			"name": {
+				Type:     "string",
+				Desc:     "可选，按名称模糊搜索",
+				Required: false,
+			},
+			"page": {
+				Type:     "integer",
+				Desc:     "页码，默认 1",
+				Required: false,
+			},
+			"pageSize": {
+				Type:     "integer",
+				Desc:     "每页条数，默认 20，最大 100",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			query := &models.CustomStrategyQuery{
+				Name:     strings.TrimSpace(gjson.Get(args, "name").String()),
+				Page:     int(gjson.Get(args, "page").Int()),
+				PageSize: int(gjson.Get(args, "pageSize").Int()),
+			}
+			list, err := data.NewCustomStrategyApi().GetCustomStrategyList(query)
+			if err != nil {
+				return "查询自定义策略失败：" + err.Error(), nil
+			}
+			return data.CustomStrategiesToMarkdown(list), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"SaveCustomStrategy",
+		"新增或更新用户自定义策略（写操作）：保存策略名称与问财查询语句，供前端一键执行。传 id 为更新，不传为新增。",
+		map[string]*schema.ParameterInfo{
+			"id": {
+				Type:     "integer",
+				Desc:     "可选，策略 ID（更新时传入；不传为新增）",
+				Required: false,
+			},
+			"name": {
+				Type:     "string",
+				Desc:     "策略名称，必填",
+				Required: true,
+			},
+			"query": {
+				Type:     "string",
+				Desc:     "问财查询语句，必填，如「市盈率低于20且ROE大于15的股票」",
+				Required: true,
+			},
+			"description": {
+				Type:     "string",
+				Desc:     "可选，策略描述",
+				Required: false,
+			},
+			"sortOrder": {
+				Type:     "integer",
+				Desc:     "可选，排序权重",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			parsed := gjson.Parse(args)
+			name := strings.TrimSpace(parsed.Get("name").String())
+			query := strings.TrimSpace(parsed.Get("query").String())
+			if name == "" || query == "" {
+				return "请提供策略名称 name 与问财查询语句 query，两者均为必填。", nil
+			}
+			strategy := models.CustomStrategy{
+				Name:        name,
+				Query:       query,
+				Description: strings.TrimSpace(parsed.Get("description").String()),
+				SortOrder:   int(parsed.Get("sortOrder").Int()),
+			}
+			if id := parsed.Get("id").Int(); id > 0 {
+				strategy.ID = uint(id)
+			}
+			return data.NewCustomStrategyApi().SaveCustomStrategy(strategy), nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapper(
+		"DeleteCustomStrategy",
+		"删除用户自定义策略（写操作，不可恢复）。需提供策略 ID（可先用 ListCustomStrategies 查询）。",
+		map[string]*schema.ParameterInfo{
+			"id": {
+				Type:     "integer",
+				Desc:     "要删除的策略 ID",
+				Required: true,
+			},
+		},
+		func(args string) (string, error) {
+			id := gjson.Get(args, "id").Int()
+			if id <= 0 {
+				return "请提供要删除的策略 ID（可先用 ListCustomStrategies 查询）。", nil
+			}
+			return data.NewCustomStrategyApi().DeleteCustomStrategy(uint(id)), nil
+		},
+	))
+
+	// ==================== Excel 导出（写操作） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"ExportTableToXLSX",
+		"把表格数据导出为 Excel（.xlsx）文件（写操作）：传入列定义与行数据，生成文件并返回绝对路径。"+
+			"当用户要求把查询结果、选股结果、分析表格「导出 Excel」「存成表格文件」时使用。文件保存到程序工作目录的 data/exports/ 下。",
+		map[string]*schema.ParameterInfo{
+			"columns": {
+				Type:     "string",
+				Desc:     "列定义 JSON 数组，如 [{\"title\":\"代码\",\"key\":\"code\"},{\"title\":\"名称\",\"key\":\"name\"}]，key 对应行数据字段",
+				Required: true,
+			},
+			"rows": {
+				Type:     "string",
+				Desc:     "行数据 JSON 数组，如 [{\"code\":\"000001\",\"name\":\"平安银行\",\"price\":12.3}]",
+				Required: true,
+			},
+			"sheetName": {
+				Type:     "string",
+				Desc:     "可选，工作表名，默认「AI导出」",
+				Required: false,
+			},
+			"fileName": {
+				Type:     "string",
+				Desc:     "可选，输出文件名（不含扩展名），默认按时间戳生成",
+				Required: false,
+			},
+		},
+		func(args string) (string, error) {
+			table, errMsg := data.ParseExportTable(args)
+			if table == nil {
+				return errMsg, nil
+			}
+			filePath, err := data.ExportTableToXLSXFile(*table, strings.TrimSpace(gjson.Get(args, "fileName").String()))
+			if err != nil {
+				return "导出 Excel 失败：" + err.Error(), nil
+			}
+			return fmt.Sprintf("Excel 导出成功，共 %d 行：%s", len(table.Rows), filePath), nil
+		},
+	))
+
+	// ==================== 舆情情绪分析（内置词表，只读） ====================
+	tools = append(tools, NewDataToolWrapper(
+		"AnalyzeNewsSentiment",
+		"用内置情绪词表分析文本的舆情情绪：情绪得分、类别（正面/负面/中性）、正负面词数量、加权高频词列表。"+
+			"适合快速量化单条新闻/快讯/公告的情绪倾向。注意：结果基于词表统计，仅供辅助参考。",
+		map[string]*schema.ParameterInfo{
+			"text": {
+				Type:     "string",
+				Desc:     "要分析的文本，如新闻正文、快讯内容、公告摘要",
+				Required: true,
+			},
+		},
+		func(args string) (string, error) {
+			text := strings.TrimSpace(gjson.Get(args, "text").String())
+			if text == "" {
+				return "请提供要分析的文本 text（如新闻正文、快讯内容）。", nil
+			}
+			result, words := data.NewsAnalyze(text, false)
+			return data.SentimentToMarkdown(result, words), nil
 		},
 	))
 

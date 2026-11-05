@@ -88,6 +88,9 @@ var toolRequiredKey = map[string]string{
 	"GetOKXOrders":    "OKXApiKey",
 	"PlaceOKXOrder":   "OKXApiKey",
 	"CancelOKXOrder":  "OKXApiKey",
+
+	// TushareToken 依赖的工具（Tushare 数据源）
+	"QueryTushareDaily": "TushareToken",
 }
 
 // isApiKeyConfigured 检查指定类型的 API Key 是否已配置
@@ -109,6 +112,8 @@ func isApiKeyConfigured(keyType string) bool {
 		return config.FeishuPushEnable && strings.TrimSpace(config.FeishuRobot) != ""
 	case "OKXApiKey":
 		return strings.TrimSpace(config.OKXApiKey) != ""
+	case "TushareToken":
+		return strings.TrimSpace(config.TushareToken) != ""
 	}
 	return true
 }

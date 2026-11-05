@@ -889,6 +889,9 @@ func buildStaticTools() []tool.BaseTool {
 		// （ListMCPServers / ListMCPServerTools / GetMCPToolDetail / Create/Update/Enable/TestMCPServer 等）。
 		allTools = append(allTools, tools.GetMCPServerTools()...)
 
+		// 每日复盘查询工具：agent 包自有工具（daily_review_api 在本包，data 层引用会 import 环）
+		allTools = append(allTools, NewGetDailyReviewTool())
+
 		staticToolsVal = allTools
 	})
 	return staticToolsVal

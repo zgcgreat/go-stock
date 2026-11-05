@@ -3255,7 +3255,7 @@ func Tools(tools []Tool) []Tool {
 	tools = append(tools, Tool{
 		Type: "function",
 		Function: ToolFunction{
-			Name: "GetBinanceFuturesKLine",
+			Name:        "GetBinanceFuturesKLine",
 			Description: "获取币安 USDT-M 永续合约 K 线数据。注意：币安 K 线以 UTC 为界（日K 为 UTC 00:00），与 A股/港股交易日不同。symbol 支持中文别名。",
 			Parameters: &FunctionParameters{
 				Type: "object",
@@ -3550,6 +3550,483 @@ func Tools(tools []Tool) []Tool {
 		},
 	})
 
+	// ==================== 财联社市场情绪（原 App 桌面绑定，补 AI 工具） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name: "GetMarketEmotion",
+			Description: "获取财联社市场情绪速览：市场热度、两市成交额及变化、上涨比例、获利率、开板率、涨停表现，" +
+				"涨跌停分布（上涨/下跌/平盘/涨停/跌停/停牌家数）、连板梯队（一板到高度板家数与连板率），并附主要指数最新行情。" +
+				"回答大盘情绪、市场热度、赚钱效应、涨停梯队类问题时使用。",
+			Parameters: &FunctionParameters{Type: "object", Properties: map[string]any{}},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetClsIndexTline",
+			Description: "获取财联社指数分时数据与两市成交额：当日（或指定日期）分时价格走势抽样、两市总成交额及较上一交易日的放量/缩量变化。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"date": map[string]any{
+						"type":        "string",
+						"description": "可选，日期格式 YYYY-MM-DD 或 YYYYMMDD，不传默认当日。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetSectorAnchors",
+			Description: "获取财联社板块异动时间点：当日（或指定日期）哪些板块在什么时间异动拉升/跳水，适合复盘板块轮动节奏。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"date": map[string]any{
+						"type":        "string",
+						"description": "可选，日期格式 YYYY-MM-DD 或 YYYYMMDD，不传默认当日。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== 两市统计（本地库，cron 每5分钟采集） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetMarketStatistic",
+			Description: "查询两市涨跌家数统计快照（上涨/下跌/涨停/跌停家数、涨跌比、市场情绪描述、沪深深分开统计）。数据由系统每 5 分钟自动采集入本地库，支持查当日、指定日期或最近 N 天，适合分析市场情绪随时间的变化。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"date": map[string]any{
+						"type":        "string",
+						"description": "可选，查询指定日期（YYYY-MM-DD），优先于 days。",
+					},
+					"days": map[string]any{
+						"type":        "integer",
+						"description": "可选，查询最近 N 天的数据（如 5）。都不传则返回当日（当日无数据回退最近一天）。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== 韩股（Naver fchart） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetKoreaStockKLine",
+			Description: "获取韩股或韩国指数日K线数据（Naver 数据源）。stockCode 形如 \"100.KS11\"（韩国KOSPI指数）、\"177.005930\"（三星电子）、\"177.000660\"（SK海力士）。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"stockCode": map[string]any{
+						"type":        "string",
+						"description": "韩股代码，如 100.KS11（KOSPI）、177.005930（三星电子）。",
+					},
+					"days": map[string]any{
+						"type":        "integer",
+						"description": "返回最近 N 个交易日，默认 30，最大 250。",
+					},
+				},
+				Required: []string{"stockCode"},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetKoreaStockTrend",
+			Description: "获取韩股当日实时分时走势（Naver 数据源）。注意 KOSPI 指数（100.KS11）不支持分时，韩股个股可用。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"stockCode": map[string]any{
+						"type":        "string",
+						"description": "韩股个股代码，如 177.005930（三星电子）。",
+					},
+				},
+				Required: []string{"stockCode"},
+			},
+		},
+	})
+
+	// ==================== Tushare 日线（需配置 tushareToken） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "QueryTushareDaily",
+			Description: "通过 Tushare 数据源查询股票日线行情（开盘/收盘/最高/最低/涨跌幅/成交量/成交额）。需在设置中配置 tushareToken。按 tsCode 后缀自动选择 A股/港股/美股日线。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"tsCode": map[string]any{
+						"type":        "string",
+						"description": "证券代码，如 000001.SZ、600000.SH、00700.HK。",
+					},
+					"startDate": map[string]any{
+						"type":        "string",
+						"description": "开始日期，格式 YYYYMMDD，如 20250101。",
+					},
+					"endDate": map[string]any{
+						"type":        "string",
+						"description": "结束日期，格式 YYYYMMDD，不传默认今天。",
+					},
+				},
+				Required: []string{"tsCode"},
+			},
+		},
+	})
+
+	// ==================== 路透社全球新闻 ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetReutersNews",
+			Description: "获取路透社（Reuters）全球新闻列表：标题、发布时间、来源与摘要。适合了解国际宏观、地缘政治与全球市场动态。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数，默认 10。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== 同花顺概念/行业板块详情 ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetConceptPlates",
+			Description: "查询同花顺概念板块或行业板块字典（代码+名称），支持按关键字过滤。用于把板块名称解析成代码，或浏览全部板块。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"type": map[string]any{
+						"type":        "string",
+						"description": "板块类型：concept=概念板块（默认），industry=行业板块。",
+					},
+					"keyword": map[string]any{
+						"type":        "string",
+						"description": "可选，按名称或代码模糊过滤，如「人工智能」「半导体」。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetConceptIndustryDetail",
+			Description: "获取同花顺概念板块或行业板块的详情：板块定义、实时行情（今开/昨收/涨跌幅/涨跌排名/上涨下跌家数/成交额/净流入）与成分股列表（前20）。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"type": map[string]any{
+						"type":        "string",
+						"description": "板块类型：concept=概念板块（默认），industry=行业板块。",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "板块代码（与 name 二选一），如 885640。",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "板块名称（与 code 二选一），如「人工智能」，自动解析为代码。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetConceptIndustryKLine",
+			Description: "获取同花顺概念板块或行业板块的日K线数据（开盘/收盘/最高/最低/成交量）。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"type": map[string]any{
+						"type":        "string",
+						"description": "板块类型：concept=概念板块（默认），industry=行业板块。",
+					},
+					"code": map[string]any{
+						"type":        "string",
+						"description": "板块代码（与 name 二选一）。",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "板块名称（与 code 二选一），自动解析为代码。",
+					},
+					"bars": map[string]any{
+						"type":        "integer",
+						"description": "返回最近 N 根日K，默认 60。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== 信号记录/统计（本地库，只读） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetSignalRecords",
+			Description: "查询买卖信号流水记录（本地库）：信号时间、代码、名称、买卖方向、信号族（buysell 买卖点共振 / tema / hull）、K线周期、信号价格、共振路数与命中说明。支持按关键字、时间区间、来源（crypto/stock）、方向（buy/sell）过滤，分页返回。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"keyword": map[string]any{
+						"type":        "string",
+						"description": "可选，按代码或名称模糊搜索。",
+					},
+					"startTime": map[string]any{
+						"type":        "integer",
+						"description": "可选，开始时间 Unix 时间戳（秒），按信号所在K线时间过滤。",
+					},
+					"endTime": map[string]any{
+						"type":        "integer",
+						"description": "可选，结束时间 Unix 时间戳（秒）。",
+					},
+					"source": map[string]any{
+						"type":        "string",
+						"description": "可选，来源过滤：crypto=仅加密标的（ok:/bn:/bt: 前缀），stock=仅股票，空=全部。",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"description": "可选，方向过滤：buy=仅买点，sell=仅卖点，空=全部。",
+					},
+					"page": map[string]any{
+						"type":        "integer",
+						"description": "页码，默认 1。",
+					},
+					"pageSize": map[string]any{
+						"type":        "integer",
+						"description": "每页条数，默认 20，最大 100。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetSignalStats",
+			Description: "查询买卖信号的操作收益统计（本地库）：按「买点开仓、卖点平仓」逐笔配对，返回整体与分股票的已平仓笔数、盈利笔数、胜率、累计收益率与持仓中笔数。支持按时间区间与来源（crypto/stock）过滤。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"startTime": map[string]any{
+						"type":        "integer",
+						"description": "可选，开始时间 Unix 时间戳（秒）。",
+					},
+					"endTime": map[string]any{
+						"type":        "integer",
+						"description": "可选，结束时间 Unix 时间戳（秒）。",
+					},
+					"source": map[string]any{
+						"type":        "string",
+						"description": "可选，来源过滤：crypto=仅加密标的，stock=仅股票，空=全部。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== OKX 排行榜 / 交易所公告（公共接口；定制版本剔除） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetOKXRankings",
+			Description: "获取 OKX USDT 永续合约排行榜（公共接口，无需 API 凭证）：24h 涨幅榜、跌幅榜、成交额榜、资金费率榜、多空持仓人数比榜。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"gainers", "losers", "volume", "funding", "longshort"},
+						"description": "榜单类型：gainers=涨幅（默认），losers=跌幅，volume=成交额，funding=资金费率，longshort=多空比。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数，默认 15，最大 50。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetExchangeAnnouncements",
+			Description: "获取币安/OKX 交易所公告与广场动态：标题、发布时间、分类、摘要与链接。适合追踪新币上线、规则变更、活动等交易所动态。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"source": map[string]any{
+						"type":        "string",
+						"enum":        []string{"all", "binance", "binancenews", "okx", "okxorbit"},
+						"description": "来源：all=全部（默认），binance=币安公告，binancenews=币安广场，okx=OKX公告，okxorbit=OKX动态。",
+					},
+					"catalog": map[string]any{
+						"type":        "string",
+						"description": "可选，币安分类 ID 或 OKX annType（如 announcements-new-listings=新币上线），空=全部。",
+					},
+					"page": map[string]any{
+						"type":        "integer",
+						"description": "页码，从 1 起，默认 1。",
+					},
+				},
+			},
+		},
+	})
+
+	// ==================== 自定义策略管理（本地库；增删为写操作） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "ListCustomStrategies",
+			Description: "查询用户自定义策略列表（本地库）：策略 ID、名称、描述与排序。自定义策略保存了问财查询语句，可在前端一键执行。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"name": map[string]any{
+						"type":        "string",
+						"description": "可选，按名称模糊搜索。",
+					},
+					"page": map[string]any{
+						"type":        "integer",
+						"description": "页码，默认 1。",
+					},
+					"pageSize": map[string]any{
+						"type":        "integer",
+						"description": "每页条数，默认 20，最大 100。",
+					},
+				},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "SaveCustomStrategy",
+			Description: "新增或更新用户自定义策略（写操作）：保存策略名称与问财查询语句，供前端一键执行。传 id 为更新，不传为新增。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"id": map[string]any{
+						"type":        "integer",
+						"description": "可选，策略 ID（更新时传入；不传为新增）。",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "策略名称，必填。",
+					},
+					"query": map[string]any{
+						"type":        "string",
+						"description": "问财查询语句，必填，如「市盈率低于20且ROE大于15的股票」。",
+					},
+					"description": map[string]any{
+						"type":        "string",
+						"description": "可选，策略描述。",
+					},
+					"sortOrder": map[string]any{
+						"type":        "integer",
+						"description": "可选，排序权重。",
+					},
+				},
+				Required: []string{"name", "query"},
+			},
+		},
+	})
+
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "DeleteCustomStrategy",
+			Description: "删除用户自定义策略（写操作，不可恢复）。需提供策略 ID（可先用 ListCustomStrategies 查询）。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"id": map[string]any{
+						"type":        "integer",
+						"description": "要删除的策略 ID。",
+					},
+				},
+				Required: []string{"id"},
+			},
+		},
+	})
+
+	// ==================== Excel 导出（写操作） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name: "ExportTableToXLSX",
+			Description: "把表格数据导出为 Excel（.xlsx）文件（写操作）：传入列定义与行数据，生成文件并返回绝对路径。" +
+				"当用户要求把查询结果、选股结果、分析表格「导出 Excel」「存成表格文件」时使用。" +
+				"文件保存到程序工作目录的 data/exports/ 下。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"columns": map[string]any{
+						"type":        "string",
+						"description": "列定义 JSON 数组，如 [{\"title\":\"代码\",\"key\":\"code\"},{\"title\":\"名称\",\"key\":\"name\"}]，key 对应行数据字段。",
+					},
+					"rows": map[string]any{
+						"type":        "string",
+						"description": "行数据 JSON 数组，如 [{\"code\":\"000001\",\"name\":\"平安银行\",\"price\":12.3}]。",
+					},
+					"sheetName": map[string]any{
+						"type":        "string",
+						"description": "可选，工作表名，默认「AI导出」。",
+					},
+					"fileName": map[string]any{
+						"type":        "string",
+						"description": "可选，输出文件名（不含扩展名），默认按时间戳生成。",
+					},
+				},
+				Required: []string{"columns", "rows"},
+			},
+		},
+	})
+
+	// ==================== 舆情情绪分析（内置词表，只读） ====================
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name: "AnalyzeNewsSentiment",
+			Description: "用内置情绪词表分析文本的舆情情绪：情绪得分、类别（正面/负面/中性）、正负面词数量、加权高频词列表。" +
+				"适合快速量化单条新闻/快讯/公告的情绪倾向。注意：结果基于词表统计，仅供辅助参考。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"text": map[string]any{
+						"type":        "string",
+						"description": "要分析的文本，如新闻正文、快讯内容、公告摘要。",
+					},
+				},
+				Required: []string{"text"},
+			},
+		},
+	})
+
 	tools = appendAgentParityTools(tools)
 
 	// 根据 API Key 配置过滤工具，未配置对应 Key 的工具不注册
@@ -3575,6 +4052,9 @@ var customBuildExcludedTools = map[string]bool{
 	"GetOKXOrders":                 true,
 	"PlaceOKXOrder":                true,
 	"CancelOKXOrder":               true,
+	// 公共数据接口，但同属 OKX/合约生态，定制版本一并剔除
+	"GetOKXRankings":           true,
+	"GetExchangeAnnouncements": true,
 }
 
 // filterToolsForCustomBuild 非定制版本原样返回；定制版本剔除 OKX/合约相关工具。
@@ -3624,6 +4104,7 @@ var dataToolGroupMap = map[string]dataToolGroup{
 	"GetStockFinancialInfo":       dataToolGroupStockAnalysis,
 	"GetStockHolderNum":           dataToolGroupStockAnalysis,
 	"GetStockRZRQInfo":            dataToolGroupStockAnalysis,
+	"QueryTushareDaily":           dataToolGroupStockAnalysis,
 	"GetStockConceptInfo":         dataToolGroupStockAnalysis,
 	"GetIndustryValuation":        dataToolGroupStockAnalysis,
 	"GetTdxCompanyInfo":           dataToolGroupStockAnalysis,
@@ -3685,6 +4166,35 @@ var dataToolGroupMap = map[string]dataToolGroup{
 	"GetDailyDimensionStats":     dataToolGroupMarket,
 	"GetTypeStatsByDate":         dataToolGroupMarket,
 
+	// 财联社市场情绪/板块异动
+	"GetMarketEmotion": dataToolGroupMarket,
+	"GetClsIndexTline": dataToolGroupMarket,
+	"GetSectorAnchors": dataToolGroupMarket,
+
+	// 两市统计/韩股
+	"GetMarketStatistic": dataToolGroupMarket,
+	"GetKoreaStockKLine": dataToolGroupMarket,
+	"GetKoreaStockTrend": dataToolGroupMarket,
+
+	// 同花顺概念/行业板块详情
+	"GetConceptPlates":         dataToolGroupStockAnalysis,
+	"GetConceptIndustryDetail": dataToolGroupStockAnalysis,
+	"GetConceptIndustryKLine":  dataToolGroupStockAnalysis,
+
+	// 信号记录/统计（只读）
+	"GetSignalRecords": dataToolGroupOperations,
+	"GetSignalStats":   dataToolGroupOperations,
+
+	// 自定义策略管理 / Excel 导出 / 舆情分析
+	"ListCustomStrategies": dataToolGroupOperations,
+	"SaveCustomStrategy":   dataToolGroupOperations,
+	"DeleteCustomStrategy": dataToolGroupOperations,
+	"ExportTableToXLSX":    dataToolGroupOperations,
+	"AnalyzeNewsSentiment": dataToolGroupNewsResearch,
+
+	// OKX 排行榜 / 交易所公告：与币安/OKX 交易工具一致，OpenAI 直连侧不分组（常驻可见），
+	// 定制版本经 customBuildExcludedTools 剔除。
+
 	"SearchStockByIndicators": dataToolGroupScreening,
 	"SearchBk":                dataToolGroupScreening,
 	"SearchETF":               dataToolGroupScreening,
@@ -3736,6 +4246,7 @@ var dataToolGroupMap = map[string]dataToolGroup{
 	"SearchNews":               dataToolGroupNewsResearch,
 	"SearchAnnouncement":       dataToolGroupNewsResearch,
 	"FinanceSearch":            dataToolGroupNewsResearch,
+	"GetReutersNews":           dataToolGroupNewsResearch,
 	"GetUplimitLadder":         dataToolGroupNewsResearch,
 	"GetUplimitHotPlates":      dataToolGroupNewsResearch,
 	"GetUplimitHotStocks":      dataToolGroupNewsResearch,

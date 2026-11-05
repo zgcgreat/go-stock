@@ -20,6 +20,11 @@ var toolResultCache = freecache.NewCache(8 * 1024 * 1024) // 8MB
 // 0 表示不缓存（写操作、AI 生成、实时时间等）。
 // 未在此 map 中的工具，按其所属工具组的默认 TTL 处理（见 groupDefaultTTL）。
 var cacheTTLByTool = map[string]int{
+	// ==== 写操作——不缓存 ====
+	"SaveCustomStrategy":   0,
+	"DeleteCustomStrategy": 0,
+	"ExportTableToXLSX":    0,
+
 	// ==== 低频变化（F10 公司资料/季度财务/机构预测/户均持股/财务信息）——1 小时 ====
 	"GetStockOrgBasicInfo":      3600,
 	"GetStockQtrMainFinance":    3600,
