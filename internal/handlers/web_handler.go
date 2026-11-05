@@ -744,14 +744,25 @@ func SendFeishuMessage(c *gin.Context) {
 }
 
 // CheckFrequentTrading 检查频繁交易
+//
+// 014 批次 T11：改走 backend/services 的带用户过滤实现（CheckFrequentTradingWithUser），
+// 不再调用 data 层无过滤版本——原实现会让 Web 端把「全站」的交易记录算进单个用户的检查里。
+//
+// 同时修正响应结构：原实现把 (bool, string) 元组直接塞进 data，JSON 序列化成数组，
+// 而前端（TradingRecordManager.vue）按桌面端契约读取 {canTrade, msg}，
+// 导致 Web 端该检查恒为「放行」（res.canTrade === undefined 分支），形同虚设。
 func CheckFrequentTrading(c *gin.Context) {
 	stockCode := c.Query("stockCode")
 	if stockCode == "" {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": false})
 		return
 	}
-	result, _ := data.NewStockDataApi().CheckFrequentTrading(stockCode)
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	canTrade, msg := services.GetTradingService().CheckFrequentTradingWithUser(stockCode, userID)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": gin.H{
+		"canTrade": canTrade,
+		"msg":      msg,
+	}})
 }
 
 // isSSRFBlockedHost 判断域名/IP 是否指向内网或保留地址（解析真实 IP 后校验，防 DNS 重绑定）。
@@ -1814,6 +1825,10 @@ func GetMCPServerList(c *gin.Context) {
 	if result == nil {
 		result = &models.MCPServerPageResp{Total: 0, Data: []models.MCPServer{}}
 	}
+	// 014 批次 T09（AC-7）：非管理员看到的清单不含任何凭据字段
+	if !callerIsAdmin(c) {
+		redactMCPServers(result.Data)
+	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
@@ -1828,6 +1843,10 @@ func GetMCPServerByID(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "服务器不存在", "data": nil})
 		return
+	}
+	// 014 批次 T09（AC-7）：非管理员不得读取 headers/command/args/authConfig/url
+	if !callerIsAdmin(c) {
+		redactMCPServer(server)
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": server})
 }
@@ -1969,12 +1988,16 @@ func GetCustomStrategyList(c *gin.Context) {
 }
 
 // SaveCustomStrategy 创建或更新自定义策略
+// 014 批次 T09（AC-10）：写操作已挂 AdminRequired（路由层），
+// 此处再把归属 user_id 由服务端注入，请求体里的 userId 一律忽略，防止冒名写入。
 func SaveCustomStrategy(c *gin.Context) {
 	var strategy models.CustomStrategy
 	if err := c.ShouldBindJSON(&strategy); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
 		return
 	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	strategy.UserID = userID
 
 	result := data.NewCustomStrategyApi().SaveCustomStrategy(strategy)
 	if result == "添加成功" || result == "更新成功" {
@@ -2638,11 +2661,21 @@ func GetAIRecommendStocksTodayStatsHandler(c *gin.Context) {
 }
 
 // SubmitAgentFeedbackHandler 提交 AI 回答反馈（登录用户皆可，反馈是功能本身）
+//
+// 014 批次 T12：user_key 改由服务端按登录用户注入。
+// 原实现直接采信请求体的 userKey（客户端可任意伪造），且未传时回落到
+// CurrentUserKey（machineID + sessionID）——Web 端所有用户跑在同一台服务器上，
+// machineID 相同，user_key 会跨用户撞车，叠加「幂等查询缺 user_key 条件」
+// 就会互相覆盖反馈。现在 Web 端固定为 u:<userID>，桌面端保持 CurrentUserKey 不变。
 func SubmitAgentFeedbackHandler(c *gin.Context) {
 	var fb models.AgentFeedback
 	if err := c.ShouldBindJSON(&fb); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": err.Error()})
 		return
+	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	if userID > 0 {
+		fb.UserKey = fmt.Sprintf("u:%d", userID)
 	}
 	if err := agent.NewAgentFeedbackApi().SubmitFeedback(&fb); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})

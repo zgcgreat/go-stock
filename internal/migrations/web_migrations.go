@@ -33,6 +33,11 @@ func ApplyWebCompatibilityMigrations() {
 	// 004 批2：signal_record 用户隔离（补列 + 唯一索引重建，桌面/WEB 同一实现）
 	data.MigrateSignalRecordSchema()
 
+	// 014 批 T08：用户隔离 schema 迁移（8 张表补 user_id 列 + daily_reviews/morning_strategies
+	// 单列日期唯一索引重建为 (user_id, 日期) 复合唯一索引）。
+	// 实现在 backend/data，桌面 main.go 同步调用，保证共用同一 stock.db 的两侧 schema 一致。
+	data.MigrateUserIsolationSchema()
+
 	migrateFollowedFundLegacyFields()
 }
 

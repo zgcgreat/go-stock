@@ -318,6 +318,11 @@ func AutoMigrate() {
 	// SaveSignalRecords 的 ON CONFLICT 目标已含 user_id，存量 5 列索引必须重建否则落库报错）
 	data.MigrateSignalRecordSchema()
 
+	// 014 批 T08：用户隔离 schema 迁移（8 张表补 user_id 列 + daily_reviews/morning_strategies
+	// 单列日期唯一索引重建为 (user_id, 日期) 复合唯一索引）。
+	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则索引状态随启动顺序漂移。
+	data.MigrateUserIsolationSchema()
+
 	//updateMultipleModel()
 
 	// 初始化 global_stock_index_cache 定时任务

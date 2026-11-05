@@ -24,12 +24,30 @@ func NewCronTaskApi() *CronTaskApi {
 }
 
 func (a *CronTaskApi) Create(task *models.CronTask) error {
+	if task == nil {
+		return fmt.Errorf("任务不能为空")
+	}
+	// 014 批次 T10：类型白名单 + 参数引用归属校验
+	if err := ValidateCronTaskType(task.TaskType); err != nil {
+		return err
+	}
+	if err := ValidateCronTaskReferences(task.Params, task.UserID); err != nil {
+		return err
+	}
 	return db.Dao.Create(task).Error
 }
 
 func (a *CronTaskApi) Update(task *models.CronTask) error {
 	if task == nil || task.ID == 0 {
 		return fmt.Errorf("无效的任务ID")
+	}
+
+	// 014 批次 T10：类型白名单 + 参数引用归属校验
+	if err := ValidateCronTaskType(task.TaskType); err != nil {
+		return err
+	}
+	if err := ValidateCronTaskReferences(task.Params, task.UserID); err != nil {
+		return err
 	}
 
 	updates := map[string]any{
@@ -48,7 +66,16 @@ func (a *CronTaskApi) Update(task *models.CronTask) error {
 	if task.UserID > 0 {
 		q = q.Where("user_id = ?", task.UserID)
 	}
-	return q.Updates(updates).Error
+	result := q.Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	// 014 批次 T10：命中 0 行 = 目标任务不存在或不属于当前用户。
+	// 原实现直接返回 nil，handler 会回「更新成功」，属于「静默失败 + 假成功反馈」。
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("任务不存在或无权修改")
+	}
+	return nil
 }
 
 func (a *CronTaskApi) Delete(id uint, userID uint) error {
@@ -398,6 +425,9 @@ func (a *CronTaskApi) executeMarketAnalysis(ctx context.Context, task *models.Cr
 		AIConfigID:  params.AiConfigId,
 		SysPromptID: &params.SysPromptId,
 		AgentMode:   params.AgentMode,
+		// 014 批次 T10（AC-9）：携带任务归属用户，Agent 侧按该用户加载
+		// 自己的 AI 配置与系统设置，避免 Web 用户共用桌面端全局配置。
+		UserID: task.UserID,
 	})
 	for msg := range ch {
 		if msg.ReasoningContent != "" {
@@ -532,6 +562,14 @@ func (a *CronTaskApi) executePromptPlazaSync(ctx context.Context, task *models.C
 	// 不再内置默认账号密码：未配置凭据则直接报错，避免硬编码凭据泄露
 	if params.Username == "" || params.Password == "" {
 		return fmt.Errorf("提示词广场同步任务缺少 username 或 password 配置")
+	}
+
+	// 014 批次 T10（AC-8）：SSRF 防护。params.apiBase 由用户自由填写，
+	// 此前是 Web 端唯一未过内网地址校验的「用户可填 URL」入口——
+	// 实机监听器已确认可命中内网地址。校验放在构造服务与发起任何请求之前。
+	if err := ValidatePlazaApiBase(params.ApiBase); err != nil {
+		logger.SugaredLogger.Errorf("提示词广场同步地址校验失败：%v", err)
+		return err
 	}
 
 	sync := data.NewPlazaSyncService(params.ApiBase)

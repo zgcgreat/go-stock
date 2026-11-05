@@ -74,7 +74,15 @@ func SaveAiAssistantSession(sessionId string, userID uint, messages []models.AiA
 	err = q.First(&existing).Error
 	if err == nil {
 		// 存在则更新
-		return db.Dao.Model(&models.AiAssistantSession{}).Where("session_id = ?", sessionId).Updates(map[string]interface{}{
+		//
+		// 014 批次 T12：原实现的更新条件只有 session_id，没有 user_id。
+		// 查询侧已按 user_id 过滤，但「查到的是自己的行、更新时却按 session_id 全表更新」，
+		// 会把同 session_id 的他人会话消息一并覆盖。更新条件必须与查询条件同源。
+		updateQ := db.Dao.Model(&models.AiAssistantSession{}).Where("session_id = ?", sessionId)
+		if userID > 0 {
+			updateQ = updateQ.Where("user_id = ?", userID)
+		}
+		return updateQ.Updates(map[string]interface{}{
 			"messages":   payload,
 			"updated_at": time.Now(),
 		}).Error

@@ -58,10 +58,13 @@ func (a *AgentFeedbackApi) SubmitFeedback(fb *models.AgentFeedback) error {
 	}
 
 	// 幂等更新：同一 session + 同一问题已评则更新 rating/reason
+	//
+	// 014 批次 T12：原查询缺少 user_key 条件，任意用户提交同 session+question 的反馈
+	// 会命中并覆盖他人的反馈行（跨用户写入）。user_key 是反馈的归属维度，必须参与幂等键。
 	if fb.SessionID != "" && fb.Question != "" {
 		var existing models.AgentFeedback
-		err := db.Dao.Where("session_id = ? AND question = ? AND rating != 0",
-			fb.SessionID, fb.Question).First(&existing).Error
+		err := db.Dao.Where("session_id = ? AND question = ? AND rating != 0 AND user_key = ?",
+			fb.SessionID, fb.Question, fb.UserKey).First(&existing).Error
 		if err == nil {
 			existing.Rating = fb.Rating
 			existing.Reason = fb.Reason

@@ -60,11 +60,14 @@ func (a *CustomStrategyApi) GetAllCustomStrategies() *[]models.CustomStrategy {
 
 func (a *CustomStrategyApi) SaveCustomStrategy(strategy models.CustomStrategy) string {
 	if strategy.ID == 0 {
+		// 014 批次 T09：落库归属由服务端注入（Web 侧 userID=管理员 id，桌面侧 0）。
+		// 创建时写入 UserID；更新时保留原归属（不改写既有行的 owner）。
 		err := db.Dao.Model(&models.CustomStrategy{}).Create(&models.CustomStrategy{
 			Name:        strategy.Name,
 			Query:       strategy.Query,
 			Description: strategy.Description,
 			SortOrder:   strategy.SortOrder,
+			UserID:      strategy.UserID,
 		}).Error
 		if err != nil {
 			return "添加失败"

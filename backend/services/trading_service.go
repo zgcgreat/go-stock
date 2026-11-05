@@ -610,6 +610,11 @@ func (s *TradingService) CheckFrequentTrading(stockCode string) (bool, string) {
 
 // CheckFrequentTradingWithUser 检查是否频繁交易（Web端用户隔离版）
 // 返回值：(是否可以交易, 提示消息)
+//
+// 014 批次 T11（R8）：原实现只有「24 小时内同股票买入」一条，
+// 缺了 data 层 CheckFrequentTrading 的「7 天内买入次数 ≥ 5」上限，
+// 导致同一语义在两端不一致：前端提示接口与实际写入闸门给出不同结论
+// （前端说可以、写入被拒，或反之）。此处补齐，与 data 层保持一致。
 func (s *TradingService) CheckFrequentTradingWithUser(stockCode string, userID uint) (bool, string) {
 	// 检查最近24小时内是否有同一只股票的交易日志
 	var count int64
@@ -629,7 +634,21 @@ func (s *TradingService) CheckFrequentTradingWithUser(stockCode string, userID u
 		return false, "最近24小时内已对该股票进行过买入操作，为避免频繁交易，建议稍后再操作"
 	}
 
-	return true, ""
+	// 检查最近7天内的买入次数是否超过上限（5 次），与 data 层语义一致
+	cutoffTime7Days := time.Now().Add(-7 * 24 * time.Hour)
+	q7 := db.Dao.Model(&data.TradingRecord{}).Where("direction = ? AND trading_time > ?", "买入", cutoffTime7Days)
+	if userID > 0 {
+		q7 = q7.Where("user_id = ?", userID)
+	}
+	if err = q7.Count(&count).Error; err != nil {
+		logger.SugaredLogger.Errorf("检查频繁交易失败: %s", err.Error())
+		return true, "检查频繁交易失败，默认允许交易"
+	}
+	if count >= 5 {
+		return false, "最近7天内交易次数已达上限（5次），为避免频繁交易，建议稍后再操作"
+	}
+
+	return true, "可以交易"
 }
 
 // fillTradingRecordCloseSnapshot 为交易记录填充收盘价快照（历史记录补拉当日收盘价）

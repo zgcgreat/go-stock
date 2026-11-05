@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -277,29 +279,48 @@ func DeleteUserSetting(c *gin.Context) {
 }
 
 // GetAppConfig 获取应用配置（对应 Wails 的 GetConfig）
+// GetAppConfig 读取应用配置
+//
+// 014 批次 T07（D1）：响应体经 data.ToPublicSettingConfig 白名单投影——
+// 机密字段（密钥 / Webhook / Token）不出现在响应里，只输出 <字段名>Configured 布尔位。
 func GetAppConfig(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
 	config := data.GetSettingConfigByUserID(userID)
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "success",
-		"data":    config,
+		"data":    data.ToPublicSettingConfig(config),
 	})
 }
 
 // UpdateAppConfig 更新应用配置（对应 Wails 的 UpdateConfig）
 func UpdateAppConfig(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
-	var config data.SettingConfig
-	// 确保 Settings 指针被初始化，否则 ShouldBindJSON 无法反序列化嵌入指针结构体
-	config.Settings = &data.Settings{}
-	if err := c.ShouldBindJSON(&config); err != nil {
+	// 请求体一次性读入：既要绑定配置本体，又要取出 clearSensitiveFields（显式清除密钥）。
+	// 分两次 ShouldBindJSON 会因为请求体已被读空而第二次必然失败。
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request data",
 			"details": err.Error(),
 		})
 		return
 	}
+	var config data.SettingConfig
+	// 确保 Settings 指针被初始化，否则反序列化无法写入嵌入指针结构体
+	config.Settings = &data.Settings{}
+	if err := json.Unmarshal(body, &config); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Invalid request data",
+			"details": err.Error(),
+		})
+		return
+	}
+	var clearReq struct {
+		ClearSensitiveFields []string `json:"clearSensitiveFields"`
+	}
+	// 解析失败不阻断主流程（没有该字段是正常情况）
+	_ = json.Unmarshal(body, &clearReq)
 
 	if err := data.UpdateConfigByUserID(userID, &config); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -309,10 +330,25 @@ func UpdateAppConfig(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T06/T07：显式清除机密字段。
+	// 「留空 = 不修改」意味着常规保存无法删除密钥，因此提供显式清除入口：
+	// 请求体可携带 clearSensitiveFields: ["tushareToken", ...]。
+	for _, field := range clearReq.ClearSensitiveFields {
+		if err := data.ClearSensitiveSetting(userID, field); err != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"code":    1,
+				"message": "清除字段失败：" + err.Error(),
+			})
+			return
+		}
+	}
+
+	// 回读最新配置（同样走脱敏投影，前端据此刷新「已配置」标记）
+	latest := data.GetSettingConfigByUserID(userID)
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "配置更新成功",
-		"data":    config,
+		"data":    data.ToPublicSettingConfig(latest),
 	})
 }
 

@@ -15,6 +15,11 @@ import (
 	"time"
 )
 
+// DefaultPlazaApiBase 提示词广场默认接口地址。
+// 014 批次 T10：导出为常量，供 backend/agent 的定时任务在 SSRF 校验时复用，
+// 避免「默认值」在两处各写一份后漂移（SSRF 校验的必须是真正会被请求的那个地址）。
+const DefaultPlazaApiBase = "http://go-stock.sparkmemory.top:1918/api"
+
 // PlazaSyncService 提示词广场数据同步服务
 type PlazaSyncService struct {
 	apiBase string
@@ -24,7 +29,7 @@ type PlazaSyncService struct {
 
 func NewPlazaSyncService(apiBase string) *PlazaSyncService {
 	if apiBase == "" {
-		apiBase = "http://go-stock.sparkmemory.top:1918/api"
+		apiBase = DefaultPlazaApiBase
 	}
 	// 广场线路实测存在「空闲后首个连接长时间停顿（connectex 直到 OS 级 ~21s 超时），重试毫秒级成功」
 	// 的抖动（2026-11-01）：拨号超时压到 5s 快速失败，配合调用方的重试把停顿代价从 21s 降到 ~5s。

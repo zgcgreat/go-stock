@@ -14,9 +14,13 @@ package data
 //
 // 参考：.devflow/014-user-isolation-fix-2026-11-05/02-design.md §2.2 配置三分类模型
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
+
+	"go-stock/backend/db"
 
 	"gorm.io/gorm"
 )
@@ -379,6 +383,82 @@ func CopyPublicAIConfigValues(dst *AIConfig, src *AIConfig) {
 func IsSensitiveSettingField(name string) bool {
 	_, ok := sensitiveSettingFields[name]
 	return ok
+}
+
+// sensitiveSettingColumns 敏感字段的「json 名 → 数据库列名」映射。
+// 写入端构造 Updates map 时用的是列名，读写两侧的键名不同，必须显式映射。
+var sensitiveSettingColumns = map[string]string{
+	"tushareToken":         "tushare_token",
+	"dingRobot":            "ding_robot",
+	"feishuRobot":          "feishu_robot",
+	"feishuSecret":         "feishu_secret",
+	"feishuAppSecret":      "feishu_app_secret",
+	"okxApiKey":            "okx_api_key",
+	"okxSecretKey":         "okx_secret_key",
+	"okxPassphrase":        "okx_passphrase",
+	"okxLiveApiKey":        "okx_live_api_key",
+	"okxLiveSecretKey":     "okx_live_secret_key",
+	"okxLivePassphrase":    "okx_live_passphrase",
+	"iwencaiApiKey":        "iwencai_api_key",
+	"emApiKey":             "em_api_key",
+	"deepSeekSearchApiKey": "deepseek_search_api_key",
+}
+
+// IsSensitiveSettingEmpty 判断某个敏感字段在给定 Settings 里是否「未填写」。
+func IsSensitiveSettingEmpty(s *Settings, jsonName string) bool {
+	if s == nil {
+		return true
+	}
+	fields := jsonFieldValues(reflect.ValueOf(s).Elem())
+	v, ok := fields[jsonName]
+	if !ok {
+		return true
+	}
+	return isEmptyValue(v)
+}
+
+// ApplySensitiveWritePolicy 落实「留空 = 不修改」的写入语义（D4）。
+//
+// 背景：Web 前端保存设置时会整份回写配置，而响应里的密钥已被脱敏（只有
+// `<field>Configured` 布尔位）。若服务端照单全收，每次保存都会把用户自己的密钥清空。
+// 因此：敏感字段在请求里为空 → 该列不进 Updates map（保持库中原值）。
+//
+// 注意：这只在 Web 路径（UpdateConfigByUserID）生效；桌面端走 UpdateConfig，
+// 拿得到真实值，行为与改造前完全一致。
+func ApplySensitiveWritePolicy(updates map[string]any, s *Settings) map[string]any {
+	if updates == nil {
+		return updates
+	}
+	for jsonName, column := range sensitiveSettingColumns {
+		if !IsSensitiveSettingEmpty(s, jsonName) {
+			continue
+		}
+		delete(updates, column)
+	}
+	return updates
+}
+
+// ClearSensitiveSetting 清空单个机密字段（显式清除用）。
+//
+// 「留空 = 不修改」意味着常规保存无法删除密钥，因此提供显式清除入口：
+// Web 的 POST /config 可携带 clearSensitiveFields 数组，由 handler 调用本函数。
+func ClearSensitiveSetting(userID uint, jsonName string) error {
+	column, ok := sensitiveSettingColumns[jsonName]
+	if !ok {
+		return fmt.Errorf("未知的敏感字段：%s", jsonName)
+	}
+	if db.Dao == nil {
+		return errors.New("数据库未初始化")
+	}
+	var existing Settings
+	result := db.Dao.Model(&Settings{}).Where("user_id = ?", userID).First(&existing)
+	if result.Error != nil && !errors.Is(result.Error, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("查询现有配置失败: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("用户 %d 尚无配置", userID)
+	}
+	return db.Dao.Model(&Settings{}).Where("id = ?", existing.ID).Update(column, "").Error
 }
 
 // IsSensitiveAIConfigField 判断某个 AIConfig 的 json 字段名是否属于机密凭据。

@@ -626,24 +626,29 @@ func GetSettingConfigByUserID(userID uint) *SettingConfig {
 	}
 
 	// 如果用户没有配置（特别是 userID > 0 的情况），从系统默认配置复制
+	//
+	// 014 批次 T06（D3）：原实现是 `*settings = *defaultSettings` 整行浅拷贝，
+	// 会把全局行（user_id=0）的 13 个密钥原样复制给新用户——这是 013 审计确认的
+	// P0 泄露直接成因。改为**只复制公开字段**，机密字段一律留空。
 	if result.Error != nil || settings.ID == 0 {
 		if userID > 0 {
-			// 尝试获取系统默认配置作为模板
+			// 尝试获取系统默认配置作为模板（只取公开字段）
 			defaultSettings := &Settings{}
 			defaultResult := db.Dao.Model(&Settings{}).Where("user_id = ?", 0).First(defaultSettings)
 			if defaultResult.Error == nil {
-				*settings = *defaultSettings
+				CopyPublicSettingValues(settings, defaultSettings)
 				settings.ID = 0 // 新建时不使用原ID
 				settings.UserID = userID
 
-				// 复制默认AI配置
+				// 复制默认AI配置（同样只复制非机密字段：apiKey / extraHeaders 不复制）
 				defaultAiConfigs := make([]*AIConfig, 0)
 				db.Dao.Model(&AIConfig{}).Where("user_id = ?", 0).Find(&defaultAiConfigs)
 				for _, cfg := range defaultAiConfigs {
-					newCfg := *cfg
+					newCfg := &AIConfig{}
+					CopyPublicAIConfigValues(newCfg, cfg)
 					newCfg.ID = 0
 					newCfg.UserID = userID
-					aiConfigs = append(aiConfigs, &newCfg)
+					aiConfigs = append(aiConfigs, newCfg)
 				}
 			}
 		}
@@ -736,97 +741,106 @@ func UpdateConfigByUserID(userID uint, s *SettingConfig) error {
 
 	if result.RowsAffected > 0 {
 		// 更新现有配置
-		db.Dao.Model(&Settings{}).Where("id = ?", existing.ID).Updates(map[string]any{
-			"local_push_enable":              s.LocalPushEnable,
-			"ding_push_enable":               s.DingPushEnable,
-			"ding_robot":                     s.DingRobot,
-			"feishu_push_enable":             s.FeishuPushEnable,
-			"feishu_robot":                   s.FeishuRobot,
-			"feishu_secret":                  s.FeishuSecret,
-			"feishu_bot_enable":              s.FeishuBotEnable,
-			"feishu_app_id":                  s.FeishuAppID,
-			"feishu_app_secret":              s.FeishuAppSecret,
-			"feishu_bot_ai_config_id":        s.FeishuBotAiConfigId,
-			"feishu_bot_sys_prompt_id":       s.FeishuBotSysPromptId,
-			"feishu_bot_enable_tools":        s.FeishuBotEnableTools,
-			"feishu_bot_thinking":            s.FeishuBotThinking,
-			"feishu_bot_agent_mode":          s.FeishuBotAgentMode,
-			"update_basic_info_on_start":     s.UpdateBasicInfoOnStart,
-			"refresh_interval":               s.RefreshInterval,
-			"open_ai_enable":                 s.OpenAiEnable,
-			"tushare_token":                  s.TushareToken,
-			"prompt":                         s.Prompt,
-			"check_update":                   s.CheckUpdate,
-			"update_channel":                 s.UpdateChannel,
-			"question_template":              s.QuestionTemplate,
-			"crawl_time_out":                 s.CrawlTimeOut,
-			"k_days":                         s.KDays,
-			"enable_danmu":                   s.EnableDanmu,
-			"browser_path":                   s.BrowserPath,
-			"enable_news":                     s.EnableNews,
-			"dark_theme":                      s.DarkTheme,
-			"enable_fund":                    s.EnableFund,
-			"enable_push_news":               s.EnablePushNews,
-			"enable_only_push_red_news":      s.EnableOnlyPushRedNews,
-			"sponsor_code":                   s.SponsorCode,
-			"http_proxy":                     s.HttpProxy,
-			"http_proxy_enabled":             s.HttpProxyEnabled,
-			"http_proxy_mode":                s.HttpProxyMode,
-			"enable_contracts":               s.EnableContracts,
-			"okx_api_key":                    s.OKXApiKey,
-			"okx_secret_key":                 s.OKXSecretKey,
-			"okx_passphrase":                 s.OKXPassphrase,
-			"okx_live_api_key":               s.OKXLiveApiKey,
-			"okx_live_secret_key":            s.OKXLiveSecretKey,
-			"okx_live_passphrase":            s.OKXLivePassphrase,
-			"okx_enable_trade":               s.OKXEnableTrade,
-			"okx_simulated":                  s.OKXSimulated,
-			"okx_signal_trade_enable":        s.OKXSignalTradeEnable,
-			"okx_signal_trade_usdt":          s.OKXSignalTradeUSDT,
-			"okx_signal_trade_live":          s.OKXSignalTradeLive,
-			"okx_signal_trade_live_usdt":     s.OKXSignalTradeLiveUSDT,
-			"okx_auto_pool_enable":           s.OKXAutoPoolEnable,
-			"okx_auto_pool_live":             s.OKXAutoPoolLive,
-			"okx_signal_trade_amount_mode":   s.OKXSignalTradeAmountMode,
-			"okx_signal_trade_amount_ratio":  s.OKXSignalTradeAmountRatio,
-			"okx_signal_trade_min_score":     s.OKXSignalTradeMinScore,
-			"okx_signal_reverse_min_score":   s.OKXSignalReverseMinScore,
-			"okx_signal_trade_cooldown_min":  s.OKXSignalTradeCooldownMin,
-			"okx_signal_min_tp_pct":          s.OKXSignalMinTpPct,
-			"okx_signal_max_tp_pct":          s.OKXSignalMaxTpPct,
-			"okx_risk_max_positions":         s.OKXRiskMaxPositions,
-			"okx_risk_max_margin_ratio":      s.OKXRiskMaxMarginRatio,
-			"okx_risk_reserved_slots":        s.OKXRiskReservedSlots,
-			"okx_risk_high_score":            s.OKXRiskHighScore,
-			"okx_risk_swap_gap":              s.OKXRiskSwapGap,
-			"okx_risk_swap_loss_pct":         s.OKXRiskSwapLossPct,
-			"okx_risk_swap_max_per_day":      s.OKXRiskSwapMaxPerDay,
-			"okx_signal_trade_inst_type":     s.OKXSignalTradeInstType,
-			"okx_signal_trade_lever":         s.OKXSignalTradeLever,
-			"okx_signal_trade_klts":          s.OKXSignalTradeKlts,
-			"okx_signal_trade_dir_mode":      s.OKXSignalTradeDirMode,
-			"okx_signal_trade_regime":        s.OKXSignalTradeRegime,
-			"okx_signal_trade_mass_gate":     s.OKXSignalTradeMassGate,
-			"okx_signal_trade_max_per_day":   s.OKXSignalTradeMaxPerDay,
-			"okx_signal_stock_enable":        s.OKXSignalStockEnable,
-			"okx_signal_stock_usdt":          s.OKXSignalStockUSDT,
-			"okx_tpsl_enable":                s.OKXTPSLEnable,
-			"okx_take_profit_pct":             s.OKXTakeProfitPct,
-			"okx_stop_loss_pct":              s.OKXStopLossPct,
-			"okx_tpsl_mode":                  s.OKXTPSLMode,
-			"okx_tpsl_vol_klt":               s.OKXTPSLVolKlt,
-			"okx_tpsl_vol_bars":              s.OKXTPSLVolBars,
-			"okx_tpsl_tp_mult":               s.OKXTPSLTpMult,
-			"okx_tpsl_sl_mult":               s.OKXTPSLSlMult,
-			"enable_agent":                   s.EnableAgent,
-			"qgqp_b_id":                      s.QgqpBId,
-			"iwencai_api_key":                s.IwencaiApiKey,
-			"em_api_key":                     s.EmApiKey,
-			"deepseek_search_api_key":        s.DeepSeekSearchApiKey,
-			"window_width":                   s.WindowWidth,
-			"window_height":                  s.WindowHeight,
-			"prompt_plaza_api_base":          s.PromptPlazaApiBase,
-		})
+		//
+		// 014 批次 T06（D4）：敏感字段「留空 = 不修改」。
+		// Web 前端保存设置时整份回写，而响应里的密钥已被脱敏（只有 <field>Configured
+		// 布尔位），照单全收会把用户自己的密钥清空。这里在进 Updates 前剔除空值的敏感列。
+		updates := map[string]any{
+			"local_push_enable":             s.LocalPushEnable,
+			"ding_push_enable":              s.DingPushEnable,
+			"ding_robot":                    s.DingRobot,
+			"feishu_push_enable":            s.FeishuPushEnable,
+			"feishu_robot":                  s.FeishuRobot,
+			"feishu_secret":                 s.FeishuSecret,
+			"feishu_bot_enable":             s.FeishuBotEnable,
+			"feishu_app_id":                 s.FeishuAppID,
+			"feishu_app_secret":             s.FeishuAppSecret,
+			"feishu_bot_ai_config_id":       s.FeishuBotAiConfigId,
+			"feishu_bot_sys_prompt_id":      s.FeishuBotSysPromptId,
+			"feishu_bot_enable_tools":       s.FeishuBotEnableTools,
+			"feishu_bot_thinking":           s.FeishuBotThinking,
+			"feishu_bot_agent_mode":         s.FeishuBotAgentMode,
+			"update_basic_info_on_start":    s.UpdateBasicInfoOnStart,
+			"refresh_interval":              s.RefreshInterval,
+			"open_ai_enable":                s.OpenAiEnable,
+			"tushare_token":                 s.TushareToken,
+			"prompt":                        s.Prompt,
+			"check_update":                  s.CheckUpdate,
+			"update_channel":                s.UpdateChannel,
+			"question_template":             s.QuestionTemplate,
+			"crawl_time_out":                s.CrawlTimeOut,
+			"k_days":                        s.KDays,
+			"enable_danmu":                  s.EnableDanmu,
+			"browser_path":                  s.BrowserPath,
+			"enable_news":                   s.EnableNews,
+			"dark_theme":                    s.DarkTheme,
+			"enable_fund":                   s.EnableFund,
+			"enable_push_news":              s.EnablePushNews,
+			"enable_only_push_red_news":     s.EnableOnlyPushRedNews,
+			"sponsor_code":                  s.SponsorCode,
+			"http_proxy":                    s.HttpProxy,
+			"http_proxy_enabled":            s.HttpProxyEnabled,
+			"http_proxy_mode":               s.HttpProxyMode,
+			"enable_contracts":              s.EnableContracts,
+			"okx_api_key":                   s.OKXApiKey,
+			"okx_secret_key":                s.OKXSecretKey,
+			"okx_passphrase":                s.OKXPassphrase,
+			"okx_live_api_key":              s.OKXLiveApiKey,
+			"okx_live_secret_key":           s.OKXLiveSecretKey,
+			"okx_live_passphrase":           s.OKXLivePassphrase,
+			"okx_enable_trade":              s.OKXEnableTrade,
+			"okx_simulated":                 s.OKXSimulated,
+			"okx_signal_trade_enable":       s.OKXSignalTradeEnable,
+			"okx_signal_trade_usdt":         s.OKXSignalTradeUSDT,
+			"okx_signal_trade_live":         s.OKXSignalTradeLive,
+			"okx_signal_trade_live_usdt":    s.OKXSignalTradeLiveUSDT,
+			"okx_auto_pool_enable":          s.OKXAutoPoolEnable,
+			"okx_auto_pool_live":            s.OKXAutoPoolLive,
+			"okx_signal_trade_amount_mode":  s.OKXSignalTradeAmountMode,
+			"okx_signal_trade_amount_ratio": s.OKXSignalTradeAmountRatio,
+			"okx_signal_trade_min_score":    s.OKXSignalTradeMinScore,
+			"okx_signal_reverse_min_score":  s.OKXSignalReverseMinScore,
+			"okx_signal_trade_cooldown_min": s.OKXSignalTradeCooldownMin,
+			"okx_signal_min_tp_pct":         s.OKXSignalMinTpPct,
+			"okx_signal_max_tp_pct":         s.OKXSignalMaxTpPct,
+			"okx_risk_max_positions":        s.OKXRiskMaxPositions,
+			"okx_risk_max_margin_ratio":     s.OKXRiskMaxMarginRatio,
+			"okx_risk_reserved_slots":       s.OKXRiskReservedSlots,
+			"okx_risk_high_score":           s.OKXRiskHighScore,
+			"okx_risk_swap_gap":             s.OKXRiskSwapGap,
+			"okx_risk_swap_loss_pct":        s.OKXRiskSwapLossPct,
+			"okx_risk_swap_max_per_day":     s.OKXRiskSwapMaxPerDay,
+			"okx_signal_trade_inst_type":    s.OKXSignalTradeInstType,
+			"okx_signal_trade_lever":        s.OKXSignalTradeLever,
+			"okx_signal_trade_klts":         s.OKXSignalTradeKlts,
+			"okx_signal_trade_dir_mode":     s.OKXSignalTradeDirMode,
+			"okx_signal_trade_regime":       s.OKXSignalTradeRegime,
+			"okx_signal_trade_mass_gate":    s.OKXSignalTradeMassGate,
+			"okx_signal_trade_max_per_day":  s.OKXSignalTradeMaxPerDay,
+			"okx_signal_stock_enable":       s.OKXSignalStockEnable,
+			"okx_signal_stock_usdt":         s.OKXSignalStockUSDT,
+			"okx_tpsl_enable":               s.OKXTPSLEnable,
+			"okx_take_profit_pct":           s.OKXTakeProfitPct,
+			"okx_stop_loss_pct":             s.OKXStopLossPct,
+			"okx_tpsl_mode":                 s.OKXTPSLMode,
+			"okx_tpsl_vol_klt":              s.OKXTPSLVolKlt,
+			"okx_tpsl_vol_bars":             s.OKXTPSLVolBars,
+			"okx_tpsl_tp_mult":              s.OKXTPSLTpMult,
+			"okx_tpsl_sl_mult":              s.OKXTPSLSlMult,
+			"enable_agent":                  s.EnableAgent,
+			"qgqp_b_id":                     s.QgqpBId,
+			"iwencai_api_key":               s.IwencaiApiKey,
+			"em_api_key":                    s.EmApiKey,
+			"deepseek_search_api_key":       s.DeepSeekSearchApiKey,
+			"window_width":                  s.WindowWidth,
+			"window_height":                 s.WindowHeight,
+			"prompt_plaza_api_base":         s.PromptPlazaApiBase,
+		}
+		ApplySensitiveWritePolicy(updates, s.Settings)
+		if err := db.Dao.Model(&Settings{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+			logger.SugaredLogger.Errorf("更新用户配置失败 userID=%d: %v", userID, err)
+			return fmt.Errorf("更新配置失败: %w", err)
+		}
 
 		// 更新AI配置
 		err := updateAiConfigsByUserID(userID, s.AiConfigs)
@@ -854,23 +868,69 @@ func UpdateConfigByUserID(userID uint, s *SettingConfig) error {
 }
 
 // updateAiConfigsByUserID 根据用户ID更新AI配置
+//
+// 014 批次 T06（D4 + D6）：
+//   - **就地更新**（保留主键 ID）：原实现是「软删全部 + 重建（ID 归零）」，
+//     既让前端持有的 configId 每次保存后失效，也会在库里堆积软删除行
+//     （生产库 user_id=1 名下 80 行里 70 行是软删残留）。
+//   - **机密字段留空 = 不修改**：响应里 apiKey / extraHeaders 已脱敏，
+//     前端整份回写时若照单全收会清空用户自己的密钥。
+//   - **归属校验**：只按本用户的既有行继承机密值，引用他人 ID 一律视为新建。
 func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
-	// 先删除该用户的旧AI配置
-	err := db.Dao.Where("user_id = ?", userID).Delete(&AIConfig{}).Error
-	if err != nil {
+	if db.Dao == nil {
+		return errors.New("数据库未初始化")
+	}
+
+	// 读取本用户既有配置（用于继承机密字段 + 识别待删除行）
+	existing := make(map[uint]*AIConfig)
+	var rows []*AIConfig
+	if err := db.Dao.Where("user_id = ?", userID).Find(&rows).Error; err != nil {
 		return err
 	}
-
-	if len(aiConfigs) == 0 {
-		return nil
+	for _, r := range rows {
+		existing[r.ID] = r
 	}
 
-	// 为新配置设置 userID
-	for i := range aiConfigs {
-		aiConfigs[i].ID = 0
-		aiConfigs[i].UserID = userID
+	kept := make(map[uint]bool, len(aiConfigs))
+	for _, cfg := range aiConfigs {
+		if cfg == nil {
+			continue
+		}
+		cfg.UserID = userID
+
+		old, isExisting := existing[cfg.ID]
+		if isExisting {
+			// 机密字段留空 = 继承库中原值
+			if strings.TrimSpace(cfg.ApiKey) == "" {
+				cfg.ApiKey = old.ApiKey
+			}
+			if strings.TrimSpace(cfg.ExtraHeaders) == "" {
+				cfg.ExtraHeaders = old.ExtraHeaders
+			}
+			// 就地更新：Save 会写入全部列（含零值），避免 struct Updates 跳过零值
+			if err := db.Dao.Save(cfg).Error; err != nil {
+				return err
+			}
+			kept[cfg.ID] = true
+			continue
+		}
+
+		// 新增（ID 归零；请求里带了他人的 ID 也走这里，不会覆盖他人行）
+		cfg.ID = 0
+		if err := db.Dao.Create(cfg).Error; err != nil {
+			return err
+		}
+		kept[cfg.ID] = true
 	}
 
-	// 批量创建新配置
-	return db.Dao.CreateInBatches(aiConfigs, len(aiConfigs)).Error
+	// 删除本轮未出现的行（硬删：AI 配置是配置项不是历史，软删只会在库里堆积）
+	for id := range existing {
+		if kept[id] {
+			continue
+		}
+		if err := db.Dao.Unscoped().Where("id = ? AND user_id = ?", id, userID).Delete(&AIConfig{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

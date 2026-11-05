@@ -182,7 +182,6 @@ func (ws *WebServer) initRouter() {
 
 			// 007 同步：信号自动交易流水 + 扫描间隔热更新（f455797 / 54e0910 / 6c57d67）
 			protected.GET("/signals/trades", handlers.GetSignalTradePageHandler)
-			protected.DELETE("/signals/trades", handlers.ClearSignalTradeRecordsHandler)
 			protected.GET("/signals/scan-interval", handlers.GetSignalScanIntervalHandler)
 
 			// 011 批次隔离加固：全局性变更仅管理员（节拍影响全站、扫描器为全局单例、
@@ -198,6 +197,10 @@ func (ws *WebServer) initRouter() {
 				globalAdmin.POST("/plaza/sync", handlers.SyncPlazaData)
 				globalAdmin.POST("/plaza/sync/cron-task", handlers.CreatePlazaSyncCronTask)
 				globalAdmin.POST("/plaza/skills/refresh", handlers.RefreshPlazaSkills)
+				// 014 批次 T09（AC-6）：清空信号交易流水是全站级操作
+				// （signal_trade_record 无 user_id 维度，模型层也无法按用户过滤），
+				// 普通用户调用会连坐清空全站流水，故必须管理员专属。
+				globalAdmin.DELETE("/signals/trades", handlers.ClearSignalTradeRecordsHandler)
 			}
 
 			// 010 同步：全市场信号扫描（进度/命中经 SSE 推送）+ 批量实时行情
@@ -406,13 +409,19 @@ func (ws *WebServer) initRouter() {
 			}
 
 			// MCP 服务器管理（全局共享配置，写操作需管理员）
+			//
+			// 014 批次 T09（AC-7）：读侧不整条挂 AdminRequired——skill-manager.vue 的
+			// 「技能绑定 MCP 服务器」下拉需要 name/id，若挂 403 会直接打断普通用户的
+			// 技能配置。改为在 handler 层对非管理员脱敏凭据字段（headers/command/args/
+			// authConfig/url），见 internal/handlers/mcp_redact.go。
 			protected.GET("/mcp/servers", handlers.GetMCPServerList)
 			protected.GET("/mcp/servers/:id", handlers.GetMCPServerByID)
-			protected.GET("/mcp/servers/:id/tools", handlers.GetMCPToolsByServerID)
-			protected.GET("/mcp/tools", handlers.GetAllMCPTools)
 			mcpAdmin := protected.Group("/mcp")
 			mcpAdmin.Use(middleware.AdminRequired())
 			{
+				// 工具清单只含工具名/描述/参数 schema，不含凭据；仅 MCP 管理页使用
+				mcpAdmin.GET("/servers/:id/tools", handlers.GetMCPToolsByServerID)
+				mcpAdmin.GET("/tools", handlers.GetAllMCPTools)
 				mcpAdmin.POST("/servers", handlers.CreateMCPServer)
 				mcpAdmin.PUT("/servers/:id", handlers.UpdateMCPServer)
 				mcpAdmin.DELETE("/servers/:id", handlers.DeleteMCPServer)
@@ -435,11 +444,20 @@ func (ws *WebServer) initRouter() {
 			protected.DELETE("/cron-task/:id", handlers.DeleteCronTask)
 			protected.POST("/cron-task/:id/enable", handlers.EnableCronTask)
 
-			// 自定义选股策略
+			// 自定义选股策略（公共策略池：读取全员可见，写入仅管理员）
+			//
+			// 014 批次 T09（AC-10）：写操作原先挂在 protected，普通用户可创建/删除
+			// 管理员的策略。此处用**无前缀**的 admin 分组（与 globalAdmin 同形）而不是
+			// 复用 /admin 分组，因为复用会把路径改成 /admin/custom-strategies，
+			// 与前端 wails-bridge.js 里已固定的 /custom-strategies 契约冲突。
 			protected.GET("/custom-strategies", handlers.GetCustomStrategies)
 			protected.GET("/custom-strategies/list", handlers.GetCustomStrategyList)
-			protected.POST("/custom-strategies", handlers.SaveCustomStrategy)
-			protected.DELETE("/custom-strategies/:id", handlers.DeleteCustomStrategy)
+			strategyAdmin := protected.Group("")
+			strategyAdmin.Use(middleware.AdminRequired())
+			{
+				strategyAdmin.POST("/custom-strategies", handlers.SaveCustomStrategy)
+				strategyAdmin.DELETE("/custom-strategies/:id", handlers.DeleteCustomStrategy)
+			}
 
 			// 分享
 			protected.POST("/share/text", handlers.ShareText)

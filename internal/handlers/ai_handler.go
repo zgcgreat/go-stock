@@ -1,4 +1,3 @@
-
 package handlers
 
 import (
@@ -100,10 +99,10 @@ func AITradeAnalyze(c *gin.Context) {
 
 	aiAgent := agent.NewStockAiAgentApi()
 	msgCh := aiAgent.ChatWithContext(c.Request.Context(), agent.ChatRequest{
-		Question:    question,
-		AIConfigID:  aiConfigID,
-		SysPromptID: req.SysPromptID,
-		MemoryCount: 10,
+		Question:     question,
+		AIConfigID:   aiConfigID,
+		SysPromptID:  req.SysPromptID,
+		MemoryCount:  10,
 		ThinkingMode: req.Thinking,
 		// 用户隔离：Web 端按当前登录用户加载其自己的 AI 配置
 		UserID: userID,
@@ -272,10 +271,12 @@ func GetAIConfigs(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T07（D1）：AI 配置同样经白名单投影——apiKey / extraHeaders 不出响应体，
+	// 只输出 <字段名>Configured 布尔位。
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "success",
-		"data":    settingConfig.AiConfigs,
+		"data":    data.ToPublicAIConfigs(settingConfig.AiConfigs),
 	})
 }
 
@@ -315,15 +316,15 @@ func UpdateAiConfigs(c *gin.Context) {
 //   - 结束哨兵为 data: {"content":"agent-DONE","sessionId":...}（与桌面 Wails emit 同格式）。
 func AgentChat(c *gin.Context) {
 	var req struct {
-		Question    string `json:"question" binding:"required"`
-		AIConfigID  int    `json:"aiConfigId"`
-		SysPromptID *int   `json:"sysPromptId"`
-		SessionID   string `json:"sessionId"`
-		MemoryCount int    `json:"memoryCount"`
-		Thinking    bool   `json:"thinking"`
-		AgentMode   string `json:"agentMode"`
-		SkillDirName string `json:"skillDirName"`
-		Images      []string `json:"images"` // 视觉理解：http(s) 外链或 base64 data URL，仅视觉模型生效
+		Question     string   `json:"question" binding:"required"`
+		AIConfigID   int      `json:"aiConfigId"`
+		SysPromptID  *int     `json:"sysPromptId"`
+		SessionID    string   `json:"sessionId"`
+		MemoryCount  int      `json:"memoryCount"`
+		Thinking     bool     `json:"thinking"`
+		AgentMode    string   `json:"agentMode"`
+		SkillDirName string   `json:"skillDirName"`
+		Images       []string `json:"images"` // 视觉理解：http(s) 外链或 base64 data URL，仅视觉模型生效
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -405,7 +406,7 @@ func AgentChat(c *gin.Context) {
 		ThinkingMode:       req.Thinking,
 		AgentMode:          req.AgentMode,
 		SysPromptOverride:  skillPromptOverride,
-		SessionIDOverride: req.SessionID,
+		SessionIDOverride:  req.SessionID,
 		SkillQuestionBlock: skillQuestionBlock,
 		SkillDirName:       req.SkillDirName,
 		ImagesJSON:         imagesJSON,
@@ -509,15 +510,15 @@ func GetAIRecommendStocksList(c *gin.Context) {
 	}
 
 	query := &models.AiRecommendStocksQuery{
-		UserID:    userID,
-		Page:      page,
-		PageSize:  pageSize,
-		ModelName: c.Query("modelName"),
-		StockName: c.Query("stockName"),
-		StockCode: c.Query("stockCode"),
-		BkName:    c.Query("bkName"),
-		StartDate: c.Query("startDate"),
-		EndDate:   c.Query("endDate"),
+		UserID:      userID,
+		Page:        page,
+		PageSize:    pageSize,
+		ModelName:   c.Query("modelName"),
+		StockName:   c.Query("stockName"),
+		StockCode:   c.Query("stockCode"),
+		BkName:      c.Query("bkName"),
+		StartDate:   c.Query("startDate"),
+		EndDate:     c.Query("endDate"),
 		EnableAlert: nil,
 	}
 
