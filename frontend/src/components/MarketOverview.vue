@@ -1064,14 +1064,6 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
             / 跌停 <n-text strong type="success">{{ emotion.up_down_dis?.down_num || 0 }}</n-text>
           </n-text>
         </template>
-        <template v-if="aShareIndexes.length > 0">
-          <n-divider vertical v-if="emotion"/>
-          <n-text v-for="idx in aShareIndexes" :key="idx.name" :type="getChangeType(idx.change)" strong style="font-size:13px;white-space:nowrap">
-            {{ idx.name }}
-            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ idx.lastPx?.toFixed(2) }}</n-text>
-            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ formatChange(idx.change) }}</n-text>
-          </n-text>
-        </template>
       </n-flex>
       <n-date-picker
         v-model:value="selectedDate"
@@ -1085,17 +1077,27 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
     </n-flex>
 
     <!-- 指数分时图 + 涨跌停图 + 融资融券走势 三图一行（右上角可全屏查看） -->
-    <div style="display:flex;gap:8px;align-items:stretch;--wails-draggable:no-drag">
-      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
-        <div ref="tlineChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
-        <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
-                  @click="openFullscreen('tline')">
-          <template #icon>
-            <n-icon :component="ExpandOutline"/>
-          </template>
-        </n-button>
+    <div style="display:flex;gap:8px;align-items:flex-start;--wails-draggable:no-drag">
+      <div style="flex:1.4;min-width:0;display:flex;flex-direction:column;--wails-draggable:no-drag">
+        <!-- A股四大指数实时报价：置于「指数分时」图表正上方 -->
+        <div style="height:22px;display:flex;align-items:center;gap:14px;flex-wrap:nowrap;overflow:hidden;padding:0 2px;--wails-draggable:no-drag">
+          <n-text v-for="idx in aShareIndexes" :key="idx.name" :type="getChangeType(idx.change)" strong style="font-size:12px;white-space:nowrap;line-height:18px">
+            {{ idx.name }}
+            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ idx.lastPx?.toFixed(2) }}</n-text>
+            <n-text :type="getChangeType(idx.change)" strong style="margin-left:3px">{{ formatChange(idx.change) }}</n-text>
+          </n-text>
+        </div>
+        <div style="position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+          <div ref="tlineChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+          <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
+                    @click="openFullscreen('tline')">
+            <template #icon>
+              <n-icon :component="ExpandOutline"/>
+            </template>
+          </n-button>
+        </div>
       </div>
-      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+      <div style="flex:1;min-width:0;margin-top:22px;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
         <div ref="limitChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
         <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
                   @click="openFullscreen('limit')">
@@ -1104,7 +1106,7 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
           </template>
         </n-button>
       </div>
-      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+      <div style="flex:1;min-width:0;margin-top:22px;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
         <div ref="rzrqChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
         <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
                   @click="openFullscreen('rzrq')">
