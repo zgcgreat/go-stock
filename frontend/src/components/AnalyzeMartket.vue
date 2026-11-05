@@ -131,6 +131,19 @@ watch(changeRankDays, () => {
   handleChangeRank()
 })
 
+// 「主要股指」折叠块：默认收起。
+// 配合 display-directive="if"，收起时内容不渲染（图表容器 ref 为 null，echarts 不会在隐藏容器上初始化出 0 宽高空白图）；
+// 展开时内容挂载后再统一渲染常驻的三张图（涨跌家数比 / 涨跌停家数比 / 当日异动次数最多的概念）。
+const collapseExpanded = ref([])
+
+watch(collapseExpanded, (newVal) => {
+  if (!newVal || newVal.length === 0) return
+  nextTick(() => {
+    handleChart()
+    handleChangeRank()
+  })
+})
+
 watch(showBullBearRank, (newVal) => {
   if (newVal) {
     nextTick(() => {
@@ -1920,7 +1933,7 @@ function handleTreemap() {
        即向左流动的全球股指跑马灯在上、「主要股指」在下；图表内容、折叠开关与后端接口均保持原样。 -->
   <MarketOverview :dark-theme="darkTheme" :chart-height="chartHeight">
     <template #after-marquee>
-  <n-collapse :trigger-areas="triggerAreas" :default-expanded-names="['1']" display-directive="show">
+  <n-collapse :trigger-areas="triggerAreas" v-model:expanded-names="collapseExpanded" display-directive="if">
     <n-collapse-item  name="1" >
       <template #header>
           <n-flex :wrap="true">
