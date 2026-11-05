@@ -155,11 +155,11 @@ func (a *App) Greet(name string) *data.StockInfo {
 }
 
 func (a *App) Follow(stockCode string) string {
-	return data.NewStockDataApi().Follow(stockCode)
+	return data.NewStockDataApi().Follow(stockCode, 0)
 }
 
 func (a *App) UnFollow(stockCode string) string {
-	return data.NewStockDataApi().UnFollow(stockCode)
+	return data.NewStockDataApi().UnFollow(stockCode, 0)
 }
 
 func (a *App) GetFollowList() []data.FollowedStock {
@@ -171,11 +171,11 @@ func (a *App) GetStockList(key string) []data.StockBasic {
 }
 
 func (a *App) SetCostPriceAndVolume(stockCode string, price float64, volume int64) string {
-	return data.NewStockDataApi().SetCostPriceAndVolume(price, volume, stockCode)
+	return data.NewStockDataApi().SetCostPriceAndVolume(price, volume, stockCode, 0)
 }
 
 func (a *App) SetAlarmChangePercent(val, alarmPrice float64, stockCode string) string {
-	return data.NewStockDataApi().SetAlarmChangePercent(val, alarmPrice, stockCode)
+	return data.NewStockDataApi().SetAlarmChangePercent(val, alarmPrice, stockCode, 0)
 }
 
 func (a *App) SendDingDingMessage(message string, stockCode string) string {
@@ -193,7 +193,7 @@ func (a *App) SendDingDingMessage(message string, stockCode string) string {
 }
 
 func (a *App) SetStockSort(sort int64, stockCode string) {
-	data.NewStockDataApi().SetStockSort(sort, stockCode)
+	data.NewStockDataApi().SetStockSort(sort, stockCode, 0)
 }
 
 // SendDingDingMessageByType msgType 报警类型: 1 涨跌报警;2 股价报警 3 成本价报警

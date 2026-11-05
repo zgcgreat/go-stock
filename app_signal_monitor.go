@@ -68,7 +68,7 @@ func (a *App) NotifySignal(title, content, plain string, channels []string) stri
 // 返回空串表示成功，否则是错误信息；前端不阻塞等待，落库失败不影响提醒本身。
 // 桌面单用户语义传 0（004 批2：Web 侧由处理器注入登录用户）。
 func (a *App) SaveSignalRecords(items []models.SignalRecord) string {
-	if err := data.NewSignalRecordService().SaveSignalRecords(items, 0); err != nil {
+	if _, err := data.NewSignalRecordService().SaveSignalRecords(items, 0); err != nil {
 		logger.SugaredLogger.Errorf("SaveSignalRecords error:%s", err.Error())
 		return err.Error()
 	}
@@ -88,7 +88,7 @@ func (a *App) GetSignalRecordPage(query models.SignalRecordQuery) models.SignalR
 
 // ClearSignalRecords 清空信号流水。
 func (a *App) ClearSignalRecords() string {
-	if err := data.NewSignalRecordService().ClearSignalRecords(0); err != nil {
+	if err := data.NewSignalRecordService().ClearSignalRecords("", 0); err != nil {
 		logger.SugaredLogger.Errorf("ClearSignalRecords error:%s", err.Error())
 		return err.Error()
 	}

@@ -1852,11 +1852,11 @@ func (a *App) Greet(stockCode string) *data.StockInfo {
 }
 
 func (a *App) Follow(stockCode string) string {
-	return data.NewStockDataApi().Follow(stockCode)
+	return data.NewStockDataApi().Follow(stockCode, 0)
 }
 
 func (a *App) UnFollow(stockCode string) string {
-	return data.NewStockDataApi().UnFollow(stockCode)
+	return data.NewStockDataApi().UnFollow(stockCode, 0)
 }
 
 func (a *App) GetFollowList(groupId int) *[]data.FollowedStock {
@@ -1868,18 +1868,18 @@ func (a *App) GetStockList(key string) []data.StockBasic {
 }
 
 func (a *App) SetCostPriceAndVolume(stockCode string, price float64, volume int64) string {
-	return data.NewStockDataApi().SetCostPriceAndVolume(price, volume, stockCode)
+	return data.NewStockDataApi().SetCostPriceAndVolume(price, volume, stockCode, 0)
 }
 
 func (a *App) SetTradingPrice(stockCode string, entryPrice, takeProfitPrice, stopLossPrice, costPrice float64) string {
-	return data.NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode)
+	return data.NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode, 0)
 }
 
 func (a *App) SetAlarmChangePercent(val, alarmPrice float64, stockCode string) string {
-	return data.NewStockDataApi().SetAlarmChangePercent(val, alarmPrice, stockCode)
+	return data.NewStockDataApi().SetAlarmChangePercent(val, alarmPrice, stockCode, 0)
 }
 func (a *App) SetStockSort(sort int64, stockCode string) {
-	data.NewStockDataApi().SetStockSort(sort, stockCode)
+	data.NewStockDataApi().SetStockSort(sort, stockCode, 0)
 }
 func (a *App) SendDingDingMessage(message string, stockCode string) string {
 	ttl, _ := a.cache.TTL([]byte(stockCode))
@@ -2359,10 +2359,10 @@ func (a *App) GetFollowedFund() []data.FollowedFund {
 	return data.NewFundApi().GetFollowedFund()
 }
 func (a *App) FollowFund(fundCode string) string {
-	return data.NewFundApi().FollowFund(fundCode)
+	return data.NewFundApi().FollowFund(fundCode, 0)
 }
 func (a *App) UnFollowFund(fundCode string) string {
-	return data.NewFundApi().UnFollowFund(fundCode)
+	return data.NewFundApi().UnFollowFund(fundCode, 0)
 }
 func (a *App) GetFundKLine(fundCode string, klt string, limit int) *data.KLineSourceResult {
 	return data.NewFundKLineApi().GetFundKLineWithFallback(fundCode, klt, limit)
@@ -2427,13 +2427,13 @@ func (a *App) AddPrompt(prompt models.Prompt) string {
 		Name:    prompt.Name,
 		Type:    prompt.Type,
 	}
-	return data.NewPromptTemplateApi().AddPrompt(promptTemplate)
+	return data.NewPromptTemplateApi().AddPrompt(promptTemplate, 0)
 }
 func (a *App) DelPrompt(id uint) string {
-	return data.NewPromptTemplateApi().DelPrompt(id)
+	return data.NewPromptTemplateApi().DelPrompt(id, 0)
 }
 func (a *App) SetStockAICron(cronText, stockCode string) {
-	data.NewStockDataApi().SetStockAICron(cronText, stockCode)
+	data.NewStockDataApi().SetStockAICron(cronText, stockCode, 0)
 	if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 		stockCode = strings.ToUpper(stockCode)
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
@@ -2448,7 +2448,7 @@ func (a *App) SetStockAICron(cronText, stockCode string) {
 
 }
 func (a *App) AddGroup(group data.Group) string {
-	ok := data.NewStockGroupApi(db.Dao).AddGroup(group)
+	ok := data.NewStockGroupApi(db.Dao).AddGroup(group, 0)
 	if ok {
 		return "添加成功"
 	} else {
@@ -2460,12 +2460,12 @@ func (a *App) GetGroupList() []data.Group {
 }
 
 func (a *App) UpdateGroupSort(id int, newSort int) bool {
-	return data.NewStockGroupApi(db.Dao).UpdateGroupSort(id, newSort)
+	return data.NewStockGroupApi(db.Dao).UpdateGroupSort(id, newSort, 0)
 }
 
 // UpdateGroup 修改分组名称
 func (a *App) UpdateGroup(id int, name string) string {
-	ok := data.NewStockGroupApi(db.Dao).UpdateGroup(id, name)
+	ok := data.NewStockGroupApi(db.Dao).UpdateGroup(id, name, 0)
 	if ok {
 		return "修改成功"
 	}
@@ -2486,7 +2486,7 @@ func (a *App) GetAllGroupStocks() []data.GroupStock {
 }
 
 func (a *App) AddStockGroup(groupId int, stockCode string) string {
-	ok := data.NewStockGroupApi(db.Dao).AddStockGroup(groupId, stockCode)
+	ok := data.NewStockGroupApi(db.Dao).AddStockGroup(groupId, stockCode, 0)
 	if ok {
 		return "添加成功"
 	} else {
@@ -2495,7 +2495,7 @@ func (a *App) AddStockGroup(groupId int, stockCode string) string {
 }
 
 func (a *App) RemoveStockGroup(code, name string, groupId int) string {
-	ok := data.NewStockGroupApi(db.Dao).RemoveStockGroup(code, name, groupId)
+	ok := data.NewStockGroupApi(db.Dao).RemoveStockGroup(code, name, groupId, 0)
 	if ok {
 		return "移除成功"
 	} else {
@@ -2504,7 +2504,7 @@ func (a *App) RemoveStockGroup(code, name string, groupId int) string {
 }
 
 func (a *App) RemoveGroup(groupId int) string {
-	ok := data.NewStockGroupApi(db.Dao).RemoveGroup(groupId)
+	ok := data.NewStockGroupApi(db.Dao).RemoveGroup(groupId, 0)
 	if ok {
 		return "移除成功"
 	} else {

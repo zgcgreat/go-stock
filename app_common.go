@@ -377,7 +377,20 @@ func (a *App) ChatWithAgent(question string, aiConfigId int, sysPromptId *int, m
 	// 文本形式出现，模型用工具去 fetch 而非视觉识别），真正的图片解析位永远为空。
 	// skillDirName（[5]）：技能目录名（逗号分隔），经 AgentMeta 注入推荐工具，
 	// 使推荐记录快照技能 ID，供按技能维度的回测统计。
-	ch := agent.NewStockAiAgentApi().ChatWithContext(ctx, question, aiConfigId, effectiveSysPromptId, memoryMode, memoryCount, thinkingMode, agentMode, skillPromptOverride, sessionId, "", skillQuestionBlock, strings.TrimSpace(imagesJSON), strings.TrimSpace(skillDirName))
+	ch := agent.NewStockAiAgentApi().ChatWithContext(ctx, agent.ChatRequest{
+		Question:           question,
+		AIConfigID:         aiConfigId,
+		SysPromptID:        effectiveSysPromptId,
+		MemoryMode:         memoryMode,
+		MemoryCount:        memoryCount,
+		ThinkingMode:       thinkingMode,
+		AgentMode:          agentMode,
+		SysPromptOverride:  skillPromptOverride,
+		SessionIDOverride:  sessionId,
+		SkillQuestionBlock: skillQuestionBlock,
+		ImagesJSON:         strings.TrimSpace(imagesJSON),
+		SkillDirName:       strings.TrimSpace(skillDirName),
+	})
 	for msg := range ch {
 		runtime.EventsEmit(a.ctx, "agent-message", agentMessageToFrontendMap(msg))
 	}
@@ -443,7 +456,17 @@ func (a *App) ChatWithAgentKBQA(question string, aiConfigId int, agentMode, hits
 	sysPromptOverride := agent.BuildKBQASystemPrompt(hits)
 
 	// sysPromptId=nil（使用 override）, memoryMode=false, memoryCount=0, thinkingMode=false, sessionId=""
-	ch := agent.NewStockAiAgentApi().ChatWithContext(ctx, question, aiConfigId, nil, false, 0, false, agentMode, sysPromptOverride, "")
+	ch := agent.NewStockAiAgentApi().ChatWithContext(ctx, agent.ChatRequest{
+		Question:          question,
+		AIConfigID:        aiConfigId,
+		SysPromptID:       nil,
+		MemoryMode:        false,
+		MemoryCount:       0,
+		ThinkingMode:      false,
+		AgentMode:         agentMode,
+		SysPromptOverride: sysPromptOverride,
+		SessionIDOverride: "",
+	})
 	for msg := range ch {
 		runtime.EventsEmit(a.ctx, "kb-qa-message", agentMessageToFrontendMap(msg))
 	}
@@ -637,15 +660,15 @@ func (a *App) GetPromptTemplateList(query models.PromptTemplateQuery) *models.Pr
 }
 
 func (a *App) AddPromptTemplate(template models.PromptTemplate) string {
-	return data.NewPromptTemplateApi().AddPrompt(template)
+	return data.NewPromptTemplateApi().AddPrompt(template, 0)
 }
 
 func (a *App) UpdatePromptTemplate(template models.PromptTemplate) string {
-	return data.NewPromptTemplateApi().AddPrompt(template)
+	return data.NewPromptTemplateApi().AddPrompt(template, 0)
 }
 
 func (a *App) DeletePromptTemplate(id uint) string {
-	return data.NewPromptTemplateApi().DelPrompt(id)
+	return data.NewPromptTemplateApi().DelPrompt(id, 0)
 }
 
 func (a *App) GetAllStockInfoList(query data.AllStockInfoQuery) *data.AllStockInfoPageData {
