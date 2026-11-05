@@ -3008,20 +3008,18 @@ export function ShowFromTray() {
   return Promise.resolve();
 }
 
-// ========== 设备绑定相关 ==========
+// ========== 设备绑定相关（桌面授权专用） ==========
+// [012] Web 端无本机硬件码 / 设备绑定概念。此前 Web 分支请求 /device/* 两个未注册路由，
+// 会被 NoRoute 回退成 index.html（返回 HTML 而非 JSON），静默降级成空值。改为明确 no-op。
 
 export function GetMachineId() {
   if (isWailsMode()) return window.go.main.App.GetMachineId();
-  return apiService.client.get('/device/machine-id', { headers: getAuthHeaders() })
-    .then(res => res.data?.data || '')
-    .catch(() => '');
+  return Promise.resolve('');
 }
 
 export function CheckDeviceBinding(arg1) {
   if (isWailsMode()) return window.go.main.App.CheckDeviceBinding(arg1);
-  return apiService.client.post('/device/check-binding', { machineId: arg1 }, { headers: getAuthHeaders() })
-    .then(res => res.data?.data || { bound: false })
-    .catch(() => ({ bound: false }));
+  return Promise.resolve({ bound: false });
 }
 
 export function QuitApp() {
@@ -3034,6 +3032,78 @@ export function QuitApp() {
 }
 
 // ========== 概念板块/炒作题材/融资融券 ==========
+
+// [012] 概念标签管理 8 项 + 每日操作计划详情：后端 handler 与路由早已就绪，
+// 此前缺 bridge 同名导出导致整块功能在 Web 端不可达。写操作走 conceptAdmin 管理员组。
+export function GetConceptList() {
+  if (isWailsMode()) return window.go.main.App.GetConceptList();
+  return apiService.client.get('/concepts', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => []);
+}
+
+export function AddConcept(concept) {
+  if (isWailsMode()) return window.go.main.App.AddConcept(concept);
+  const body = typeof concept === 'string' ? { name: concept, sort: 0 } : (concept || {});
+  return apiService.client.post('/concepts', { name: body.name, sort: body.sort || 0 }, { headers: getAuthHeaders() })
+    .then(res => res.data?.message || '添加成功')
+    .catch(err => err.response?.data?.message || err.message || '添加失败');
+}
+
+export function UpdateConcept(id, name) {
+  if (isWailsMode()) return window.go.main.App.UpdateConcept(id, name);
+  return apiService.client.put(`/concepts/${id}`, { name }, { headers: getAuthHeaders() })
+    .then(res => res.data?.message || '修改成功')
+    .catch(err => err.response?.data?.message || err.message || '修改失败');
+}
+
+export function RemoveConcept(conceptId) {
+  if (isWailsMode()) return window.go.main.App.RemoveConcept(conceptId);
+  return apiService.client.delete(`/concepts/${conceptId}`, { headers: getAuthHeaders() })
+    .then(res => res.data?.message || '移除成功')
+    .catch(err => err.response?.data?.message || err.message || '移除失败');
+}
+
+export function AddStockConcept(conceptId, stockCode) {
+  if (isWailsMode()) return window.go.main.App.AddStockConcept(conceptId, stockCode);
+  return apiService.client.post('/concepts/stocks', { conceptId, stockCode }, { headers: getAuthHeaders() })
+    .then(res => res.data?.message || '添加成功')
+    .catch(err => err.response?.data?.message || err.message || '添加失败');
+}
+
+export function RemoveStockConcept(code, name, conceptId) {
+  if (isWailsMode()) return window.go.main.App.RemoveStockConcept(code, name, conceptId);
+  return apiService.client.delete('/concepts/stocks', {
+    data: { code, name, conceptId },
+    headers: getAuthHeaders()
+  })
+    .then(res => res.data?.message || '移除成功')
+    .catch(err => err.response?.data?.message || err.message || '移除失败');
+}
+
+export function GetAllStockConcepts() {
+  if (isWailsMode()) return window.go.main.App.GetAllStockConcepts();
+  return apiService.client.get('/concepts/stocks/all', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => []);
+}
+
+export function GetStockConceptsByStockCode(stockCode) {
+  if (isWailsMode()) return window.go.main.App.GetStockConceptsByStockCode(stockCode);
+  return apiService.client.get('/concepts/stocks/by-code', {
+    params: { stockCode },
+    headers: getAuthHeaders()
+  })
+    .then(extractApiData)
+    .catch(() => []);
+}
+
+export function GetDailyOperationPlanByID(id) {
+  if (isWailsMode()) return window.go.main.App.GetDailyOperationPlanByID(id);
+  return apiService.client.get(`/daily-operation-plans/${id}`, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => null);
+}
 
 export function ConceptDetail(arg1) {
   if (isWailsMode()) return window.go.main.App.ConceptDetail(arg1);
