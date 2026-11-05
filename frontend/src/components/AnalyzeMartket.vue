@@ -15,6 +15,8 @@ import {
 import * as echarts from "echarts";
 import {onMounted,onUnmounted, ref, watch, nextTick} from "vue";
 import _ from "lodash";
+// [增量叠加] 上游新版市场概览（股指跑马灯/情绪条/指数分时/融资融券/韩国三卡），与下方 Web 异动分析套件并存
+import MarketOverview from "./MarketOverview.vue";
 const { name,darkTheme,kDays ,chartHeight} = defineProps({
   name: {
     type: String,
@@ -1913,6 +1915,9 @@ function handleTreemap() {
 </script>
 
 <template>
+  <!-- [增量叠加] 上游新版「市场概览」区块；下方 Web 自研的异动分析套件保持原样，不替换、不删减 -->
+  <MarketOverview :dark-theme="darkTheme" :chart-height="chartHeight"/>
+
   <n-collapse :trigger-areas="triggerAreas" :default-expanded-names="['1']" display-directive="show">
     <n-collapse-item  name="1" >
       <template #header>
