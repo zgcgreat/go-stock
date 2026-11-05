@@ -574,7 +574,9 @@ func ExecuteCronTaskNow(c *gin.Context) {
 	}
 
 	go func() {
-		err := agent.NewCronTaskApi().ExecuteTask(nil, task)
+		// 用 context.Background() 而非 nil：执行器会把 ctx 透传给 AI 调用链
+		// （http.NewRequestWithContext 对 nil ctx 会直接报错）。
+		err := agent.NewCronTaskApi().ExecuteTask(context.Background(), task)
 		if err != nil {
 			logger.SugaredLogger.Errorf("执行任务失败：%v %s", err, task.Name)
 		}

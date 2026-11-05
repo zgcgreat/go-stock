@@ -142,7 +142,8 @@ func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, userID
 
 	logger.SugaredLogger.Infof("盘前策略生成完成：%s（耗时 %dms）", date, strategy.DurationMs)
 	// 同步保存到 AI 分析报告，供研究中心查看
-	go data.NewDeepSeekOpenAi(ctx, aiConfigId).SaveAIResponseResult("盘前策略", "盘前策略", result, "", prompt)
+	// 014 批次 T13：带上归属用户，否则 Web 端用户看不到自己（定时/手动）生成的盘前策略
+	go data.NewDeepSeekOpenAi(ctx, aiConfigId).SaveAIResponseResult("盘前策略", "盘前策略", result, "", prompt, userID)
 	a.emitEvent(ctx, date, strategy)
 	return &strategy, nil
 }
@@ -294,7 +295,7 @@ func (a *MorningStrategyApi) GetMorningStrategyByDate(userID uint, date string) 
 		strategy.Status = "failed"
 		strategy.ErrorMessage = "生成中断（超过10分钟无进度，已自动复位，可重新生成）"
 		db.Dao.Model(&models.MorningStrategy{}).Where("id = ?", strategy.ID).Updates(map[string]interface{}{
-			"status":         "failed",
+			"status":        "failed",
 			"error_message": strategy.ErrorMessage,
 		})
 	}

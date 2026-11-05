@@ -34,6 +34,9 @@ var SupportedCronTaskTypes = []string{
 	"stock_monitor",
 	"stock_change_save",
 	"prompt_plaza_sync",
+	"daily_review",
+	"morning_strategy",
+	"recommend_backtest",
 	"custom",
 }
 

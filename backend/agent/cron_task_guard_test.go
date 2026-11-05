@@ -4,8 +4,12 @@ import (
 	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/models"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,4 +174,96 @@ func TestValidateCronTaskReferences(t *testing.T) {
 
 func itoa(i int) string {
 	return strconv.Itoa(i)
+}
+
+// TestCronTaskTypeDispatchMatchesWhitelist 固化「类型白名单 ⟺ 执行器分支」不变量。
+//
+// 缺陷复盘：daily_review / morning_strategy / recommend_backtest 三种任务
+// 既被桌面端 app.go 与 Web scheduler 注册进 cron_tasks，又在 014 批次的类型白名单里
+// 登记（可创建），但 executeTaskByType 漏了对应分支 ——
+// 结果是任务能被创建、能按时触发，却在每次执行时报「未知任务类型」而全部失败。
+//
+// 本测试用 AST 解析 cron_task_api.go，抽取 executeTaskByType 的 switch 分支，
+// 与 SupportedCronTaskTypes 双向比对：任一侧漏项都会失败。
+func TestCronTaskTypeDispatchMatchesWhitelist(t *testing.T) {
+	dispatched := parseCronTaskDispatchTypes(t)
+
+	for _, tt := range SupportedCronTaskTypes {
+		if !dispatched[tt] {
+			t.Errorf("任务类型 %q 在白名单中可创建，但 executeTaskByType 没有对应分支（触发后必然报「未知任务类型」）", tt)
+		}
+	}
+	for tt := range dispatched {
+		if !contains(SupportedCronTaskTypes, tt) {
+			t.Errorf("executeTaskByType 有分支 %q，但它不在类型白名单中（无法被创建，等于死代码）", tt)
+		}
+	}
+}
+
+// TestGetTaskTypesWithinWhitelist 验证 UI 暴露的任务类型都在白名单内，
+// 避免用户在下拉框里选到一个创建时会被拒绝的类型。
+func TestGetTaskTypesWithinWhitelist(t *testing.T) {
+	for _, tt := range NewCronTaskApi().GetTaskTypes() {
+		if err := ValidateCronTaskType(tt.A); err != nil {
+			t.Errorf("UI 暴露的任务类型 %q（%s）不在白名单内：%v", tt.A, tt.B, err)
+		}
+	}
+}
+
+// parseCronTaskDispatchTypes 解析 cron_task_api.go，抽取 executeTaskByType 中
+// switch 的全部 case 分支类型名。
+func parseCronTaskDispatchTypes(t *testing.T) map[string]bool {
+	t.Helper()
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "cron_task_api.go", nil, 0)
+	if err != nil {
+		t.Fatalf("解析 cron_task_api.go 失败：%v", err)
+	}
+
+	types := map[string]bool{}
+	found := false
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "executeTaskByType" {
+			continue
+		}
+		found = true
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					types[strings.Trim(lit.Value, `"`)] = true
+				}
+			}
+			return false
+		})
+	}
+	if !found {
+		t.Fatal("未找到 executeTaskByType 函数，源码结构可能已变更")
+	}
+	if len(types) == 0 {
+		t.Fatal("executeTaskByType 未解析到任何 case 分支")
+	}
+	return types
+}
+
+func contains(list []string, target string) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
 }

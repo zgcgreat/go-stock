@@ -141,7 +141,8 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, userID uint, d
 
 	logger.SugaredLogger.Infof("每日复盘报告生成完成：%s（耗时 %dms）", date, review.DurationMs)
 	// 同步保存到 AI 分析报告，供研究中心查看
-	go data.NewDeepSeekOpenAi(ctx, aiConfigId).SaveAIResponseResult("每日复盘", "每日复盘", result, "", prompt)
+	// 014 批次 T13：带上归属用户，否则 Web 端用户看不到自己（定时/手动）生成的复盘报告
+	go data.NewDeepSeekOpenAi(ctx, aiConfigId).SaveAIResponseResult("每日复盘", "每日复盘", result, "", prompt, userID)
 	a.emitEvent(ctx, date, review)
 	return &review, nil
 }
