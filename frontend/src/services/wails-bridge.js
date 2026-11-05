@@ -1705,6 +1705,60 @@ export function GetMarketStatisticByDate(arg1) {
     .catch(() => []);
 }
 
+// ========== 市场快讯「市场概览」区块（上游新版 AnalyzeMartket 所需 7 个端点） ==========
+// 后端 handler: internal/handlers/market_overview_handler.go
+// 路由: /market/index-quotes | index-tline | sector-anchors | emotion | global-index-trend | korea-day-kline | rzrq-trend
+// 错误时返回 null/[]（不抛异常），由组件判空后保持原有界面，不破坏 Web 版异动分析模块。
+
+export function GetIndexQuotes() {
+  if (isWailsMode()) return window.go.main.App.GetIndexQuotes();
+  return apiService.client.get('/market/index-quotes', { headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? [])
+    .catch(() => []);
+}
+
+export function GetIndexTline(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetIndexTline(arg1);
+  return apiService.client.get('/market/index-tline', { params: { date: arg1 || '' }, headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? null)
+    .catch(() => null);
+}
+
+export function GetSectorAnchors(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetSectorAnchors(arg1);
+  return apiService.client.get('/market/sector-anchors', { params: { date: arg1 || '' }, headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? [])
+    .catch(() => []);
+}
+
+export function GetMarketEmotion() {
+  if (isWailsMode()) return window.go.main.App.GetMarketEmotion();
+  return apiService.client.get('/market/emotion', { headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? null)
+    .catch(() => null);
+}
+
+export function GetGlobalIndexTrend(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetGlobalIndexTrend(arg1);
+  return apiService.client.get('/market/global-index-trend', { params: { code: arg1 }, headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? null)
+    .catch(() => null);
+}
+
+export function GetKoreaDayKLine(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetKoreaDayKLine(arg1, arg2);
+  return apiService.client.get('/market/korea-day-kline', { params: { code: arg1, days: arg2 || 250 }, headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? [])
+    .catch(() => []);
+}
+
+export function RzrqTrend(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.RzrqTrend(arg1, arg2);
+  return apiService.client.get('/market/rzrq-trend', { params: { type: arg1 || '', code: arg2 || '' }, headers: getAuthHeaders() })
+    .then(res => res.data?.data ?? null)
+    .catch(() => null);
+}
+
 export function GetBKFundFlowTopListByDate(arg1, arg2) {
   if (isWailsMode()) return window.go.main.App.GetBKFundFlowTopListByDate(arg1, arg2);
   return apiService.client.get('/market/bk-fund-flow/top', {
