@@ -33,7 +33,7 @@
 - **编译**: `go build -o go-stock-web.exe ./web/` 编译 Web 端（入口 `web/main.go`，**不是 ./cmd/web/**）；根包 `go build ./...` 需 Wails toolchain
 - **上游源**: `github.com/ArvinLovegood/go-stock` (origin/dev)
 - **分支策略**: `dev-web` 基于 `origin/dev` 二次开发；**功能块移植路线（不 merge、不整体 cherry-pick）**，同步批次见 `.devflow-kit/00X-upstream-web-sync-*/sync-design.md`
-- **同步前沿**: `d18a0eb`（2026-10-31 完成 011 批次：Mass Index 反转闸门 okx_mass_gate(分位自适应 24~31)+主图琥珀竖带 primitive+settings MassGate 开关；图表只接 script 功能部分、侧边栏按钮重排跳过；010=5ac36f5 同日、全市场扫描+趋势调池+满仓换仓；009=022c1e3 2026-10-24）
+- **同步前沿**: `4dcfd76`（2026-11-05 完成 012 批次：上游仅 README +2 行、功能零变更；额外做全仓逐功能/逐页面对齐审计 + P0 缺口闭环，完整矩阵见 `.devflow/012-upstream-web-full-audit-2026-11-05/alignment-matrix.md`；011=d18a0eb 2026-10-31 Mass Index 反转闸门 okx_mass_gate(分位自适应 24~31)+主图琥珀竖带 primitive+settings MassGate 开关；010=5ac36f5 同日、全市场扫描+趋势调池+满仓换仓；009=022c1e3 2026-10-24）
 - **⚠️ 不可整文件取上游版的文件**：`backend/data/stock_data_api.go`（本地 `models.go` 也有 `StockBasic`，整取会 redeclared）——只能手工补改动点
 - **Web 认证**: axios 拦截器统一拦截无 token 业务请求；公开路由 `/public/` `/auth/` 不拦截
 - **Web 挂载点**: `frontend/src/components/layout/WebLayout.vue`（菜单 + 面板挂载），路由 `frontend/src/router/router.js`
@@ -116,3 +116,12 @@
   上游同步/新功能移植时容易漏掉 Web 侧任务（已发生：概念资金流向采集缺失，表 0 行 UI 空白）。
 - 排查口诀：数据空白先查本地表有没有行（sqlite3 data/stock.db），再查外部源可达性，最后查调度器注册清单。
 - Web 端手动采集端点模式：POST /market/xxx/fetch + handler 包 FetchAndSaveXxx。
+
+## ⚠️ 012 全量对齐审计结论（2026-11-05，后续批次务必沿用）
+- **「文件同步到位」≠「能力可达」**：28/28 底层 `backend/data|agent` 函数 + handler + 路由都在库，却因 `wails-bridge.js` 缺 9 个同名导出使整块功能在 Web 不可达（概念管理 8 + 计划详情 1）。每批同步必做 `internal/handlers → server.go 路由 → wails-bridge.js 导出` **三处成对的集合差检查**，不能只核对本次区间改动文件。另有 2 个 Web 分支请求后端零注册的 `/device/*`（已清理）。
+- **双分支分叉不能用提交数判覆盖**：`origin/dev` 独有 67 / `dev-web` 独有 297 提交，但功能块移植不产生共同提交。用符号级集合差（`func (a *App)` 全集 vs bridge 导出 + 路由）+ merge-base 三方比对（`git diff c26304f origin/dev` 与 `git diff c26304f HEAD`）区分「上游新增未同步 / 共同祖原有而 Web 主动精简 / Web 刻意偏离」。`git diff --name-status HEAD origin/dev` 的 `D` = 本地独有，不是上游删除；`+` 行是上游侧。
+- **定时任务两套注册 012 再次命中**：概念资金流已修，新发现 3 个 P0（默认 CronTask 种子、政策新闻 5min 定时入库、历史数据清理）。本批修前两个；历史数据清理另批。每批验收应固化「上游 21 类 vs Web scheduler 清单」对照。
+- **补上游默认定时任务前先判断行为变更**：AI 生成类任务消耗额度，直接照搬会改变既有部署行为。采用「`cron_tasks` 表空才 seed」+ 逐项 `ExistsByName` 幂等 → 新库修好、老库零变化。
+- **已闭环 10 项 P0**（见 `.devflow/012-upstream-web-full-audit-2026-11-05/sync-analysis.md`）。
+- **013 批次欠账**：31 端点级三层接线（财联社 5 / 行业 4 / TDX 6 / 复盘·盘前 2 / 币安 2 / 概念资金流 2 / 期货·龙虎·融资 3 / 知识库图谱 4 / Agent 反馈 2 / 回测·画像 2）+ 16 业务型假 stub + 2 部分覆盖；统一模板见 alignment-matrix.md 第 7.2 节。
+- **014 批次欠账**：K线 5 原语（012 复核仍 **0/5**，本地 3/8 primitive）+ 11 指标开关 + 侧边栏重排/overlay、`stock.vue` 约 1100 行、`settings.vue` 飞书应用机器人整块、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。完整证据与前置条件见 alignment-matrix.md 第 7.3 节。
