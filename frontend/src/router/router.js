@@ -33,7 +33,8 @@ import Auth from '../utils/auth.js'
 const routes = [
     { path: '/login', component: loginView, name: 'login', meta: { public: true } },
     { path: '/register', component: registerView, name: 'register', meta: { public: true } },
-    { path: '/', component: stockView, name: 'stock'},
+    { path: '/', component: stockView, name: 'stockRoot'},
+    { path: '/stock', component: stockView, name: 'stock'},
     { path: '/home', component: homeView, name: 'home'},
     { path: '/fund', component: fundView, name: 'fund' },
     { path: '/settings', component: settingsView, name: 'settings' },
@@ -101,6 +102,12 @@ router.beforeEach(async (to, from, next) => {
     // Web 模式：公开路由直接放行
     if (to.meta?.public) {
         next()
+        return
+    }
+    // Web 模式：根路径 '/' 对应「自选」页（stockView），但 Web 端首页是 /home。
+    // 登录成功后 / 刷新根路径时都应落到首页，避免用户一进来看到的是自选列表。
+    if (to.path === '/' && !to.query.groupId) {
+        next({ name: 'home', replace: true })
         return
     }
     // Web 模式：需要登录的路由

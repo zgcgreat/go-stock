@@ -125,7 +125,11 @@ function handleSSEUnauthorized() {
     localStorage.removeItem('token');
     localStorage.removeItem('user_info');
     window.dispatchEvent(new Event('user-info-updated'));
-    window.location.hash = '#/login';
+    // 保留路由守卫写入的 redirect 参数，否则登录后无处回跳
+    let redirect = null;
+    const m = /^#\/login\?redirect=(.*)$/.exec(window.location.hash || '');
+    if (m) redirect = decodeURIComponent(m[1]);
+    window.location.hash = redirect ? `#/login?redirect=${encodeURIComponent(redirect)}` : '#/login';
     setTimeout(() => { sseRedirecting = false; }, 1000);
   } catch (e) {
     sseRedirecting = false;

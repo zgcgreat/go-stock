@@ -13,6 +13,22 @@ const apiClient = axios.create({
 // 401 跳转标记，防止多个并发请求重复跳转
 let isRedirecting = false;
 
+/**
+ * 跳转登录页并保留「原始目标地址」。
+ * 路由守卫把未登录用户送到 /login?redirect=/xxx 时，这个 redirect 参数必须活到用户登录成功，
+ * 否则登录后无处可回跳。并发 401 若直接写 '#/login' 会把 redirect 覆盖掉，这里统一补齐。
+ */
+function redirectToLogin() {
+  // 从当前 hash 中提取已有的 redirect 参数（守卫跳转时写入）
+  let redirect = null;
+  const m = /^#\/login\?redirect=(.*)$/.exec(window.location.hash || '');
+  if (m) {
+    redirect = decodeURIComponent(m[1]);
+  }
+  // hash 模式下用 window.location.hash 跳转
+  window.location.hash = redirect ? `#/login?redirect=${encodeURIComponent(redirect)}` : '#/login';
+}
+
 // 请求拦截器 - 用于添加认证令牌
 apiClient.interceptors.request.use(
   (config) => {
@@ -43,8 +59,8 @@ apiClient.interceptors.response.use(
           localStorage.removeItem('user_info');
           window.dispatchEvent(new Event('user-info-updated'));
           isRedirecting = true;
-          // hash 模式下用 window.location.hash 跳转
-          window.location.hash = '#/login';
+          // hash 模式下用 window.location.hash 跳转（保留 redirect 参数）
+          redirectToLogin();
           setTimeout(() => { isRedirecting = false; }, 1000);
         }
       }

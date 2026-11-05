@@ -765,7 +765,10 @@ onBeforeMount(() => {
   GetAiConfigs().then(res=>{
     console.log(res)
     selectOptions.value = res
-    selectValue.value = res[0].ID
+    // 配置列表可能为空（用户尚未创建 AI 配置），直接取 res[0].ID 会抛异常
+    selectValue.value = (res && res.length > 0) ? res[0].ID : null
+  }).catch(err => {
+    console.error("GetAiConfigs error:", err)
   })
 })
 

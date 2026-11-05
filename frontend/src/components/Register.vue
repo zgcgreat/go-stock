@@ -113,7 +113,8 @@ const handleRegister = async () => {
       })
       window.dispatchEvent(new Event('user-info-updated'))
       message.success('注册成功')
-      router.push('/')
+      // 注册成功同样落到首页（'/' 路由是「自选」页，不是首页）
+      router.push({ name: 'home' })
     }
   } catch (err) {
     message.error(err.message || '注册失败')

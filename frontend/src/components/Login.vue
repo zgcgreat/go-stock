@@ -82,9 +82,10 @@ const handleLogin = async () => {
       // 通知同 Tab 其他组件刷新用户信息
       window.dispatchEvent(new Event('user-info-updated'))
       message.success('登录成功')
-      // 路由守卫可能带了 redirect 参数
-      const redirect = router.currentRoute.value.query.redirect || '/'
-      router.push(redirect)
+      // 路由守卫可能带了 redirect 参数；无 redirect（或 redirect 是根路径 '/'）时统一落到首页。
+      // 注意 '/' 路由是「自选」页（stockView），不是首页，故此处不能用 '/' 作为默认值。
+      const redirect = router.currentRoute.value.query.redirect
+      router.push(redirect && redirect !== '/' ? redirect : { name: 'home' })
     }
   } catch (err) {
     message.error(err.message || '登录失败')

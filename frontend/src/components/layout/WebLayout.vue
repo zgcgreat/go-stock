@@ -72,7 +72,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { h } from 'vue'
 import { NIcon } from 'naive-ui'
 import {
@@ -120,6 +120,7 @@ const props = defineProps({
 const emit = defineEmits(['update:activeKey'])
 
 const router = useRouter()
+const route = useRoute()
 const { isMobile } = useResponsive()
 const { isWebMode } = useIsWebMode()
 const message = useMessage()
@@ -320,8 +321,65 @@ const overflowMenuOptions = computed(() => {
   }))
 })
 
+// 路由 name → 一级 Tab key 映射。
+// Web 端菜单高亮必须以「当前路由」为准：父组件的 activeKey 只在点击菜单时才会被 emit 更新，
+// 刷新页面时它会重置为默认值('stock')，而页面内容由 URL hash 恢复 —— 二者不同步，
+// 就会出现「菜单选中自选、下面却是行情页」的错位。
+const ROUTE_TAB_MAP = {
+  home: 'home',
+  stock: 'stock',
+  stockRoot: 'stock',
+  market: 'market',
+  klineAnalysis: 'klineAnalysis',
+  contracts: 'contracts',
+  dailyOperationPlans: 'dailyOperationPlans',
+  fund: 'fund',
+  agent: 'agent',
+  research: 'research',
+  knowledgeBase: 'knowledgeBase',
+  userProfile: 'userProfile',
+  policyNews: 'policyNews',
+  lhbHotMoney: 'lhbHotMoney',
+  hotMoneySeats: 'hotMoneySeats',
+  dailyReview: 'dailyReview',
+  morningStrategy: 'morningStrategy',
+  promptBacktest: 'promptBacktest',
+  backtestStats: 'backtestStats',
+  settings: 'settings',
+  about: 'about',
+  userManagement: 'admin',
+  // 子路由：归属到其宿主一级 Tab
+  cronTasks: 'research',
+  mcpServers: 'research',
+  skillsPlaza: 'research',
+  futuresPosition: 'market',
+  aiConfigManager: 'settings',
+}
+
+// 点击菜单瞬间的乐观高亮：router.push 是异步的（守卫里有 await），
+// 真实路由切换完成前先用它做即时反馈，路由到位后由 watch 校正为路由值。
+const pendingTabKey = ref('')
+
+// 路由变化 → 同步父组件 activeKey，并清除乐观高亮。
+// 监听 name+fullPath 组合：
+//   - name 变化覆盖「首次解析完成」（守卫有 await，初始 route.name 为空）
+//   - fullPath 变化覆盖「同路由内 query 变化」（子页签切换）
+watch(() => `${route.name}|${route.fullPath}`, () => {
+  pendingTabKey.value = ''
+  const key = ROUTE_TAB_MAP[route.name]
+  if (key) emit('update:activeKey', key)
+}, { immediate: true })
+
 // 确定当前激活的主Tab
 const activeMainTab = computed(() => {
+  // 1) 点击瞬间的乐观高亮
+  if (pendingTabKey.value) return pendingTabKey.value
+  // 2) 以当前路由为准（刷新 / 直接访问 URL / 浏览器前进后退都保持一致）
+  //    路由尚未解析完成时（name 为空）返回空串，避免刷新瞬间误高亮「自选」
+  if (!route.name) return ''
+  const byRoute = ROUTE_TAB_MAP[route.name]
+  if (byRoute) return byRoute
+  // 3) 回退：父组件 activeKey 的历史映射逻辑
   const key = props.activeKey
   if (mainTabs.find(t => t.key === key)) return key
   if (!isNaN(key) && key !== '') return 'stock'
@@ -339,8 +397,12 @@ const activeMainTab = computed(() => {
 const handleMainTabChange = (key) => {
   const tab = mainTabs.find(t => t.key === key)
   if (tab) {
-    router.push(tab.route)
+    pendingTabKey.value = key
     emit('update:activeKey', key)
+    router.push(tab.route).catch(() => {
+      // 导航被守卫拦截/重定向时，回退到路由真实值
+      pendingTabKey.value = ''
+    })
   }
 }
 
@@ -349,8 +411,11 @@ const handleOverflowSelect = (key) => {
   showMoreDrawer.value = false
   const tab = mainTabs.find(t => t.key === key)
   if (tab) {
-    router.push(tab.route)
+    pendingTabKey.value = key
     emit('update:activeKey', key)
+    router.push(tab.route).catch(() => {
+      pendingTabKey.value = ''
+    })
   }
 }
 
