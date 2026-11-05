@@ -473,6 +473,15 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/market/statistic/recent", handlers.GetRecentDaysMarketStatistic)
 			protected.GET("/market/statistic/by-date", handlers.GetMarketStatisticByDate)
 
+			// 市场快讯「市场概览」区块（上游 app.go:4636-4690 的 Web 等价端点）
+			protected.GET("/market/index-quotes", handlers.GetIndexQuotes)
+			protected.GET("/market/index-tline", handlers.GetIndexTline)
+			protected.GET("/market/sector-anchors", handlers.GetSectorAnchors)
+			protected.GET("/market/emotion", handlers.GetMarketEmotion)
+			protected.GET("/market/global-index-trend", handlers.GetGlobalIndexTrend)
+			protected.GET("/market/korea-day-kline", handlers.GetKoreaDayKLine)
+			protected.GET("/market/rzrq-trend", handlers.RzrqTrend)
+
 			// 板块资金流向
 			protected.POST("/market/bk-fund-flow/fetch", handlers.FetchAndSaveBKFundFlow)
 			protected.GET("/market/bk-fund-flow/top", handlers.GetBKFundFlowTopListByDate)
@@ -674,9 +683,9 @@ func MigrateAllTables() {
 		&models.Skill{},
 		&handlers.UserSetting{},
 		&models.User{},
-		&models.SignalRecord{}, // 004 批2：Web 新库此前不建信号表
+		&models.SignalRecord{},    // 004 批2：Web 新库此前不建信号表
 		&models.MorningStrategy{}, // 盘前策略表：Web 此前未建表，手动生成/查询会报 no such table
-		&models.DailyReview{}, // 复盘报告表：Web 此前未建表，手动生成/查询会报 no such table
+		&models.DailyReview{},     // 复盘报告表：Web 此前未建表，手动生成/查询会报 no such table
 	)
 
 	// Web 端 SQLite 兼容迁移：用户隔离列与历史 settings 缺列补丁。
