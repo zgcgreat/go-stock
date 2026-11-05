@@ -112,7 +112,7 @@ func handleSavePromptTemplate(o *OpenAi, funcArguments string, ctx *ToolContext)
 		template.ID = int(id)
 	}
 
-	result := NewPromptTemplateApi().AddPrompt(template)
+	result := NewPromptTemplateApi().AddPrompt(template, ctx.UserID)
 	appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 		ctx.CurrentCallID, ctx.FuncName, funcArguments, result)
 	return nil
@@ -131,7 +131,7 @@ func handleDeletePromptTemplate(o *OpenAi, funcArguments string, ctx *ToolContex
 			ctx.CurrentCallID, ctx.FuncName, funcArguments, "参数 id 不能为空且必须为正整数")
 		return nil
 	}
-	result := NewPromptTemplateApi().DelPrompt(uint(id))
+	result := NewPromptTemplateApi().DelPrompt(uint(id), ctx.UserID)
 	appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 		ctx.CurrentCallID, ctx.FuncName, funcArguments, result)
 	return nil

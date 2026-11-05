@@ -43,15 +43,18 @@ func NewStockGroupApi(dao *gorm.DB) *StockGroupApi {
 	return &StockGroupApi{dao: db.Dao}
 }
 
-func (receiver StockGroupApi) AddGroup(group Group) bool {
-	// 检查是否已存在相同sort的组
+// AddGroup 新增分组。
+// 014 批次 T05：UserID 由服务端注入；sort 冲突检查与顺延都限定在本用户范围内。
+func (receiver StockGroupApi) AddGroup(group Group, userID uint) bool {
+	group.UserID = userID
+	// 检查是否已存在相同sort的组（按用户隔离：不同用户的 sort 序号互不影响）
 	var existingGroup Group
-	err := receiver.dao.Where("sort = ?", group.Sort).First(&existingGroup).Error
+	err := ApplyUserFilter(receiver.dao.Model(&Group{}).Where("sort = ?", group.Sort), userID).First(&existingGroup).Error
 
 	// 如果存在相同sort的组，则将该组及之后的所有组向后移动一位
 	if err == nil {
 		// 处理sort冲突：将相同sort值及之后的所有组向后移动一位
-		receiver.dao.Model(&Group{}).Where("sort >= ?", group.Sort).Update("sort", gorm.Expr("sort + ?", 1))
+		ApplyUserFilter(receiver.dao.Model(&Group{}).Where("sort >= ?", group.Sort), userID).Update("sort", gorm.Expr("sort + ?", 1))
 	}
 
 	// 创建新组
@@ -63,10 +66,13 @@ func (receiver StockGroupApi) GetGroupList() []Group {
 	receiver.dao.Order("sort ASC").Find(&groups)
 	return groups
 }
-func (receiver StockGroupApi) UpdateGroupSort(id int, newSort int) bool {
-	// First, get the current group to check if it exists
+
+// UpdateGroupSort 调整分组排序。
+// 014 批次 T05：所有读写条件按用户隔离。
+func (receiver StockGroupApi) UpdateGroupSort(id int, newSort int, userID uint) bool {
+	// First, get the current group to check if it exists（限本用户）
 	var currentGroup Group
-	if err := receiver.dao.First(&currentGroup, id).Error; err != nil {
+	if err := ApplyUserFilter(receiver.dao.Model(&Group{}), userID).First(&currentGroup, id).Error; err != nil {
 		return false
 	}
 
@@ -82,14 +88,14 @@ func (receiver StockGroupApi) UpdateGroupSort(id int, newSort int) bool {
 	// Adjust sort numbers to make space for the new sort value
 	if newSort > currentGroup.Sort {
 		// Moving down: decrease sort of groups between old and new position
-		receiver.dao.Model(&Group{}).Where("sort > ? AND sort <= ? AND id != ?", currentGroup.Sort, newSort, id).Update("sort", gorm.Expr("sort - ?", 1))
+		ApplyUserFilter(receiver.dao.Model(&Group{}).Where("sort > ? AND sort <= ? AND id != ?", currentGroup.Sort, newSort, id), userID).Update("sort", gorm.Expr("sort - ?", 1))
 	} else {
 		// Moving up: increase sort of groups between new and old position
-		receiver.dao.Model(&Group{}).Where("sort >= ? AND sort < ? AND id != ?", newSort, currentGroup.Sort, id).Update("sort", gorm.Expr("sort + ?", 1))
+		ApplyUserFilter(receiver.dao.Model(&Group{}).Where("sort >= ? AND sort < ? AND id != ?", newSort, currentGroup.Sort, id), userID).Update("sort", gorm.Expr("sort + ?", 1))
 	}
 
 	// Update the target group's sort
-	err := receiver.dao.Model(&Group{}).Where("id = ?", id).Update("sort", newSort).Error
+	err := ApplyUserFilter(receiver.dao.Model(&Group{}).Where("id = ?", id), userID).Update("sort", newSort).Error
 	return err == nil
 }
 
@@ -126,36 +132,48 @@ func (receiver StockGroupApi) GetAllGroupStocks() []GroupStock {
 	return stockGroup
 }
 
-func (receiver StockGroupApi) AddStockGroup(groupId int, stockCode string) bool {
+// AddStockGroup 把股票加入分组。
+// 014 批次 T05：UserID 由服务端注入；查重条件带 user_id，避免命中其它用户的同组同股票行。
+func (receiver StockGroupApi) AddStockGroup(groupId int, stockCode string, userID uint) bool {
 	stockCode = normalizeStockCode(stockCode)
-	err := receiver.dao.Where("group_id = ? and stock_code = ?", groupId, stockCode).FirstOrCreate(&GroupStock{
-		GroupID:   uint(groupId),
-		StockCode: stockCode,
-	}).Updates(&GroupStock{
+	// 先按用户查重（限本用户），查不到再创建
+	var existing GroupStock
+	lookup := ApplyUserFilter(receiver.dao.Model(&GroupStock{}).Where("group_id = ? and stock_code = ?", groupId, stockCode), userID).First(&existing)
+	if lookup.Error == nil {
+		return true
+	}
+	err := receiver.dao.Create(&GroupStock{
+		UserID:    userID,
 		GroupID:   uint(groupId),
 		StockCode: stockCode,
 	}).Error
 	return err == nil
 }
 
-func (receiver StockGroupApi) RemoveStockGroup(code string, name string, id int) bool {
+// RemoveStockGroup 从分组移除股票。
+// 014 批次 T05：删除条件按用户隔离。
+func (receiver StockGroupApi) RemoveStockGroup(code string, name string, id int, userID uint) bool {
 	code = normalizeStockCode(code)
-	err := receiver.dao.Where("group_id = ? and stock_code = ?", id, code).Delete(&GroupStock{}).Error
+	err := ApplyUserFilter(receiver.dao.Model(&GroupStock{}).Where("group_id = ? and stock_code = ?", id, code), userID).Delete(&GroupStock{}).Error
 	return err == nil
 }
 
-func (receiver StockGroupApi) RemoveGroup(id int) bool {
-	err := receiver.dao.Where("id = ?", id).Delete(&Group{}).Error
-	err = receiver.dao.Where("group_id = ?", id).Delete(&GroupStock{}).Error
+// RemoveGroup 删除分组。
+// 014 批次 T05：删除条件按用户隔离——只删本用户的分组行与归属行。
+func (receiver StockGroupApi) RemoveGroup(id int, userID uint) bool {
+	err := ApplyUserFilter(receiver.dao.Model(&Group{}).Where("id = ?", id), userID).Delete(&Group{}).Error
+	err = ApplyUserFilter(receiver.dao.Model(&GroupStock{}).Where("group_id = ?", id), userID).Delete(&GroupStock{}).Error
 	return err == nil
 
 }
 
 // UpdateGroup 仅更新分组名称，sort 保持不变
-func (receiver StockGroupApi) UpdateGroup(id int, name string) bool {
+// UpdateGroup 重命名分组。
+// 014 批次 T05：更新条件按用户隔离。
+func (receiver StockGroupApi) UpdateGroup(id int, name string, userID uint) bool {
 	if name == "" {
 		return false
 	}
-	err := receiver.dao.Model(&Group{}).Where("id = ?", id).Update("name", name).Error
+	err := ApplyUserFilter(receiver.dao.Model(&Group{}).Where("id = ?", id), userID).Update("name", name).Error
 	return err == nil
 }

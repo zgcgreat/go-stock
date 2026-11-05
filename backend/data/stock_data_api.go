@@ -147,25 +147,25 @@ type TushareResponse struct {
 	act_ent_type	str	实控人企业性质*/
 
 type FollowedStock struct {
-	UserID              uint                  `gorm:"column:user_id;index"`
-	StockCode           string                `gorm:"column:stock_code;index"`
-	Name                string                `gorm:"column:name"`
-	Volume              int64                 `gorm:"column:volume"`
-	CostPrice           float64               `gorm:"column:cost_price"`
-	Price               float64               `gorm:"column:price"`
-	PriceChange         float64               `gorm:"column:price_change"`
-	ChangePercent       float64               `gorm:"column:change_percent"`
-	AlarmChangePercent  float64               `gorm:"column:alarm_change_percent"`
-	AlarmPrice          float64               `gorm:"column:alarm_price"`
-	Time                time.Time             `gorm:"column:time"`
-	Sort                int64                 `gorm:"column:sort"`
-	Cron                *string               `gorm:"column:cron"`
-	IsDel               soft_delete.DeletedAt `gorm:"column:is_del;softDelete:flag"`
-	Groups              []GroupStock          `gorm:"foreignKey:StockCode;references:StockCode"`
-	AiConfigId          int                   `gorm:"column:ai_config_id"`
-	EntryPrice          float64               `gorm:"column:entry_price"`
-	TakeProfitPrice     float64               `gorm:"column:take_profit_price"`
-	StopLossPrice       float64               `gorm:"column:stop_loss_price"`
+	UserID             uint                  `gorm:"column:user_id;index"`
+	StockCode          string                `gorm:"column:stock_code;index"`
+	Name               string                `gorm:"column:name"`
+	Volume             int64                 `gorm:"column:volume"`
+	CostPrice          float64               `gorm:"column:cost_price"`
+	Price              float64               `gorm:"column:price"`
+	PriceChange        float64               `gorm:"column:price_change"`
+	ChangePercent      float64               `gorm:"column:change_percent"`
+	AlarmChangePercent float64               `gorm:"column:alarm_change_percent"`
+	AlarmPrice         float64               `gorm:"column:alarm_price"`
+	Time               time.Time             `gorm:"column:time"`
+	Sort               int64                 `gorm:"column:sort"`
+	Cron               *string               `gorm:"column:cron"`
+	IsDel              soft_delete.DeletedAt `gorm:"column:is_del;softDelete:flag"`
+	Groups             []GroupStock          `gorm:"foreignKey:StockCode;references:StockCode"`
+	AiConfigId         int                   `gorm:"column:ai_config_id"`
+	EntryPrice         float64               `gorm:"column:entry_price"`
+	TakeProfitPrice    float64               `gorm:"column:take_profit_price"`
+	StopLossPrice      float64               `gorm:"column:stop_loss_price"`
 }
 
 func (receiver FollowedStock) TableName() string {
@@ -201,7 +201,7 @@ func (receiver TradingRecord) TableName() string {
 
 // TradingRecordListQuery 交易日志列表查询（与前端分页、筛选参数一致）
 type TradingRecordListQuery struct {
-	UserID    uint   `json:"userId"`   // 用户隔离，0 表示桌面端（不过滤）
+	UserID    uint   `json:"userId"` // 用户隔离，0 表示桌面端（不过滤）
 	Page      int    `json:"page"`
 	PageSize  int    `json:"pageSize"`
 	Keyword   string `json:"keyword"`   // 股票代码或名称模糊匹配
@@ -503,7 +503,13 @@ func (receiver StockDataApi) GetStockCodeRealTimeData(StockCodes ...string) (*[]
 	return &stockInfos, err
 }
 
-func (receiver StockDataApi) Follow(stockCode string) string {
+// Follow 关注股票。
+//
+// 014 批次 T05（D6 签名强制形态）：userID 为最后一个参数，由调用方显式传入，
+// 函数内部负责写库时赋值，不依赖调用方预置落库对象。
+//   - userID = 0：桌面端单用户语义，不加过滤（行为与改造前完全一致）；
+//   - userID > 0：Web 端登录用户，查重与落库都限定在本用户范围内。
+func (receiver StockDataApi) Follow(stockCode string, userID uint) string {
 	//logger.SugaredLogger.Infof("Follow %s", stockCode)
 	stockInfos, err := receiver.GetStockCodeRealTimeData(stockCode)
 	if err != nil || len(*stockInfos) == 0 {
@@ -517,7 +523,8 @@ func (receiver StockDataApi) Follow(stockCode string) string {
 		stockCode = strings.Replace(stockCode, "US", "gb_", 1)
 	}
 	count := int64(0)
-	db.Dao.Model(&FollowedStock{}).Where("is_del = ?", 0).Count(&count)
+	// 关注数量按用户隔离统计（Web 端每位用户各自受 63 只限制）
+	ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("is_del = ?", 0), userID).Count(&count)
 	//logger.SugaredLogger.Errorf("Follow-count %v", count)
 	// VIP 用户（有效期内）不限制关注数量，非 VIP 用户最多关注 63 只
 	if _, active := EffectiveSponsorVipLevel(); !active && count >= 63 {
@@ -526,22 +533,26 @@ func (receiver StockDataApi) Follow(stockCode string) string {
 
 	stockCode = normalizeStockCode(stockCode)
 
-	// 检查是否已经关注过该股票
+	// 检查是否已经关注过该股票（按用户隔离：同一只股票不同用户可各自关注）
 	var existingStock FollowedStock
-	result := db.Dao.Model(&FollowedStock{}).Where("stock_code = ? AND is_del = ?", stockCode, 0).First(&existingStock)
+	result := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ? AND is_del = ?", stockCode, 0), userID).First(&existingStock)
 	if result.Error == nil {
 		// 股票已经关注过
 		return "已经关注了"
 	}
 
 	maxSort := int64(0)
-	db.Dao.Model(&FollowedStock{}).Raw("select max(sort) as sort from followed_stock").Scan(&maxSort)
+	ApplyUserFilter(db.Dao.Model(&FollowedStock{}), userID).Select("COALESCE(MAX(sort), 0)").Scan(&maxSort)
 
 	//logger.SugaredLogger.Infof("Follow-maxSort %v", maxSort)
 
 	stockInfo := (*stockInfos)[0]
 	price, _ := convertor.ToFloat(stockInfo.Price)
-	db.Dao.Model(&FollowedStock{}).FirstOrCreate(&FollowedStock{
+	// 原实现用 FirstOrCreate(attrs, conds) 做「不存在则创建」，但 conds 结构体不带 user_id，
+	// 会命中其它用户的同代码行；且 conds 的字段会被 GORM 合并进写入值。
+	// 改为：上面已按用户查过，查不到就显式创建（UserID 由服务端注入）。
+	db.Dao.Create(&FollowedStock{
+		UserID:             userID,
 		StockCode:          stockCode,
 		Name:               stockInfo.Name,
 		Price:              price,
@@ -551,27 +562,31 @@ func (receiver StockDataApi) Follow(stockCode string) string {
 		Sort:               maxSort + 1,
 		AlarmChangePercent: 3,
 		AlarmPrice:         price + 1,
-	}, &FollowedStock{StockCode: stockCode})
+	})
 	return "关注成功"
 }
 
-func (receiver StockDataApi) UnFollow(stockCode string) string {
+// UnFollow 取消关注。
+// 014 批次 T05：删除条件按用户隔离（userID>0 时只删本用户的行）。
+func (receiver StockDataApi) UnFollow(stockCode string, userID uint) string {
 	if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 		stockCode = strings.ToUpper(stockCode)
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
-	db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).Delete(&FollowedStock{})
+	ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)), userID).Delete(&FollowedStock{})
 	return "取消关注成功"
 }
 
-func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, stockCode string) string {
+// SetCostPriceAndVolume 设置持仓成本价与数量。
+// 014 批次 T05：更新条件按用户隔离，避免跨用户覆盖他人持仓成本。
+func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, stockCode string, userID uint) string {
 	if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 		stockCode = strings.ToUpper(stockCode)
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
-	err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).Update("cost_price", price).Update("volume", volume).Error
+	err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)), userID).Update("cost_price", price).Update("volume", volume).Error
 	if err != nil {
 		logger.SugaredLogger.Error(err.Error())
 		return "设置失败"
@@ -579,13 +594,15 @@ func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, 
 	return "设置成功"
 }
 
-func (receiver StockDataApi) SetAlarmChangePercent(val, alarmPrice float64, stockCode string) string {
+// SetAlarmChangePercent 设置涨跌幅报警线。
+// 014 批次 T05：更新条件按用户隔离。
+func (receiver StockDataApi) SetAlarmChangePercent(val, alarmPrice float64, stockCode string, userID uint) string {
 	if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 		stockCode = strings.ToUpper(stockCode)
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
-	err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).Updates(&map[string]any{
+	err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)), userID).Updates(&map[string]any{
 		"alarm_change_percent": val,
 		"alarm_price":          alarmPrice,
 	}).Error
@@ -596,7 +613,9 @@ func (receiver StockDataApi) SetAlarmChangePercent(val, alarmPrice float64, stoc
 	return "设置成功"
 }
 
-func (receiver StockDataApi) SetStockSort(newSort int64, stockCode string) {
+// SetStockSort 调整关注列表排序。
+// 014 批次 T05：所有读写条件按用户隔离，避免动到其它用户的 sort 序号。
+func (receiver StockDataApi) SetStockSort(newSort int64, stockCode string, userID uint) {
 	//if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 	//	stockCode = normalizeStockCode(stockCode)
 	//	stockCode = strings.Replace(stockCode, "gb_", "us", 1)
@@ -604,7 +623,7 @@ func (receiver StockDataApi) SetStockSort(newSort int64, stockCode string) {
 
 	// 获取当前排序值
 	var currentStock FollowedStock
-	if err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).First(&currentStock).Error; err != nil {
+	if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)), userID).First(&currentStock).Error; err != nil {
 		logger.SugaredLogger.Error("找不到当前股票: ", err.Error())
 		return
 	}
@@ -617,14 +636,14 @@ func (receiver StockDataApi) SetStockSort(newSort int64, stockCode string) {
 	}
 	// 检查新排序位置是否被占用
 	var count int64
-	if err := db.Dao.Model(&FollowedStock{}).Where("sort = ?", newSort).Count(&count).Error; err != nil {
+	if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("sort = ?", newSort), userID).Count(&count).Error; err != nil {
 		logger.SugaredLogger.Error("检查新排序位置被占用失败: ", err.Error())
 		return
 	}
 	if count == 0 {
 		// 新位置未被占用，直接更新当前记录
-		if err := db.Dao.Model(&FollowedStock{}).
-			Where("stock_code = ?", normalizeStockCode(stockCode)).
+		if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).
+			Where("stock_code = ?", normalizeStockCode(stockCode)), userID).
 			Update("sort", newSort).Error; err != nil {
 			logger.SugaredLogger.Error("更新排序位置失败: ", err.Error())
 		}
@@ -632,39 +651,45 @@ func (receiver StockDataApi) SetStockSort(newSort int64, stockCode string) {
 		// 新位置已被占用，需要移动其他记录
 		if newSort < oldSort {
 			// 向前移动：将中间记录向后移动
-			if err := db.Dao.Model(&FollowedStock{}).
-				Where("sort >= ? AND sort < ?", newSort, oldSort).
+			if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).
+				Where("sort >= ? AND sort < ?", newSort, oldSort), userID).
 				Update("sort", gorm.Expr("sort + 1")).Error; err != nil {
 				logger.SugaredLogger.Error("向前排序更新失败: ", err.Error())
 			}
 		} else {
 			// 向后移动：将中间记录向前移动
-			if err := db.Dao.Model(&FollowedStock{}).
-				Where("sort > ? AND sort <= ?", oldSort, newSort).
+			if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).
+				Where("sort > ? AND sort <= ?", oldSort, newSort), userID).
 				Update("sort", gorm.Expr("sort - 1")).Error; err != nil {
 				logger.SugaredLogger.Error("向后排序更新失败: ", err.Error())
 			}
 		}
 
 		// 更新目标记录的排序
-		if err := db.Dao.Model(&FollowedStock{}).
-			Where("stock_code = ?", normalizeStockCode(stockCode)).
+		if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).
+			Where("stock_code = ?", normalizeStockCode(stockCode)), userID).
 			Update("sort", newSort).Error; err != nil {
 			logger.SugaredLogger.Error("更新股票排序失败: ", err.Error())
 		}
 	}
 
 }
-func (receiver StockDataApi) SetStockAICron(cron string, stockCode string) {
+
+// SetStockAICron 设置个股的 AI 分析定时任务。
+// 014 批次 T05：更新条件按用户隔离。
+func (receiver StockDataApi) SetStockAICron(cron string, stockCode string, userID uint) {
 	if strutil.HasPrefixAny(stockCode, []string{"gb_"}) {
 		stockCode = strings.ToUpper(stockCode)
 		stockCode = strings.Replace(stockCode, "gb_", "us", 1)
 		stockCode = strings.Replace(stockCode, "GB_", "us", 1)
 	}
-	db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)).Update("cron", cron)
+	ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", normalizeStockCode(stockCode)), userID).Update("cron", cron)
 
 }
-func (receiver StockDataApi) SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice float64, stockCode string) string {
+
+// SetTradingPrice 设置开仓价 / 止盈价 / 止损价 / 成本价。
+// 014 批次 T05：读写条件按用户隔离，避免跨用户覆盖他人止盈止损。
+func (receiver StockDataApi) SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice float64, stockCode string, userID uint) string {
 	stockCode = strings.ToUpper(stockCode)
 	if strings.HasSuffix(stockCode, ".SZ") {
 		stockCode = "sz" + strings.TrimSuffix(stockCode, ".SZ")
@@ -680,7 +705,7 @@ func (receiver StockDataApi) SetTradingPrice(entryPrice, takeProfitPrice, stopLo
 	lowerStockCode := normalizeStockCode(stockCode)
 
 	var stock FollowedStock
-	if err := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", lowerStockCode).First(&stock).Error; err != nil {
+	if err := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", lowerStockCode), userID).First(&stock).Error; err != nil {
 		return "股票未关注"
 	}
 
@@ -690,7 +715,7 @@ func (receiver StockDataApi) SetTradingPrice(entryPrice, takeProfitPrice, stopLo
 		"stop_loss_price":   stopLossPrice,
 		"cost_price":        costPrice,
 	}
-	result := db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", lowerStockCode).Updates(updates)
+	result := ApplyUserFilter(db.Dao.Model(&FollowedStock{}).Where("stock_code = ?", lowerStockCode), userID).Updates(updates)
 	if result.Error != nil {
 		return "设置失败"
 	}

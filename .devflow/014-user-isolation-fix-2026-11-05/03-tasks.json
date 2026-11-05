@@ -1,0 +1,377 @@
+{
+  "tasks": [
+    {
+      "id": "T01",
+      "name": "新增统一用户过滤助手与敏感字段白名单投影",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/data/signal_record_api.go",
+        "backend/data/settings_api.go",
+        "backend/models/models.go"
+      ],
+      "write_files": [
+        "backend/data/user_filter.go"
+      ]
+    },
+    {
+      "id": "T02",
+      "name": "SSRF 校验函数导出到 backend/security 供跨包复用",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "internal/handlers/web_handler.go"
+      ],
+      "write_files": [
+        "backend/security/ssrf.go",
+        "internal/handlers/web_handler.go"
+      ]
+    },
+    {
+      "id": "T03",
+      "name": "修复 crypto.go 的 43 字节 fallback key",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/security/crypto.go"
+      ],
+      "write_files": [
+        "backend/security/crypto.go"
+      ]
+    },
+    {
+      "id": "T04",
+      "name": "8 张模型补 UserID 字段并修正唯一索引",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/models/models.go",
+        "backend/models/signal_trade_record.go",
+        "backend/models/signal_record.go"
+      ],
+      "write_files": [
+        "backend/models/models.go",
+        "backend/models/signal_trade_record.go"
+      ]
+    },
+    {
+      "id": "T05",
+      "name": "修复数据层写路径的 user_id 赋值缺失",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/data/stock_data_api.go",
+        "backend/data/prompt_template_api.go",
+        "backend/data/stock_group_api.go",
+        "backend/data/fund_data_api.go",
+        "backend/data/signal_record_api.go"
+      ],
+      "write_files": [
+        "backend/data/stock_data_api.go",
+        "backend/data/prompt_template_api.go",
+        "backend/data/stock_group_api.go",
+        "backend/data/fund_data_api.go"
+      ]
+    },
+    {
+      "id": "T06",
+      "name": "settings 全局模板只复制非敏感字段 + 密钥留空不修改",
+      "deps": [
+        "T01"
+      ],
+      "wave": 0,
+      "read_files": [
+        "backend/data/settings_api.go",
+        "backend/data/user_filter.go"
+      ],
+      "write_files": [
+        "backend/data/settings_api.go"
+      ]
+    },
+    {
+      "id": "T07",
+      "name": "handler 层接入脱敏投影",
+      "deps": [
+        "T01"
+      ],
+      "wave": 0,
+      "read_files": [
+        "internal/handlers/setting_handler.go",
+        "internal/handlers/ai_handler.go",
+        "backend/data/user_filter.go"
+      ],
+      "write_files": [
+        "internal/handlers/setting_handler.go",
+        "internal/handlers/ai_handler.go"
+      ]
+    },
+    {
+      "id": "T08",
+      "name": "迁移补 8 张表的 user_id 列并重建复合唯一索引",
+      "deps": [
+        "T04"
+      ],
+      "wave": 0,
+      "read_files": [
+        "internal/migrations/web_migrations.go",
+        "backend/models/models.go"
+      ],
+      "write_files": [
+        "internal/migrations/web_migrations.go"
+      ]
+    },
+    {
+      "id": "T09",
+      "name": "路由越权收口至 admin 分组",
+      "deps": [
+        "T04"
+      ],
+      "wave": 0,
+      "read_files": [
+        "internal/webserver/server.go"
+      ],
+      "write_files": [
+        "internal/webserver/server.go"
+      ]
+    },
+    {
+      "id": "T10",
+      "name": "cron 任务 SSRF 拦截 + TaskType 白名单 + UserID 传递",
+      "deps": [
+        "T02"
+      ],
+      "wave": 0,
+      "read_files": [
+        "backend/agent/cron_task_api.go",
+        "backend/agent/agent_api.go",
+        "backend/security/ssrf.go"
+      ],
+      "write_files": [
+        "backend/agent/cron_task_api.go"
+      ]
+    },
+    {
+      "id": "T11",
+      "name": "频繁交易检查改走带用户过滤的 services 实现",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "internal/handlers/web_handler.go",
+        "backend/services/trading_service.go"
+      ],
+      "write_files": [
+        "internal/handlers/web_handler.go"
+      ]
+    },
+    {
+      "id": "T12",
+      "name": "AI 会话与 Agent 反馈写路径补归属",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/data/ai_assistant_api.go",
+        "backend/agent/agent_feedback_api.go",
+        "internal/handlers/web_handler.go",
+        "backend/models/models.go"
+      ],
+      "write_files": [
+        "backend/data/ai_assistant_api.go",
+        "backend/agent/agent_feedback_api.go",
+        "internal/handlers/web_handler.go",
+        "backend/models/models.go"
+      ]
+    },
+    {
+      "id": "T13",
+      "name": "Agent 侧复盘/盘前/画像不再读取全用户交易数据",
+      "deps": [
+        "T11"
+      ],
+      "wave": 0,
+      "read_files": [
+        "backend/agent/daily_review_api.go",
+        "backend/agent/morning_strategy_api.go",
+        "backend/agent/user_profile_learner.go",
+        "backend/services/trading_service.go",
+        "backend/data/stock_data_api.go"
+      ],
+      "write_files": [
+        "backend/agent/daily_review_api.go",
+        "backend/agent/morning_strategy_api.go",
+        "backend/agent/user_profile_learner.go"
+      ]
+    },
+    {
+      "id": "T14",
+      "name": "用户画像与报告归档按 userID 分目录",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/agent/agent.go",
+        "backend/agent/user_profile_learner.go",
+        "backend/agent/agent_context.go",
+        "backend/agent/agent_api.go"
+      ],
+      "write_files": [
+        "backend/agent/agent.go",
+        "backend/agent/user_profile_learner.go",
+        "backend/agent/agent_context.go",
+        "backend/agent/agent_api.go"
+      ]
+    },
+    {
+      "id": "T15",
+      "name": "前端登出吊销 token + 业务缓存按用户命名空间",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "frontend/src/components/layout/WebLayout.vue",
+        "frontend/src/utils/auth.js",
+        "frontend/src/services/api.js",
+        "frontend/src/services/wails-bridge.js"
+      ],
+      "write_files": [
+        "frontend/src/components/layout/WebLayout.vue",
+        "frontend/src/utils/auth.js",
+        "frontend/src/services/wails-bridge.js"
+      ]
+    },
+    {
+      "id": "T16",
+      "name": "前端设置页密钥改为「已配置」显示且保存不下发密钥",
+      "deps": [
+        "T07"
+      ],
+      "wave": 0,
+      "read_files": [
+        "frontend/src/views/settings.vue",
+        "frontend/src/components/settings.vue",
+        "frontend/src/services/wails-bridge.js"
+      ],
+      "write_files": [
+        "frontend/src/views/settings.vue",
+        "frontend/src/components/settings.vue",
+        "frontend/src/services/wails-bridge.js"
+      ]
+    },
+    {
+      "id": "T17",
+      "name": "admin 越权/提权防护 + 删除用户级联清理",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "internal/handlers/admin_handler.go",
+        "backend/models/user.go",
+        "internal/webserver/server.go"
+      ],
+      "write_files": [
+        "internal/handlers/admin_handler.go"
+      ]
+    },
+    {
+      "id": "T18",
+      "name": "广场代理路径穿越防护",
+      "deps": [
+        "T02"
+      ],
+      "wave": 0,
+      "read_files": [
+        "internal/handlers/plaza_handler.go"
+      ],
+      "write_files": [
+        "internal/handlers/plaza_handler.go"
+      ]
+    },
+    {
+      "id": "T20",
+      "name": "实现越权用例验证器 isolation-verify",
+      "deps": [
+        "T01"
+      ],
+      "wave": 0,
+      "read_files": [
+        "internal/webserver/server.go",
+        "internal/handlers/auth_handler.go",
+        ".devflow/013-user-isolation-audit-2026-11-05/audit-report.md"
+      ],
+      "write_files": [
+        "tools/isolation-verify/main.go"
+      ]
+    },
+    {
+      "id": "T21",
+      "name": "实现存量清洗命令 fix-user-isolation",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "backend/data/settings_api.go",
+        "backend/models/models.go",
+        "backend/db/db.go"
+      ],
+      "write_files": [
+        "tools/fix-user-isolation/main.go"
+      ]
+    },
+    {
+      "id": "T22",
+      "name": "白名单完整性守卫单元测试",
+      "deps": [
+        "T01"
+      ],
+      "wave": 0,
+      "read_files": [
+        "backend/data/settings_api.go",
+        "backend/data/user_filter.go"
+      ],
+      "write_files": [
+        "backend/data/user_filter_test.go"
+      ]
+    },
+    {
+      "id": "T23",
+      "name": "静态集合差检查脚本",
+      "deps": [],
+      "wave": 0,
+      "read_files": [
+        "internal/webserver/server.go",
+        "frontend/src/services/wails-bridge.js",
+        "internal/handlers"
+      ],
+      "write_files": [
+        "tools/isolation-verify/static_checks.sh"
+      ]
+    },
+    {
+      "id": "T24",
+      "name": "全量实机复现 + 回归 + 验收报告",
+      "deps": [
+        "T20",
+        "T21",
+        "T22",
+        "T23",
+        "T06",
+        "T07",
+        "T08",
+        "T09",
+        "T10",
+        "T11",
+        "T12",
+        "T13",
+        "T14",
+        "T15",
+        "T16",
+        "T17",
+        "T18"
+      ],
+      "wave": 0,
+      "read_files": [
+        ".devflow/014-user-isolation-fix-2026-11-05/01-analysis.md",
+        ".devflow/014-user-isolation-fix-2026-11-05/02-design.md"
+      ],
+      "write_files": [
+        ".devflow/014-user-isolation-fix-2026-11-05/05-test-report.md"
+      ]
+    }
+  ],
+  "waves": []
+}

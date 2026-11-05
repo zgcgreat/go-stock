@@ -59,16 +59,20 @@ func normalizeStockCode(stockCode string) string {
 }
 
 // addStockToGroupsByName 按名称查找/创建分组并关联股票（幂等）。返回成功处理的分组名称列表。
-func addStockToGroupsByName(normalizedCode, groupNames string) []string {
+// addStockToGroupsByName 按名称查找/创建分组并关联股票（幂等）。
+// 014 批次 T05：userID 贯穿整条链路，分组创建与归属写入都落到当前用户名下。
+func addStockToGroupsByName(normalizedCode, groupNames string, userID uint) []string {
 	return processNamesAssign(groupNames, func(name string) (int, error) {
-		return findOrCreateGroup(name)
+		return findOrCreateGroup(name, userID)
 	}, func(id int) bool {
-		return NewStockGroupApi(db.Dao).AddStockGroup(id, normalizedCode)
+		return NewStockGroupApi(db.Dao).AddStockGroup(id, normalizedCode, userID)
 	})
 }
 
 // addStockToConceptsByName 按名称查找/去重创建概念并关联股票（幂等）。返回成功处理的概念名称列表。
-func addStockToConceptsByName(normalizedCode, conceptNames string) []string {
+// addStockToConceptsByName 按名称查找/去重创建概念并关联股票（幂等）。
+// 014 批次 T05：userID 贯穿整条链路。
+func addStockToConceptsByName(normalizedCode, conceptNames string, userID uint) []string {
 	return processNamesAssign(conceptNames, func(name string) (int, error) {
 		return findOrCreateConcept(name)
 	}, func(id int) bool {
@@ -167,7 +171,7 @@ func handleCreateStockGroup(o *OpenAi, funcArguments string, ctx *ToolContext) e
 		finishWrite(ctx, funcArguments, "❌ 参数 groupName 不能为空。")
 		return nil
 	}
-	id, err := findOrCreateGroup(name)
+	id, err := findOrCreateGroup(name, ctx.UserID)
 	if err != nil || id <= 0 {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("❌ 创建分组失败：%s", name))
 		return nil
@@ -185,7 +189,7 @@ func handleUpdateStockGroup(o *OpenAi, funcArguments string, ctx *ToolContext) e
 		finishWrite(ctx, funcArguments, "❌ 参数 groupId 和 groupName 均不能为空。")
 		return nil
 	}
-	if NewStockGroupApi(db.Dao).UpdateGroup(int(id), name) {
+	if NewStockGroupApi(db.Dao).UpdateGroup(int(id), name, ctx.UserID) {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("✅ 已将分组 ID=%d 重命名为「%s」", id, name))
 	} else {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("⚠️ 重命名失败（可能 ID=%d 不存在）", id))
@@ -201,7 +205,7 @@ func handleDeleteStockGroup(o *OpenAi, funcArguments string, ctx *ToolContext) e
 		finishWrite(ctx, funcArguments, "❌ 参数 groupId 不能为空。")
 		return nil
 	}
-	if NewStockGroupApi(db.Dao).RemoveGroup(int(id)) {
+	if NewStockGroupApi(db.Dao).RemoveGroup(int(id), ctx.UserID) {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("✅ 已删除分组 ID=%d（其下归属已一并清除，股票未被取消关注）", id))
 	} else {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("⚠️ 删除分组失败（可能 ID=%d 不存在）", id))
@@ -223,7 +227,7 @@ func handleAddStockToGroup(o *OpenAi, funcArguments string, ctx *ToolContext) er
 		return nil
 	}
 	normalizedCode := normalizeStockCode(stockCode)
-	added := addStockToGroupsByName(normalizedCode, groupName)
+	added := addStockToGroupsByName(normalizedCode, groupName, ctx.UserID)
 	if len(added) > 0 {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("✅ 已将 %s 加入分组「%s」", stockCode, groupName))
 	} else {
@@ -251,7 +255,7 @@ func handleRemoveStockFromGroup(o *OpenAi, funcArguments string, ctx *ToolContex
 		return nil
 	}
 	normalizedCode := normalizeStockCode(stockCode)
-	if NewStockGroupApi(db.Dao).RemoveStockGroup(normalizedCode, groupName, gid) {
+	if NewStockGroupApi(db.Dao).RemoveStockGroup(normalizedCode, groupName, gid, ctx.UserID) {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("✅ 已将 %s 从分组「%s」移出", stockCode, groupName))
 	} else {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("⚠️ 移出失败：%s（可能不在该分组中）", stockCode))
@@ -272,7 +276,7 @@ func handleBatchMoveStocksToGroup(o *OpenAi, funcArguments string, ctx *ToolCont
 		finishWrite(ctx, funcArguments, "❌ 参数 stockCodes 不能为空。")
 		return nil
 	}
-	gid, err := findOrCreateGroup(groupName)
+	gid, err := findOrCreateGroup(groupName, ctx.UserID)
 	if err != nil || gid <= 0 {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("❌ 创建分组失败：%s", groupName))
 		return nil
@@ -284,7 +288,7 @@ func handleBatchMoveStocksToGroup(o *OpenAi, funcArguments string, ctx *ToolCont
 		if code == "" {
 			continue
 		}
-		if groupApi.AddStockGroup(gid, normalizeStockCode(code)) {
+		if groupApi.AddStockGroup(gid, normalizeStockCode(code), ctx.UserID) {
 			ok++
 		} else {
 			fail = append(fail, code)
@@ -396,7 +400,7 @@ func handleAddStockToConcept(o *OpenAi, funcArguments string, ctx *ToolContext) 
 		return nil
 	}
 	normalizedCode := normalizeStockCode(stockCode)
-	added := addStockToConceptsByName(normalizedCode, conceptName)
+	added := addStockToConceptsByName(normalizedCode, conceptName, ctx.UserID)
 	if len(added) > 0 {
 		finishWrite(ctx, funcArguments, fmt.Sprintf("✅ 已为 %s 打上概念「%s」", stockCode, conceptName))
 	} else {
@@ -548,7 +552,7 @@ func handleReorganizeStockGroups(o *OpenAi, funcArguments string, ctx *ToolConte
 			continue
 		}
 		normalizedCode := normalizeStockCode(rawCode)
-		gid, err := findOrCreateGroup(gName)
+		gid, err := findOrCreateGroup(gName, ctx.UserID)
 		if err != nil || gid <= 0 {
 			fail = append(fail, rawCode)
 			continue
@@ -557,11 +561,11 @@ func handleReorganizeStockGroups(o *OpenAi, funcArguments string, ctx *ToolConte
 		if clearExisting {
 			for _, oldGid := range stocksByCode[normalizedCode] {
 				if oldGid != gid {
-					groupApi.RemoveStockGroup(normalizedCode, gName, oldGid)
+					groupApi.RemoveStockGroup(normalizedCode, gName, oldGid, ctx.UserID)
 				}
 			}
 		}
-		if groupApi.AddStockGroup(gid, normalizedCode) {
+		if groupApi.AddStockGroup(gid, normalizedCode, ctx.UserID) {
 			ok++
 		} else {
 			fail = append(fail, rawCode)

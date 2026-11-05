@@ -38,7 +38,7 @@ func handleFollowStock(o *OpenAi, funcArguments string, ctx *ToolContext) error 
 	}
 
 	api := NewStockDataApi()
-	followResult := api.Follow(stockCode)
+	followResult := api.Follow(stockCode, ctx.UserID)
 
 	// 关注失败（非"已经关注了"）则中止
 	if followResult != "关注成功" && followResult != "已经关注了" {
@@ -68,7 +68,7 @@ func handleFollowStock(o *OpenAi, funcArguments string, ctx *ToolContext) error 
 	// 分组：按名查找/创建并关联（共享 helper）
 	groupNames := gjson.Get(funcArguments, "groupNames").String()
 	if strings.TrimSpace(groupNames) != "" {
-		addedGroups := addStockToGroupsByName(normalizedCode, groupNames)
+		addedGroups := addStockToGroupsByName(normalizedCode, groupNames, ctx.UserID)
 		if len(addedGroups) > 0 {
 			lines = append(lines, fmt.Sprintf("📂 加入分组：%s", strings.Join(addedGroups, "、")))
 		}
@@ -77,7 +77,7 @@ func handleFollowStock(o *OpenAi, funcArguments string, ctx *ToolContext) error 
 	// 概念：按名查找/去重创建并关联（共享 helper）
 	conceptNames := gjson.Get(funcArguments, "conceptNames").String()
 	if strings.TrimSpace(conceptNames) != "" {
-		addedConcepts := addStockToConceptsByName(normalizedCode, conceptNames)
+		addedConcepts := addStockToConceptsByName(normalizedCode, conceptNames, ctx.UserID)
 		if len(addedConcepts) > 0 {
 			lines = append(lines, fmt.Sprintf("🏷️ 加入概念：%s", strings.Join(addedConcepts, "、")))
 		}
@@ -87,7 +87,7 @@ func handleFollowStock(o *OpenAi, funcArguments string, ctx *ToolContext) error 
 	costPrice := gjson.Get(funcArguments, "costPrice").Float()
 	volume := gjson.Get(funcArguments, "volume").Int()
 	if costPrice > 0 || volume > 0 {
-		priceResult := api.SetCostPriceAndVolume(costPrice, volume, normalizedCode)
+		priceResult := api.SetCostPriceAndVolume(costPrice, volume, normalizedCode, ctx.UserID)
 		if priceResult == "设置成功" {
 			lines = append(lines, fmt.Sprintf("💵 成本价：%.2f，持仓：%d 股", costPrice, volume))
 		} else {
@@ -100,7 +100,7 @@ func handleFollowStock(o *OpenAi, funcArguments string, ctx *ToolContext) error 
 	takeProfitPrice := gjson.Get(funcArguments, "takeProfitPrice").Float()
 	stopLossPrice := gjson.Get(funcArguments, "stopLossPrice").Float()
 	if entryPrice > 0 || takeProfitPrice > 0 || stopLossPrice > 0 {
-		tpResult := api.SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, normalizedCode)
+		tpResult := api.SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, normalizedCode, ctx.UserID)
 		if tpResult == "设置成功" {
 			lines = append(lines, fmt.Sprintf("🎯 价位线：开仓 %.2f / 止盈 %.2f / 止损 %.2f", entryPrice, takeProfitPrice, stopLossPrice))
 		} else {
@@ -151,7 +151,7 @@ func splitNames(raw string) []string {
 }
 
 // findOrCreateGroup 按名查找分组（大小写无关），找不到则创建，返回分组 ID
-func findOrCreateGroup(name string) (int, error) {
+func findOrCreateGroup(name string, userID uint) (int, error) {
 	groupApi := NewStockGroupApi(db.Dao)
 	groups := groupApi.GetGroupList()
 	lower := strings.ToLower(name)
@@ -161,7 +161,7 @@ func findOrCreateGroup(name string) (int, error) {
 		}
 	}
 	// 创建新分组
-	if !groupApi.AddGroup(Group{Name: name, Sort: 1}) {
+	if !groupApi.AddGroup(Group{Name: name, Sort: 1}, userID) {
 		return 0, fmt.Errorf("创建分组失败：%s", name)
 	}
 	// 重新拉取获取 ID

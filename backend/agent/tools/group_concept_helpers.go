@@ -50,12 +50,13 @@ func findConceptByNameEino(name string) (int, bool) {
 }
 
 // findOrCreateGroupEino 查找分组，不存在则创建，返回分组 ID。
-func findOrCreateGroupEino(name string) (int, error) {
+// 014 批次 T05：分组有用户维度，userID 必须贯穿「查找/创建/归属写入」整条链路。
+func findOrCreateGroupEino(name string, userID uint) (int, error) {
 	if id, ok := findGroupByNameEino(name); ok {
 		return id, nil
 	}
 	groupApi := data.NewStockGroupApi(db.Dao)
-	if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}) {
+	if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}, userID) {
 		return 0, fmt.Errorf("创建分组失败：%s", name)
 	}
 	if id, ok := findGroupByNameEino(name); ok {
@@ -87,7 +88,7 @@ func splitNamesEino(raw string) []string {
 }
 
 // groupConceptAddStock 把股票加入分组或概念（kind="group"|"concept"），按名查找/创建，幂等。
-func groupConceptAddStock(args, kind string) (string, error) {
+func groupConceptAddStock(args, kind string, userID uint) (string, error) {
 	defer data.EmitStockDataChanged()
 	stockCode := strings.TrimSpace(gjson.Get(args, "stockCode").String())
 	var name string
@@ -104,11 +105,11 @@ func groupConceptAddStock(args, kind string) (string, error) {
 	}
 	normalized := normalizeStockCodeEino(stockCode)
 	if kind == "group" {
-		gid, err := findOrCreateGroupEino(name)
+		gid, err := findOrCreateGroupEino(name, userID)
 		if err != nil || gid <= 0 {
 			return fmt.Sprintf("❌ 创建分组失败：%s", name), nil
 		}
-		if data.NewStockGroupApi(db.Dao).AddStockGroup(gid, normalized) {
+		if data.NewStockGroupApi(db.Dao).AddStockGroup(gid, normalized, userID) {
 			return fmt.Sprintf("✅ 已将 %s 加入分组「%s」", stockCode, name), nil
 		}
 		return fmt.Sprintf("⚠️ 加入分组失败：%s", stockCode), nil
@@ -124,7 +125,7 @@ func groupConceptAddStock(args, kind string) (string, error) {
 }
 
 // groupConceptRemoveStock 把股票移出分组或概念（kind="group"|"concept"），按名查找（不创建）。
-func groupConceptRemoveStock(args, kind string) (string, error) {
+func groupConceptRemoveStock(args, kind string, userID uint) (string, error) {
 	defer data.EmitStockDataChanged()
 	stockCode := strings.TrimSpace(gjson.Get(args, "stockCode").String())
 	var name string
@@ -145,7 +146,7 @@ func groupConceptRemoveStock(args, kind string) (string, error) {
 		if !ok {
 			return fmt.Sprintf("❌ 分组「%s」不存在", name), nil
 		}
-		if data.NewStockGroupApi(db.Dao).RemoveStockGroup(normalized, name, gid) {
+		if data.NewStockGroupApi(db.Dao).RemoveStockGroup(normalized, name, gid, userID) {
 			return fmt.Sprintf("✅ 已将 %s 从分组「%s」移出", stockCode, name), nil
 		}
 		return fmt.Sprintf("⚠️ 移出失败：%s（可能不在该分组中）", stockCode), nil
@@ -161,7 +162,7 @@ func groupConceptRemoveStock(args, kind string) (string, error) {
 }
 
 // batchAddStocks 批量把多只股票加入同一分组或概念（kind="group"|"concept"）。
-func batchAddStocks(args, kind string) (string, error) {
+func batchAddStocks(args, kind string, userID uint) (string, error) {
 	defer data.EmitStockDataChanged()
 	var name string
 	if kind == "group" {
@@ -179,7 +180,7 @@ func batchAddStocks(args, kind string) (string, error) {
 	var entityID int
 	var err error
 	if kind == "group" {
-		entityID, err = findOrCreateGroupEino(name)
+		entityID, err = findOrCreateGroupEino(name, userID)
 	} else {
 		entityID, err = findOrCreateConceptEino(name)
 	}
@@ -194,7 +195,7 @@ func batchAddStocks(args, kind string) (string, error) {
 			if code == "" {
 				continue
 			}
-			if groupApi.AddStockGroup(entityID, normalizeStockCodeEino(code)) {
+			if groupApi.AddStockGroup(entityID, normalizeStockCodeEino(code), userID) {
 				ok++
 			} else {
 				fail = append(fail, code)

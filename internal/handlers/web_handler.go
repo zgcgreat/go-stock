@@ -22,6 +22,7 @@ import (
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
+	"go-stock/backend/security"
 	"go-stock/backend/services"
 	"go-stock/internal/middleware"
 )
@@ -754,47 +755,17 @@ func CheckFrequentTrading(c *gin.Context) {
 }
 
 // isSSRFBlockedHost 判断域名/IP 是否指向内网或保留地址（解析真实 IP 后校验，防 DNS 重绑定）。
+//
+// 014 批次 T02：实现已迁至 backend/security（供 backend/agent 的定时任务复用），
+// 此处保留同名薄包装，plaza_handler.go / web_handler.go 的既有调用点零改动。
 func isSSRFBlockedHost(host string) bool {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return true
-	}
-	ips, err := net.LookupIP(host)
-	if err != nil {
-		// 解析失败按可疑处理，拒绝请求
-		return true
-	}
-	for _, ip := range ips {
-		if isPrivateIP(ip) {
-			return true
-		}
-	}
-	return false
+	return security.IsSSRFBlockedHost(host)
 }
 
 // isPrivateIP 判断 IP 是否属于内网/保留/环回等不可公网访问的地址段。
+// 014 批次 T02：实现已迁至 backend/security，此处保留同名薄包装。
 func isPrivateIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	if ip4 := ip.To4(); ip4 != nil {
-		private := []net.IPNet{
-			{IP: net.IPv4(10, 0, 0, 0), Mask: net.CIDRMask(8, 32)},
-			{IP: net.IPv4(172, 16, 0, 0), Mask: net.CIDRMask(12, 32)},
-			{IP: net.IPv4(192, 168, 0, 0), Mask: net.CIDRMask(16, 32)},
-			{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)},  // CGNAT
-			{IP: net.IPv4(198, 18, 0, 0), Mask: net.CIDRMask(15, 32)},  // 基准网络
-			{IP: net.IPv4(169, 254, 0, 0), Mask: net.CIDRMask(16, 32)}, // 链路本地
-		}
-		for _, n := range private {
-			if n.Contains(ip4) {
-				return true
-			}
-		}
-		return false
-	}
-	// IPv6 唯一本地/站点本地
-	return ip.IsPrivate()
+	return security.IsPrivateIP(ip)
 }
 
 // FetchAiModels 获取AI模型列表

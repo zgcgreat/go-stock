@@ -10,7 +10,11 @@ import "time"
 // 或实盘（实盘密钥与真实资金），下单时的环境记入 Env 字段。
 // 成功与失败都落一条，便于复盘信号策略的实际成交效果。
 type SignalTradeRecord struct {
-	ID          uint      `json:"id" gorm:"primarykey"`
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端按登录用户注入。
+	// 014 批次 T04：此前该表完全没有用户维度，导致 DELETE /signals/trades 全表删、
+	// 查询侧也无法按人过滤。json:"-" 与 SignalRecord 保持一致，不外泄归属字段。
+	UserID      uint      `json:"-" gorm:"column:user_id;index"`
 	Code        string    `json:"code" gorm:"index;size:32"`   // 信号代码（如 bn:BTCUSDT）
 	InstId      string    `json:"instId" gorm:"size:32"`       // OKX 合约标识（如 BTC-USDT-SWAP）
 	InstType    string    `json:"instType" gorm:"size:8"`      // SWAP / SPOT

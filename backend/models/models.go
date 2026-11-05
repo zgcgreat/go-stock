@@ -344,16 +344,16 @@ type DailyOperationPlan struct {
 	ID              uint      `json:"id" gorm:"primarykey"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
-	UserID          uint      `json:"userId" gorm:"column:user_id;index"` // 用户隔离：0=桌面端不限制
-	PlanDate        string    `json:"planDate" gorm:"size:10;index"`    // 计划开始日期 YYYY-MM-DD
-	PlanEndDate     string    `json:"planEndDate" gorm:"size:10;index"` // 计划结束日期 YYYY-MM-DD，空表示仅当天
-	StockCode       string    `json:"stockCode" gorm:"size:20;index"`   // 股票代码
-	StockName       string    `json:"stockName" gorm:"size:50"`         // 股票名称
-	OverallJudgment string    `json:"overallJudgment" gorm:"type:text"` // 总体判断
-	Scenarios       string    `json:"scenarios" gorm:"type:text"`       // 情景方案 JSON 数组
-	Discipline      string    `json:"discipline" gorm:"type:text"`      // 操作纪律 JSON 数组
-	Summary         string    `json:"summary" gorm:"type:text"`         // 一句话总结
-	RiskWarning     string    `json:"riskWarning" gorm:"type:text"`     // 风险提示
+	UserID          uint      `json:"userId" gorm:"column:user_id;index"`    // 用户隔离：0=桌面端不限制
+	PlanDate        string    `json:"planDate" gorm:"size:10;index"`         // 计划开始日期 YYYY-MM-DD
+	PlanEndDate     string    `json:"planEndDate" gorm:"size:10;index"`      // 计划结束日期 YYYY-MM-DD，空表示仅当天
+	StockCode       string    `json:"stockCode" gorm:"size:20;index"`        // 股票代码
+	StockName       string    `json:"stockName" gorm:"size:50"`              // 股票名称
+	OverallJudgment string    `json:"overallJudgment" gorm:"type:text"`      // 总体判断
+	Scenarios       string    `json:"scenarios" gorm:"type:text"`            // 情景方案 JSON 数组
+	Discipline      string    `json:"discipline" gorm:"type:text"`           // 操作纪律 JSON 数组
+	Summary         string    `json:"summary" gorm:"type:text"`              // 一句话总结
+	RiskWarning     string    `json:"riskWarning" gorm:"type:text"`          // 风险提示
 	Status          string    `json:"status" gorm:"size:20;default:pending"` // pending/executing/completed/expired
 	Remarks         string    `json:"remarks" gorm:"type:text"`              // 备注
 	EnableAlert     bool      `json:"enableAlert" gorm:"default:false"`      // 是否开启盘中预警监控
@@ -1738,12 +1738,12 @@ type CronTaskPageData struct {
 // AiAssistantSession 悬浮 AI 助手会话表，保存最近一次对话
 type AiAssistantSession struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
-	UserID    uint      `json:"userId" gorm:"index"`             // 用户隔离字段，0表示桌面端（不限制）
+	UserID    uint      `json:"userId" gorm:"index"`            // 用户隔离字段，0表示桌面端（不限制）
 	SessionId string    `json:"sessionId" gorm:"index;size:64"` // 会话ID，时间戳格式
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
-	Title     string    `json:"title" gorm:"size:128"` // 用户自定义标题；为空时前端/列表接口回退为正文派生标题
-	Pinned    bool      `json:"pinned"`                // 置顶标记：置顶会话在列表中排在最前
+	Title     string    `json:"title" gorm:"size:128"`     // 用户自定义标题；为空时前端/列表接口回退为正文派生标题
+	Pinned    bool      `json:"pinned"`                    // 置顶标记：置顶会话在列表中排在最前
 	Messages  string    `json:"messages" gorm:"type:text"` // JSON 数组，每项 { role, content, reasoning, time, modelName }
 }
 
@@ -1853,7 +1853,9 @@ func (MarketStatistic) TableName() string {
 }
 
 type MCPServer struct {
-	ID          uint      `json:"id" gorm:"primarykey"`
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID      uint      `json:"userId" gorm:"column:user_id;index"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Name        string    `json:"name" gorm:"size:255;not null"`
@@ -1908,7 +1910,9 @@ func (MCPServerTool) TableName() string {
 }
 
 type Skill struct {
-	ID              uint      `json:"id" gorm:"primarykey"`
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID          uint      `json:"userId" gorm:"column:user_id;index"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	Name            string    `json:"name" gorm:"size:255;not null"`
@@ -1940,7 +1944,9 @@ type SkillPageResp struct {
 }
 
 type CustomStrategy struct {
-	ID          uint      `json:"id" gorm:"primarykey"`
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID      uint      `json:"userId" gorm:"column:user_id;index"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Name        string    `json:"name" gorm:"size:255;not null"`
@@ -2077,8 +2083,8 @@ type PlazaSkillQuery struct {
 // BKFundFlow 板块资金流向数据
 type BKFundFlow struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
-	Code      string    `json:"code" gorm:"size:20;index:idx_bk_code_time"`         // 板块代码 BK0475
-	Name      string    `json:"name" gorm:"size:50"`                                // 板块名称
+	Code      string    `json:"code" gorm:"size:20;index:idx_bk_code_time"`           // 板块代码 BK0475
+	Name      string    `json:"name" gorm:"size:50"`                                  // 板块名称
 	NetInflow int64     `json:"netInflow"`                                            // 主力净流入金额（元）
 	SnapTime  string    `json:"snapTime" gorm:"size:19;index:idx_bk_code_time;index"` // 快照时间 YYYY-MM-DD HH:MM:SS
 	CreatedAt time.Time `json:"createdAt" gorm:"autoCreateTime"`
@@ -2097,9 +2103,9 @@ type BKFundFlowPoint struct {
 // ConceptFundFlow 概念资金流向数据
 type ConceptFundFlow struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
-	Code      string    `json:"code" gorm:"size:20;index:idx_concept_code_time"`         // 概念代码
-	Name      string    `json:"name" gorm:"size:50"`                                     // 概念名称
-	NetInflow int64     `json:"netInflow"`                                                // 主力净流入金额（元）
+	Code      string    `json:"code" gorm:"size:20;index:idx_concept_code_time"`           // 概念代码
+	Name      string    `json:"name" gorm:"size:50"`                                       // 概念名称
+	NetInflow int64     `json:"netInflow"`                                                 // 主力净流入金额（元）
 	SnapTime  string    `json:"snapTime" gorm:"size:19;index:idx_concept_code_time;index"` // 快照时间 YYYY-MM-DD HH:MM:SS
 	CreatedAt time.Time `json:"createdAt" gorm:"autoCreateTime"`
 }
@@ -2134,10 +2140,15 @@ type BKConstituentStock struct {
 
 // DailyReview 每日复盘报告（AI 收盘后生成）
 type DailyReview struct {
-	ID           uint       `json:"id" gorm:"primarykey"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	ReviewDate   string     `json:"reviewDate" gorm:"size:10;uniqueIndex"` // 报告日期 YYYY-MM-DD，一天一条（重新生成覆盖）
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID    uint      `json:"userId" gorm:"column:user_id;index;uniqueIndex:idx_daily_review_unique"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// ReviewDate 报告日期 YYYY-MM-DD，一天一条（重新生成覆盖）。
+	// 014 批次 T04：唯一索引由单列改为 (user_id, review_date) 复合——原先单列唯一会让
+	// 不同用户的同日复盘互相覆盖。旧单列索引需由迁移层 DROP（internal/migrations/web_migrations.go）。
+	ReviewDate   string     `json:"reviewDate" gorm:"size:10;uniqueIndex:idx_daily_review_unique"`
 	Status       string     `json:"status" gorm:"size:20;default:pending"` // pending/generating/success/failed
 	Summary      string     `json:"summary" gorm:"size:500"`               // 摘要（列表展示用）
 	Content      string     `json:"content" gorm:"type:text"`              // 复盘报告 Markdown 正文
@@ -2163,16 +2174,20 @@ type DailyReviewPageData struct {
 
 // MorningStrategy 盘前策略（AI 盘前生成）
 type MorningStrategy struct {
-	ID           uint       `json:"id" gorm:"primarykey"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	StrategyDate string     `json:"strategyDate" gorm:"size:10;uniqueIndex"` // 策略日期 YYYY-MM-DD，一天一条（重新生成覆盖）
-	Status       string     `json:"status" gorm:"size:20;default:pending"`   // pending/generating/success/failed
-	Summary      string     `json:"summary" gorm:"size:500"`                 // 摘要（列表展示用）
-	Content      string     `json:"content" gorm:"type:text"`                // 策略 Markdown 正文
-	AiConfigId   int        `json:"aiConfigId"`                              // 生成所用 AI 配置
-	SysPromptId  int        `json:"sysPromptId"`                             // 系统提示词 ID（0=内置默认）
-	TriggerType  string     `json:"triggerType" gorm:"size:20"`              // cron/manual
+	ID uint `json:"id" gorm:"primarykey"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID    uint      `json:"userId" gorm:"column:user_id;index;uniqueIndex:idx_morning_strategy_unique"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// StrategyDate 策略日期 YYYY-MM-DD，一天一条（重新生成覆盖）。
+	// 014 批次 T04：唯一索引由单列改为 (user_id, strategy_date) 复合，旧单列索引由迁移层 DROP。
+	StrategyDate string     `json:"strategyDate" gorm:"size:10;uniqueIndex:idx_morning_strategy_unique"`
+	Status       string     `json:"status" gorm:"size:20;default:pending"` // pending/generating/success/failed
+	Summary      string     `json:"summary" gorm:"size:500"`               // 摘要（列表展示用）
+	Content      string     `json:"content" gorm:"type:text"`              // 策略 Markdown 正文
+	AiConfigId   int        `json:"aiConfigId"`                            // 生成所用 AI 配置
+	SysPromptId  int        `json:"sysPromptId"`                           // 系统提示词 ID（0=内置默认）
+	TriggerType  string     `json:"triggerType" gorm:"size:20"`            // cron/manual
 	ErrorMessage string     `json:"errorMessage" gorm:"size:1000"`
 	GeneratedAt  *time.Time `json:"generatedAt"`
 	DurationMs   int64      `json:"durationMs"` // 生成耗时（毫秒）
@@ -2192,7 +2207,9 @@ type MorningStrategyPageData struct {
 
 // PromptBacktestTask 提示词模板主动回测任务（阶段二：批量重放历史交易日对比模板）
 type PromptBacktestTask struct {
-	ID               uint      `json:"id" gorm:"primarykey;autoIncrement"`
+	ID uint `json:"id" gorm:"primarykey;autoIncrement"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID           uint      `json:"userId" gorm:"column:user_id;index"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 	Name             string    `json:"name" gorm:"size:200"`                        // 任务名
@@ -2219,7 +2236,9 @@ func (PromptBacktestTask) TableName() string {
 
 // PromptBacktestPick 提示词模板回测选股记录（AI 每次调用解析出的选股 + 后 N 日实际收益）
 type PromptBacktestPick struct {
-	ID             uint      `json:"id" gorm:"primarykey;autoIncrement"`
+	ID uint `json:"id" gorm:"primarykey;autoIncrement"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID         uint      `json:"userId" gorm:"column:user_id;index"`
 	CreatedAt      time.Time `json:"createdAt"`
 	TaskId         uint      `json:"taskId" gorm:"index"`
 	TemplateId     int       `json:"templateId" gorm:"index"`
@@ -2240,6 +2259,7 @@ type PromptBacktestPick struct {
 func (PromptBacktestPick) TableName() string {
 	return "prompt_backtest_picks"
 }
+
 // ConceptDetailInfo 同花顺概念详情页解析结果
 type ConceptDetailInfo struct {
 	ConceptCode string         `json:"conceptCode"`

@@ -35,11 +35,11 @@ func NewFundApi() *FundApi {
 
 type FollowedFund struct {
 	gorm.Model
-	UserID     uint   `json:"userId" gorm:"index"`
-	Code       string `json:"code" gorm:"index"`
-	Name       string `json:"name"`
-	FundCode   string `json:"fundCode"`
-	FundName   string `json:"fundName"`
+	UserID   uint   `json:"userId" gorm:"index"`
+	Code     string `json:"code" gorm:"index"`
+	Name     string `json:"name"`
+	FundCode string `json:"fundCode"`
+	FundName string `json:"fundName"`
 
 	NetUnitValue     *float64 `json:"netUnitValue"`
 	NetUnitValueDate string   `json:"netUnitValueDate"`
@@ -917,7 +917,9 @@ func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) 
 	}
 }
 
-func (f *FundApi) FollowFund(fundCode string) string {
+// FollowFund 关注基金。
+// 014 批次 T05：UserID 由服务端注入；查重条件带 user_id。
+func (f *FundApi) FollowFund(fundCode string, userID uint) string {
 	var fund FundBasic
 	db.Dao.Where("code=?", fundCode).First(&fund)
 	if fund.Code == "" || fund.Company == "" {
@@ -931,21 +933,30 @@ func (f *FundApi) FollowFund(fundCode string) string {
 		}
 	}
 	follow := &FollowedFund{
-		Code: fundCode,
-		Name: fund.Name,
+		UserID: userID,
+		Code:   fundCode,
+		Name:   fund.Name,
 	}
-	err := db.Dao.Model(follow).Where("code = ?", fundCode).FirstOrCreate(follow, "code", fund.Code).Error
+	// 先按用户查重（限本用户），查不到再创建
+	var existingFollow FollowedFund
+	lookup := ApplyUserFilter(db.Dao.Model(&FollowedFund{}).Where("code = ?", fundCode), userID).First(&existingFollow)
+	if lookup.Error == nil {
+		return "关注成功"
+	}
+	err := db.Dao.Create(follow).Error
 	if err != nil {
 		return "关注失败"
 	}
 	return "关注成功"
 }
 
-func (f *FundApi) UnFollowFund(fundCode string) string {
+// UnFollowFund 取消关注基金。
+// 014 批次 T05：删除条件按用户隔离。
+func (f *FundApi) UnFollowFund(fundCode string, userID uint) string {
 	var fund FollowedFund
-	db.Dao.Where("code=?", fundCode).First(&fund)
+	ApplyUserFilter(db.Dao.Model(&FollowedFund{}).Where("code=?", fundCode), userID).First(&fund)
 	if fund.Code != "" {
-		err := db.Dao.Model(&fund).Delete(&fund).Error
+		err := ApplyUserFilter(db.Dao.Model(&FollowedFund{}).Where("id = ?", fund.ID), userID).Delete(&fund).Error
 		if err != nil {
 			return "取消关注失败"
 		}

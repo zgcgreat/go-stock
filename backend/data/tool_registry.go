@@ -19,6 +19,11 @@ type ToolContext struct {
 	Model                string
 	Source               string
 	SystemPrompt         string
+	// UserID 用户隔离：当前发起工具调用的登录用户（Web 端 >0；桌面端 0）。
+	// 014 批次 T05：工具写路径（关注/分组/提示词/价位线）必须按此用户落库，
+	// 否则 Agent 在 Web 端代用户操作时会写进全局（user_id=0）数据。
+	// 由调用方在装配 ToolContext 时注入；本批次先打通管道，T13 负责在 Agent 入口处填充真实值。
+	UserID uint
 }
 
 // ToolHandler 统一的工具处理函数签名

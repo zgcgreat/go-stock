@@ -83,11 +83,18 @@ func (t PromptTemplateApi) GetPromptTemplateList(query *models.PromptTemplateQue
 	}, nil
 }
 
-func (t PromptTemplateApi) AddPrompt(template models.PromptTemplate) string {
+// AddPrompt 新增 / 更新提示词模板。
+//
+// 014 批次 T05（D6 签名强制形态 + 归属校验）：
+//   - userID 由调用方显式传入，落库时一律以它为准（忽略请求体里的 UserID）；
+//   - 更新既有模板前先校验归属，非本用户的模板一律拒绝，杜绝越权改写。
+func (t PromptTemplateApi) AddPrompt(template models.PromptTemplate, userID uint) string {
 	var tmp models.PromptTemplate
-	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", template.ID).First(&tmp)
-	if tmp.ID == 0 {
+	lookup := db.Dao.Model(&models.PromptTemplate{}).Where("id=?", template.ID).First(&tmp)
+	if lookup.Error != nil {
+		// 记录不存在 → 新建（UserID 由服务端注入）
 		err := db.Dao.Model(&models.PromptTemplate{}).Create(&models.PromptTemplate{
+			UserID:  userID,
 			Content: template.Content,
 			Name:    template.Name,
 			Type:    template.Type,
@@ -99,6 +106,10 @@ func (t PromptTemplateApi) AddPrompt(template models.PromptTemplate) string {
 			return "添加成功"
 		}
 	} else {
+		// 归属校验：模板存在但不属于当前用户 → 拒绝
+		if userID > 0 && tmp.UserID != userID {
+			return "无权修改该模板"
+		}
 		// 版本号：内容变更才自增（存量记录 Version 可能为 0，视为 1 起算）。
 		// 用 map 更新以避免 gorm 忽略零值（struct updates 会跳过空串/0）。
 		version := tmp.Version
@@ -116,7 +127,7 @@ func (t PromptTemplateApi) AddPrompt(template models.PromptTemplate) string {
 		if template.Type != "" {
 			updates["type"] = template.Type
 		}
-		err := db.Dao.Model(&models.PromptTemplate{}).Where("id=?", template.ID).Updates(updates).Error
+		err := ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}).Where("id=?", template.ID), userID).Updates(updates).Error
 		if err != nil {
 			return "更新失败"
 		} else {
@@ -125,11 +136,17 @@ func (t PromptTemplateApi) AddPrompt(template models.PromptTemplate) string {
 	}
 }
 
-func (t PromptTemplateApi) DelPrompt(Id uint) string {
+// DelPrompt 删除提示词模板。
+// 014 批次 T05：删除前校验归属，非本用户的模板一律拒绝。
+func (t PromptTemplateApi) DelPrompt(Id uint, userID uint) string {
 	template := &models.PromptTemplate{}
 	db.Dao.Model(template).Where("id=?", Id).Find(template)
 	if template.ID > 0 {
-		err := db.Dao.Model(template).Delete(template).Error
+		// 归属校验：模板存在但不属于当前用户 → 拒绝删除
+		if userID > 0 && template.UserID != userID {
+			return "无权删除该模板"
+		}
+		err := ApplyUserFilter(db.Dao.Model(template).Where("id=?", Id), userID).Delete(template).Error
 		if err != nil {
 			return "删除失败"
 		} else {

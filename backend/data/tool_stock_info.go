@@ -589,7 +589,7 @@ func handleSetTradingPrice(o *OpenAi, funcArguments string, ctx *ToolContext) er
 	stopLossPrice := gjson.Get(funcArguments, "stopLossPrice").Float()
 	costPrice := gjson.Get(funcArguments, "costPrice").Float()
 
-	result := NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode)
+	result := NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode, ctx.UserID)
 
 	var content string
 	if result == "设置成功" {

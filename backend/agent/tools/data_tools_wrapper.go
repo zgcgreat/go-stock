@@ -60,6 +60,10 @@ func normalizeStockCodeForVector(code string) string {
 // AgentMeta 封装一次 Agent 会话的元信息，用于在工具调用时注入实际使用的模型名与提示词。
 // 通过 context.WithValue 传递，由 agent 层在 ChatWithContext 中注入，工具 InvokableRun 中提取。
 type AgentMeta struct {
+	// UserID 用户隔离：当前发起本次 Agent 会话的登录用户（Web 端 >0；桌面端 0）。
+	// 014 批次 T05/T13：Agent 代用户执行写操作（关注/分组/提示词/价位线）时，
+	// 必须按此用户落库，否则会写进全局（user_id=0）数据，造成跨用户污染。
+	UserID       uint
 	ModelName    string
 	ConfigName   string // 用户自定义 AI 配置名（如"四维共振策略"），与真实模型名分开统计
 	SystemPrompt string
@@ -119,6 +123,8 @@ type DataToolWrapper struct {
 	description string
 	params      map[string]*schema.ParameterInfo
 	handler     func(args string) (string, error)
+	// handlerCtx 上下文感知的实现；非空时优先于 handler（014 批次 T05/T13）
+	handlerCtx func(ctx context.Context, args string) (string, error)
 
 	// ToolInfo 构建一次后复用：ParamsOneOf 由固定 params 派生，内容不变；
 	// 每个问题 FilterToolsByGroups/estimateToolsTokens/eino 组链都会调 Info，
@@ -134,6 +140,31 @@ func NewDataToolWrapper(name, description string, params map[string]*schema.Para
 		params:      params,
 		handler:     handler,
 	}
+}
+
+// NewDataToolWrapperWithCtx 构造**能感知请求上下文**的数据工具。
+//
+// 014 批次 T05/T13：工具实现是进程级单例（buildStaticTools 里的 staticToolsOnce），
+// 无法在构造期捕获 userID；而工具执行期能拿到 context.Context，
+// 因此需要写用户维度的工具改用这个构造器，从 ctx 里取 AgentMeta.UserID。
+func NewDataToolWrapperWithCtx(name, description string, params map[string]*schema.ParameterInfo, handler func(ctx context.Context, args string) (string, error)) *DataToolWrapper {
+	return &DataToolWrapper{
+		name:        name,
+		description: description,
+		params:      params,
+		handlerCtx:  handler,
+	}
+}
+
+// agentUserID 从 context 中取当前登录用户 ID（Web 端 >0；桌面端 0）。
+func agentUserID(ctx context.Context) uint {
+	if ctx == nil {
+		return 0
+	}
+	if meta, ok := AgentMetaFromCtx(ctx); ok {
+		return meta.UserID
+	}
+	return 0
 }
 
 func (t *DataToolWrapper) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -165,7 +196,13 @@ func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON stri
 		logger.SugaredLogger.Infof("Tool %s cache hit, args=%s", t.name, argumentsInJSON)
 		return cached, nil
 	}
-	result, err := t.handler(argumentsInJSON)
+	var result string
+	var err error
+	if t.handlerCtx != nil {
+		result, err = t.handlerCtx(ctx, argumentsInJSON)
+	} else {
+		result, err = t.handler(argumentsInJSON)
+	}
 	if err == nil {
 		setCachedToolResult(t.name, argumentsInJSON, result)
 	}
@@ -1843,7 +1880,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"SetTradingPrice",
 		"设置股票的预警价位线（开仓价、止盈价、止损价），用于设置股票的买入价格和风险控制参数",
 		map[string]*schema.ParameterInfo{
@@ -1873,13 +1910,13 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			stockCode := gjson.Get(args, "stockCode").String()
 			entryPrice := gjson.Get(args, "entryPrice").Float()
 			takeProfitPrice := gjson.Get(args, "takeProfitPrice").Float()
 			stopLossPrice := gjson.Get(args, "stopLossPrice").Float()
 			costPrice := gjson.Get(args, "costPrice").Float()
-			result := data.NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode)
+			result := data.NewStockDataApi().SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, stockCode, agentUserID(ctx))
 			if result == "设置成功" {
 				return fmt.Sprintf("✅ 价位线设置成功！\n\n📈 %s\n💰 开仓价：%.2f\n🎯 止盈价：%.2f\n🛑 止损价：%.2f\n💵 成本价：%.2f", stockCode, entryPrice, takeProfitPrice, stopLossPrice, costPrice), nil
 			}
@@ -6033,7 +6070,7 @@ func GetAllDataTools() []tool.BaseTool {
 	// === 自选关注管理 ===
 	// FollowStock - 关注（新增自选）一只股票，并可同时设置分组、概念标签、成本价、持仓量、止盈止损价位等。
 	// 这是把股票加入自选关注列表的唯一入口；AddStockToGroup/AddStockToConcept 仅建立分组/概念关联，不会关注股票。
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"FollowStock",
 		"关注（新增自选）一只股票，并可同时设置其附加信息：分组、概念标签、成本价、持仓量、止盈止损价位等。"+
 			"分组/概念不存在时自动创建，概念名称忽略大小写去重；美股代码 us 前缀会被自动归一化。"+
@@ -6074,14 +6111,14 @@ func GetAllDataTools() []tool.BaseTool {
 				Desc: "可选，止损价（价位线），大于 0 生效。",
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			defer data.EmitStockDataChanged()
 			stockCode := strings.TrimSpace(gjson.Get(args, "stockCode").String())
 			if stockCode == "" {
 				return "❌ 参数 stockCode 不能为空。", nil
 			}
 			api := data.NewStockDataApi()
-			followResult := api.Follow(stockCode)
+			followResult := api.Follow(stockCode, agentUserID(ctx))
 			// 关注失败（非"已经关注了"）则中止
 			if followResult != "关注成功" && followResult != "已经关注了" {
 				return fmt.Sprintf("❌ 关注失败：%s", followResult), nil
@@ -6104,11 +6141,11 @@ func GetAllDataTools() []tool.BaseTool {
 					if name == "" {
 						continue
 					}
-					gid, err := findOrCreateGroupEino(name)
+					gid, err := findOrCreateGroupEino(name, agentUserID(ctx))
 					if err != nil || gid <= 0 {
 						continue
 					}
-					if groupApi.AddStockGroup(gid, normalized) {
+					if groupApi.AddStockGroup(gid, normalized, agentUserID(ctx)) {
 						added = append(added, name)
 					}
 				}
@@ -6142,7 +6179,7 @@ func GetAllDataTools() []tool.BaseTool {
 			costPrice := gjson.Get(args, "costPrice").Float()
 			volume := gjson.Get(args, "volume").Int()
 			if costPrice > 0 || volume > 0 {
-				priceResult := api.SetCostPriceAndVolume(costPrice, volume, normalized)
+				priceResult := api.SetCostPriceAndVolume(costPrice, volume, normalized, agentUserID(ctx))
 				if priceResult == "设置成功" {
 					lines = append(lines, fmt.Sprintf("💵 成本价：%.2f，持仓：%d 股", costPrice, volume))
 				} else {
@@ -6154,7 +6191,7 @@ func GetAllDataTools() []tool.BaseTool {
 			takeProfitPrice := gjson.Get(args, "takeProfitPrice").Float()
 			stopLossPrice := gjson.Get(args, "stopLossPrice").Float()
 			if entryPrice > 0 || takeProfitPrice > 0 || stopLossPrice > 0 {
-				tpResult := api.SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, normalized)
+				tpResult := api.SetTradingPrice(entryPrice, takeProfitPrice, stopLossPrice, costPrice, normalized, agentUserID(ctx))
 				if tpResult == "设置成功" {
 					lines = append(lines, fmt.Sprintf("🎯 价位线：开仓 %.2f / 止盈 %.2f / 止损 %.2f", entryPrice, takeProfitPrice, stopLossPrice))
 				} else {
@@ -6203,13 +6240,13 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 	// 2. CreateStockGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"CreateStockGroup",
 		"创建股票分组（按名称查找/创建，已存在则幂等返回）。返回分组ID。",
 		map[string]*schema.ParameterInfo{
 			"groupName": {Type: "string", Desc: "分组名称", Required: true},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			defer data.EmitStockDataChanged()
 			name := strings.TrimSpace(gjson.Get(args, "groupName").String())
 			if name == "" {
@@ -6222,7 +6259,7 @@ func GetAllDataTools() []tool.BaseTool {
 					return fmt.Sprintf("✅ 分组「%s」已就绪（ID: %d）", name, g.ID), nil
 				}
 			}
-			if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}) {
+			if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}, agentUserID(ctx)) {
 				return fmt.Sprintf("❌ 创建分组失败：%s", name), nil
 			}
 			for _, g := range groupApi.GetGroupList() {
@@ -6234,79 +6271,79 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 	// 3. UpdateStockGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"UpdateStockGroup",
 		"重命名股票分组。需先获取分组ID（可用 GetStockGroups 查询）。",
 		map[string]*schema.ParameterInfo{
 			"groupId":   {Type: "integer", Desc: "分组ID", Required: true},
 			"groupName": {Type: "string", Desc: "新的分组名称", Required: true},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			defer data.EmitStockDataChanged()
 			id := gjson.Get(args, "groupId").Int()
 			name := strings.TrimSpace(gjson.Get(args, "groupName").String())
 			if id <= 0 || name == "" {
 				return "❌ 参数 groupId 和 groupName 均不能为空。", nil
 			}
-			if data.NewStockGroupApi(db.Dao).UpdateGroup(int(id), name) {
+			if data.NewStockGroupApi(db.Dao).UpdateGroup(int(id), name, agentUserID(ctx)) {
 				return fmt.Sprintf("✅ 已将分组 ID=%d 重命名为「%s」", id, name), nil
 			}
 			return fmt.Sprintf("⚠️ 重命名失败（可能 ID=%d 不存在）", id), nil
 		},
 	))
 	// 4. DeleteStockGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"DeleteStockGroup",
 		"删除股票分组，级联删除该分组下的股票归属关系（不会取消关注股票本身）。",
 		map[string]*schema.ParameterInfo{
 			"groupId": {Type: "integer", Desc: "分组ID", Required: true},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			defer data.EmitStockDataChanged()
 			id := gjson.Get(args, "groupId").Int()
 			if id <= 0 {
 				return "❌ 参数 groupId 不能为空。", nil
 			}
-			if data.NewStockGroupApi(db.Dao).RemoveGroup(int(id)) {
+			if data.NewStockGroupApi(db.Dao).RemoveGroup(int(id), agentUserID(ctx)) {
 				return fmt.Sprintf("✅ 已删除分组 ID=%d（其下归属已一并清除，股票未被取消关注）", id), nil
 			}
 			return fmt.Sprintf("⚠️ 删除分组失败（可能 ID=%d 不存在）", id), nil
 		},
 	))
 	// 5. AddStockToGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"AddStockToGroup",
 		"将一只股票加入指定分组（按分组名查找/创建，幂等）。仅建立归属关系，不会触发关注动作。美股代码 us 前缀会被自动归一化。",
 		map[string]*schema.ParameterInfo{
 			"stockCode": {Type: "string", Desc: "股票代码，如 000001.SZ、sh600519、00700.HK、usaapl。", Required: true},
 			"groupName": {Type: "string", Desc: "分组名称，不存在则自动创建。", Required: true},
 		},
-		func(args string) (string, error) {
-			return groupConceptAddStock(args, "group")
+		func(ctx context.Context, args string) (string, error) {
+			return groupConceptAddStock(args, "group", agentUserID(ctx))
 		},
 	))
 	// 6. RemoveStockFromGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"RemoveStockFromGroup",
 		"将一只股票从指定分组中移出（仅解除归属，不会取消关注）。",
 		map[string]*schema.ParameterInfo{
 			"stockCode": {Type: "string", Desc: "股票代码", Required: true},
 			"groupName": {Type: "string", Desc: "分组名称", Required: true},
 		},
-		func(args string) (string, error) {
-			return groupConceptRemoveStock(args, "group")
+		func(ctx context.Context, args string) (string, error) {
+			return groupConceptRemoveStock(args, "group", agentUserID(ctx))
 		},
 	))
 	// 7. BatchMoveStocksToGroup
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"BatchMoveStocksToGroup",
 		"批量将多只股票加入同一分组（按分组名查找/创建，幂等）。美股代码 us 前缀自动归一化。",
 		map[string]*schema.ParameterInfo{
 			"stockCodes": {Type: "array", Desc: "股票代码列表", Required: true},
 			"groupName":  {Type: "string", Desc: "分组名称，不存在则自动创建", Required: true},
 		},
-		func(args string) (string, error) {
-			return batchAddStocks(args, "group")
+		func(ctx context.Context, args string) (string, error) {
+			return batchAddStocks(args, "group", agentUserID(ctx))
 		},
 	))
 	// 8. GetStockConcepts
@@ -6409,39 +6446,39 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 	// 12. AddStockToConcept
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"AddStockToConcept",
 		"为一只股票打上概念标签（按概念名查找/去重创建，幂等）。不会触发关注动作。美股代码 us 前缀会被自动归一化。",
 		map[string]*schema.ParameterInfo{
 			"stockCode":   {Type: "string", Desc: "股票代码", Required: true},
 			"conceptName": {Type: "string", Desc: "概念名称，不存在则自动去重创建", Required: true},
 		},
-		func(args string) (string, error) {
-			return groupConceptAddStock(args, "concept")
+		func(ctx context.Context, args string) (string, error) {
+			return groupConceptAddStock(args, "concept", agentUserID(ctx))
 		},
 	))
 	// 13. RemoveStockFromConcept
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"RemoveStockFromConcept",
 		"移除一只股票的概念标签。",
 		map[string]*schema.ParameterInfo{
 			"stockCode":   {Type: "string", Desc: "股票代码", Required: true},
 			"conceptName": {Type: "string", Desc: "概念名称", Required: true},
 		},
-		func(args string) (string, error) {
-			return groupConceptRemoveStock(args, "concept")
+		func(ctx context.Context, args string) (string, error) {
+			return groupConceptRemoveStock(args, "concept", agentUserID(ctx))
 		},
 	))
 	// 14. BatchAddStocksToConcept
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"BatchAddStocksToConcept",
 		"批量为多只股票打上同一概念标签（按概念名查找/去重创建，幂等）。",
 		map[string]*schema.ParameterInfo{
 			"stockCodes":  {Type: "array", Desc: "股票代码列表", Required: true},
 			"conceptName": {Type: "string", Desc: "概念名称，不存在则自动去重创建", Required: true},
 		},
-		func(args string) (string, error) {
-			return batchAddStocks(args, "concept")
+		func(ctx context.Context, args string) (string, error) {
+			return batchAddStocks(args, "concept", agentUserID(ctx))
 		},
 	))
 	// 15. MergeStockConcepts
@@ -6498,14 +6535,14 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 	// 16. ReorganizeStockGroups
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"ReorganizeStockGroups",
 		"批量重新整理多只股票的分组归属（一次操作多只股票、多个分组）。可选先清除各股票的现有分组归属再加入新分组。assignments 每项为 {stockCode, groupName}。",
 		map[string]*schema.ParameterInfo{
 			"assignments":   {Type: "array", Desc: "归属分配列表，每项含 stockCode 和 groupName", Required: true},
 			"clearExisting": {Type: "boolean", Desc: "可选，是否先清除各股票现有的全部分组归属，默认 false", Required: false},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			defer data.EmitStockDataChanged()
 			clearExisting := gjson.Get(args, "clearExisting").Bool()
 			assigns := gjson.Get(args, "assignments").Array()
@@ -6531,7 +6568,7 @@ func GetAllDataTools() []tool.BaseTool {
 				// 查找/创建分组
 				gid, found := findGroupByNameEino(gName)
 				if !found {
-					if !groupApi.AddGroup(data.Group{Name: gName, Sort: 1}) {
+					if !groupApi.AddGroup(data.Group{Name: gName, Sort: 1}, agentUserID(ctx)) {
 						fail = append(fail, rawCode)
 						continue
 					}
@@ -6544,11 +6581,11 @@ func GetAllDataTools() []tool.BaseTool {
 				if clearExisting {
 					for _, oldGid := range stocksByCode[normalized] {
 						if oldGid != gid {
-							groupApi.RemoveStockGroup(normalized, gName, oldGid)
+							groupApi.RemoveStockGroup(normalized, gName, oldGid, agentUserID(ctx))
 						}
 					}
 				}
-				if groupApi.AddStockGroup(gid, normalized) {
+				if groupApi.AddStockGroup(gid, normalized, agentUserID(ctx)) {
 					ok++
 				} else {
 					fail = append(fail, rawCode)
@@ -6767,7 +6804,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"SavePromptTemplate",
 		"创建或更新提示词模板。id > 0 时为更新已有模板，否则为新建。当用户想保存、创建或修改提示词模板时使用。",
 		map[string]*schema.ParameterInfo{
@@ -6792,7 +6829,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			name := gjson.Get(args, "name").String()
 			content := gjson.Get(args, "content").String()
 			if name == "" {
@@ -6809,12 +6846,12 @@ func GetAllDataTools() []tool.BaseTool {
 			if id := gjson.Get(args, "id").Int(); id > 0 {
 				template.ID = int(id)
 			}
-			result := data.NewPromptTemplateApi().AddPrompt(template)
+			result := data.NewPromptTemplateApi().AddPrompt(template, agentUserID(ctx))
 			return result, nil
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"DeletePromptTemplate",
 		"按 ID 删除提示词模板。",
 		map[string]*schema.ParameterInfo{
@@ -6824,12 +6861,12 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			id := gjson.Get(args, "id").Int()
 			if id <= 0 {
 				return "参数 id 不能为空且必须为正整数", nil
 			}
-			result := data.NewPromptTemplateApi().DelPrompt(uint(id))
+			result := data.NewPromptTemplateApi().DelPrompt(uint(id), agentUserID(ctx))
 			return result, nil
 		},
 	))
