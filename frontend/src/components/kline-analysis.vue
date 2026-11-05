@@ -1,5 +1,6 @@
 <script setup>
 import { GetStockList, GetConfig, GetEffectiveSponsorVip, GetVersionInfo, GetBinanceFuturesSymbols, GetBitgetFuturesSymbols, GetOkxInstruments, EventsOn } from '../services/wails-bridge.js'
+import { scopedKey } from '../utils/auth.js'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { NAutoComplete, NButton, NFlex, NText, NInputGroup, NModal, NCard } from 'naive-ui'
 import { useMessage } from 'naive-ui'
@@ -232,13 +233,13 @@ function addToRecent(code, name) {
   if (list.length > 10) list.length = 10
   recentStocks.value = list
   try {
-    localStorage.setItem('kline-recent-stocks', JSON.stringify(list))
+    localStorage.setItem(scopedKey('kline-recent-stocks'), JSON.stringify(list))
   } catch {}
 }
 
 function loadRecentStocks() {
   try {
-    const raw = localStorage.getItem('kline-recent-stocks')
+    const raw = localStorage.getItem(scopedKey('kline-recent-stocks'))
     if (raw) recentStocks.value = JSON.parse(raw)
   } catch {}
 }

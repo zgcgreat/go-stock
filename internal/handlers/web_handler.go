@@ -2513,17 +2513,21 @@ func RefreshHotMoneySeats(c *gin.Context) {
 // ============ B-merge 解锁：复盘/晨报（全局共享 AI 生成内容，读开放；生成/删除需管理员） ============
 
 // GetDailyReviewByDateHandler 按日期查询复盘报告（对齐桌面端 GetDailyReviewByDate）
+//
+// 014 批次 T13：按当前登录用户过滤（此前读全表，任何用户可看他人复盘）。
 func GetDailyReviewByDateHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	date := c.Query("date")
-	report := agent.NewDailyReviewApi().GetDailyReviewByDate(date)
+	report := agent.NewDailyReviewApi().GetDailyReviewByDate(userID, date)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": report})
 }
 
 // GetDailyReviewListHandler 分页查询历史复盘报告（对齐桌面端 GetDailyReviewList）
 func GetDailyReviewListHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
-	result := agent.NewDailyReviewApi().GetDailyReviewList(page, pageSize)
+	result := agent.NewDailyReviewApi().GetDailyReviewList(userID, page, pageSize)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
@@ -2536,8 +2540,9 @@ func DeleteDailyReviewHandler(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "删除失败：参数错误"})
 		return
 	}
+	userID, _ := middleware.GetUserIDFromContext(c)
 	msg := "删除成功"
-	if err := agent.NewDailyReviewApi().DeleteDailyReview(req.ID); err != nil {
+	if err := agent.NewDailyReviewApi().DeleteDailyReview(userID, req.ID); err != nil {
 		msg = fmt.Sprintf("删除失败：%v", err)
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": msg})
@@ -2555,8 +2560,9 @@ func GenerateDailyReviewHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误"})
 		return
 	}
+	userID, _ := middleware.GetUserIDFromContext(c)
 	go func() {
-		_, err := agent.NewDailyReviewApi().GenerateDailyReview(context.Background(), req.Date,
+		_, err := agent.NewDailyReviewApi().GenerateDailyReview(context.Background(), userID, req.Date,
 			agent.FirstAiConfigId(req.AiConfigId), req.SysPromptId, false, req.AgentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("Web 手动生成复盘报告失败：%v", err)
@@ -2567,16 +2573,18 @@ func GenerateDailyReviewHandler(c *gin.Context) {
 
 // GetMorningStrategyByDateHandler 按日期查询盘前策略（对齐桌面端 GetMorningStrategyByDate）
 func GetMorningStrategyByDateHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	date := c.Query("date")
-	result := agent.NewMorningStrategyApi().GetMorningStrategyByDate(date)
+	result := agent.NewMorningStrategyApi().GetMorningStrategyByDate(userID, date)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
 // GetMorningStrategyListHandler 分页查询历史盘前策略（对齐桌面端 GetMorningStrategyList）
 func GetMorningStrategyListHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
-	result := agent.NewMorningStrategyApi().GetMorningStrategyList(page, pageSize)
+	result := agent.NewMorningStrategyApi().GetMorningStrategyList(userID, page, pageSize)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
@@ -2589,8 +2597,9 @@ func DeleteMorningStrategyHandler(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "删除失败：参数错误"})
 		return
 	}
+	userID, _ := middleware.GetUserIDFromContext(c)
 	msg := "删除成功"
-	if err := agent.NewMorningStrategyApi().DeleteMorningStrategy(req.ID); err != nil {
+	if err := agent.NewMorningStrategyApi().DeleteMorningStrategy(userID, req.ID); err != nil {
 		msg = fmt.Sprintf("删除失败：%v", err)
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": msg})
@@ -2608,8 +2617,9 @@ func GenerateMorningStrategyHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误"})
 		return
 	}
+	userID, _ := middleware.GetUserIDFromContext(c)
 	go func() {
-		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(context.Background(), req.Date,
+		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(context.Background(), userID, req.Date,
 			agent.FirstAiConfigId(req.AiConfigId), req.SysPromptId, false, req.AgentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("Web 手动生成盘前策略失败：%v", err)
@@ -2674,10 +2684,8 @@ func SubmitAgentFeedbackHandler(c *gin.Context) {
 		return
 	}
 	userID, _ := middleware.GetUserIDFromContext(c)
-	if userID > 0 {
-		fb.UserKey = fmt.Sprintf("u:%d", userID)
-	}
-	if err := agent.NewAgentFeedbackApi().SubmitFeedback(&fb); err != nil {
+	// 归属信息（user_id / user_key）由服务端按登录用户注入，不采信前端值。
+	if err := agent.NewAgentFeedbackApi().SubmitFeedbackByUser(&fb, userID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
 		return
 	}

@@ -163,12 +163,20 @@ func (receiver StockAiAgent) Chat(question string, aiConfigId int, sysPromptId *
 // archiveAnalysisReport 将 AI 分析结果按日期归档到程序所在目录的 memory 目录。
 // 目录结构：<exe_dir>/memory/<YYYY-MM-DD>/<HHMMSS>_<问题摘要>.md
 // 目录不存在时自动创建。归档失败仅记录日志，不影响主流程。
-func archiveAnalysisReport(question, response string, mode Mode) {
+//
+// 014 批次 T14：Web 端按用户分目录归档（<exe_dir>/users/<userID>/memory/<日期>/），
+// 用户之间的报告互不可见；桌面端（userID=0）路径与改造前完全一致。
+// userID 从 ctx 的 AgentMeta 取（由 ChatWithContext 注入 req.UserID）。
+func archiveAnalysisReport(ctx context.Context, question, response string, mode Mode) {
 	if strings.TrimSpace(response) == "" {
 		return
 	}
 
-	rootDir := deepAgentRootDir()
+	userID := toolUserID(ctx)
+	rootDir := UserRootDir(userID)
+	if rootDir == "" || rootDir == "." {
+		rootDir = deepAgentRootDir()
+	}
 	now := time.Now()
 	dateDir := filepath.Join(rootDir, "memory", now.Format("2006-01-02"))
 	if err := os.MkdirAll(dateDir, 0o755); err != nil {
@@ -274,7 +282,8 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 		var memoryService *ChatMemoryService
 		var historyMessages []*schema.Message
 		if memoryMode && stockAiAgent.sessionID != "" {
-			memoryService = NewChatMemoryService(stockAiAgent.sessionID, memoryCount)
+			// 014 批次 T13：对话记忆按用户维度读写，避免 Web 端用他人 sessionId 读到他人历史
+			memoryService = NewChatMemoryServiceWithUser(stockAiAgent.sessionID, memoryCount, req.UserID)
 			var err error
 			historyMessages, err = memoryService.GetHistoryMessages()
 			if err != nil {
@@ -310,7 +319,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 		// 注入项目级指令文件（.go-stock.md / AGENTS.md，递归向上查找）
 		// 与用户偏好（<exe_dir>/memory/user_profile.md），均可能为空。
 		sysPrompt += loadProjectInstructions("")
-		sysPrompt += loadUserProfile()
+		sysPrompt += loadUserProfileFor(req.UserID)
 
 		// 静态规则段（错误恢复 + 并行引导 + 检索规范）— 进程级缓存，详见 sysprompt_cache.go
 		sysPrompt += staticRulesTail
@@ -466,6 +475,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 			metaSysPromptId = *sysPromptId
 		}
 		ctx = tools.WithAgentMeta(ctx, tools.AgentMeta{
+			UserID:           req.UserID,
 			ModelName:        actualModelName,
 			ConfigName:       actualConfigName,
 			SystemPrompt:     sysPrompt,
@@ -715,7 +725,7 @@ func runReact(ctx context.Context, stockAiAgent *StockAiAgent, messages []*schem
 			// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 			go autoSaveRecommendRecords(ctx, question, final)
 			SendFinancialFactCheck(ctx, ch, final)
-			archiveAnalysisReport(question, final, React)
+			archiveAnalysisReport(ctx, question, final, React)
 			triggerPostTaskReflection(question, final, React, deepAgentRootDir())
 			triggerPositiveReflection(question, final, React, deepAgentRootDir())
 			if memoryService != nil {
@@ -873,7 +883,7 @@ func runDeepAgents(ctx context.Context, stockAiAgent *StockAiAgent, messages []*
 		// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 		go autoSaveRecommendRecords(ctx, question, final)
 		SendFinancialFactCheck(ctx, ch, final)
-		archiveAnalysisReport(question, final, DeepAgents)
+		archiveAnalysisReport(ctx, question, final, DeepAgents)
 		triggerPostTaskReflection(question, final, DeepAgents, deepAgentRootDir())
 		triggerPositiveReflection(question, final, DeepAgents, deepAgentRootDir())
 		if memoryService != nil {
@@ -1048,7 +1058,7 @@ func tryPlanExecute(ctx context.Context, stockAiAgent *StockAiAgent, messages []
 		// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 		go autoSaveRecommendRecords(ctx, question, final)
 		SendFinancialFactCheck(ctx, ch, final)
-		archiveAnalysisReport(question, final, PlanExecute)
+		archiveAnalysisReport(ctx, question, final, PlanExecute)
 		triggerPostTaskReflection(question, final, PlanExecute, deepAgentRootDir())
 		triggerPositiveReflection(question, final, PlanExecute, deepAgentRootDir())
 		if memoryService != nil {
@@ -1300,7 +1310,7 @@ func runReactWithAgent(ctx context.Context, reactAgent *react.Agent, messages []
 			// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 			go autoSaveRecommendRecords(ctx, question, final)
 			SendFinancialFactCheck(ctx, ch, final)
-			archiveAnalysisReport(question, final, React)
+			archiveAnalysisReport(ctx, question, final, React)
 			triggerPostTaskReflection(question, final, React, deepAgentRootDir())
 			triggerPositiveReflection(question, final, React, deepAgentRootDir())
 			if memoryService != nil {

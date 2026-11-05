@@ -34,6 +34,8 @@ var isolationUserIDTables = []string{
 	"custom_strategies",     // models.CustomStrategy
 	"mcp_servers",           // models.MCPServer
 	"signal_trade_record",   // models.SignalTradeRecord
+	"chat_memory",           // db.ChatMemory（014 批次 T13：对话历史按用户隔离）
+	"agent_feedback",        // models.AgentFeedback（014 批次 T12：反馈按用户归属）
 }
 
 // isolationCompositeUniqueIndexes 需要把「单列唯一索引」重建为「(user_id, 日期列) 复合唯一索引」的表。

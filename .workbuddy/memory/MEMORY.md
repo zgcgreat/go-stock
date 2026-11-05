@@ -3,6 +3,13 @@
 ## 项目基本信息
 - **项目**: go-stock ｜ AI 赋能股票分析工具（桌面 Wails + Web 二次开发）
 - **技术栈**: Go + Wails + Vue 3.5.33 + NaiveUI + Vite ｜ GORM/SQLite ｜ OpenAI 兼容接口（DeepSeek/Ollama/LMStudio/硅基流动/火山方舟…）
+- **⚠️ 数据库 = SQLite 单文件，代码层无任何 MySQL 路径**（2026-11-05 代码级追链，勿再猜 MySQL 库名）：
+  `web/main.go:42-43`（**仅 Web** 读 `GO_STOCK_DB_PATH`）→ `db.Init` → `backend/db/db.go:73,86-88`（空路径→`apppath.File("stock.db")`）
+  → `backend/apppath/apppath.go` `resolve()` 优先级：`GO_STOCK_ROOT_DIR` > cwd 有 `data/stock.db` > exe 同级有 `data/stock.db`
+  > macOS .app→`~/Library/Application Support/go-stock` > exe 同级 > `UserConfigDir()/go-stock` > `TempDir()/go-stock`
+  本机落点：桌面 `D:\Softwares\go-stock\data\stock.db`（1.0GB）｜ Web `E:\LLM\go-stock\data\stock.db`（78.6MB）｜ 容器 `/app/data/stock.db`
+  排除 MySQL 硬证据：① `db.go:96` 驱动写死 sqlite ② 形参名 `sqlitePath` ③ go.mod 无 mysql driver ④ **迁移含 SQLite 私有语法**
+  （`internal/migrations/web_migrations.go:62` `pragma_table_info`、`:64` `ADD COLUMN...INTEGER`；`settings_api.go:485` `sqlite_sequence`）
 - **编译 Web 端**: `go build -o go-stock-web.exe ./web/`（入口 `web/main.go`，**不是 ./cmd/web/**）；根包 `go build ./...` 需 Wails toolchain
 - **上游**: `github.com/ArvinLovegood/go-stock` (origin/dev)；**分支策略**: `dev-web` 基于 `origin/dev`，走**功能块移植**（不 merge、不整体 cherry-pick）
 - **同步前沿**: `4dcfd76`（012 批次 2026-11-05：上游仅 README +2 行、功能零变更；全仓逐功能/逐页面对齐审计 + P0 闭环，矩阵 `.devflow/012-upstream-web-full-audit-2026-11-05/alignment-matrix.md`）
@@ -13,6 +20,47 @@
 
 ## 核心设计原则
 - **桌面端不改动**；**用户隔离**：`userID=0` 桌面不过滤，`userID>0` Web 过滤，公共数据不按 userID 过滤
+- **⚠️ 013 批次实机审计结论（2026-11-05，纯审计零改动）**：隔离**不完整**，已实机复现 7 项高危。
+  报告在 `.devflow/013-user-isolation-audit-2026-11-05/audit-report.md`
+  - **全局密钥泄露（P0）**：`GetSettingConfigByUserID`（`backend/data/settings_api.go:629-650`）把 `user_id=0`
+    的 settings **整行浅拷贝**给新用户 → `GET /config` 实测泄露 13 个密钥（含 OKX **实盘** Key/Secret/Passphrase）；
+    `GET /ai/configs` 泄露全局 LLM ApiKey。**注册不 seed settings 行** → 新用户必然命中。
+    `Settings` 敏感字段 json tag 全是明文（无 `json:"-"`）。前端 `settings.vue` 整份回写 → 密钥**横向扩散**到每个用户行。
+  - **P0 修复顺序**：① 密钥脱敏（`json:"-"` 或专用 DTO 掩码 + 去掉整行复制 + 写入端"留空=不修改"）
+    ② 建统一 `applyUserFilter(q, userID)` 助手（照抄 `signal_record_api.go:171` `applySignalUserFilter`）
+    ③ 收敛三套并行实现 ④ 补数据层缺列 ⑤ 前端命名空间化
+  - **其他 P0/P1**：`DELETE /signals/trades` 全表删（模型 `signal_trade_record` **无 UserID 字段**，
+    `okx_signal_trade.go:1573` `AllowGlobalUpdate:true`，路由 `server.go:185` 未挂 globalAdmin）；
+    `GET /mcp/servers*` 读侧漏挂 Admin（写侧已挂）；`cron-task` 的 `Params.apiBase` 未过 `isSSRFBlockedHost`
+    （`backend/agent/cron_task_api.go:540`，实机监听器确认 SSRF 命中）；
+    `POST/DELETE /custom-strategies` 未挂 Admin 且模型无 user_id；
+    前端 `WebLayout.vue:138` 登出**从不调 `apiService.logout()`**（死代码 `api.js:109-119`）→ token 24h 不失效
+  - **⚠️ 两条防误判**：
+    ① `backend/data/stock_data_api.go:2810` `GetTradingRecordList` 忽略 `query.UserID`，
+       但 **Web handler 走 `backend/services/trading_service.go`（已正确过滤）**，实测 `GET /trades` 读不到他人数据；
+       该 data 层函数现仅被 `backend/agent/daily_review_api.go:194` 使用 → 风险是"复盘报告混入他人交易明细"
+    ② Web 端**没有**残留原生 wailsjs 调用（`frontend/vite.config.js:22-33` alias 已重定向，
+       实测 dist 中 `window['go']['main']['App']` 出现 0 次）；但 alias 只覆盖 3 种相对路径深度，
+       未来更深路径会击穿 → 建议补 ESLint `no-restricted-imports`
+  - **实测做对的隔离**：trades / follows / groups / prompts / plans / cron 的读写路径均正确（审计必须有对照组）
+  - **⚠️ 三条防误判（013 复核后追加）**：
+    ③ **`ai_config` 的 `DELETE FROM ai_config` 全表删对 Web 端不成立**（上一版误判，已在报告 §3/§7.3 修正）：
+       Web `POST /config`→`UpdateConfigByUserID`→`updateAiConfigsByUserID`(`settings_api.go:857`，`Where(user_id).Delete`
+       + 强制 `ID=0` 重建) **有过滤、无 IDOR**；`PUT /ai/configs` 同理。全表删只在桌面路径
+       (`UpdateConfig`/`UpdateAiConfigsOnly`) 与**死代码** `backend/services/settings_service.go:72`
+       （`SettingsService`/`ConfigService` 在 internal/handlers 与 internal/webserver **零引用**）
+    ④ `settings_api.go:584` 不过滤读全表 89 行 AIConfig，但 `contract_handler.go:32` 只输出 BinanceProxy/BitgetProxy
+       → **不泄露 api_key**，不计为漏洞
+    ⑤ 生产库实锤（`E:\LLM\go-stock\data\stock.db` 只读）：**密钥横向扩散已实际发生**（user_id=1/5 的 `tushare_token`
+       与全局行逐字节相同，user_id=5 的 `em_api_key` 亦同）；`ai_config` **9 行 `user_id=NULL` 携带 6 个真实付费 LLM key**
+       （sk- 开头长 35~73）→ `WHERE user_id=?` 恒不命中、**任何用户都读不到**，且 `Where(user_id).Delete()` **永远删不掉**
+       → 永久残留；来源是 AutoMigrate 加列旧行为 NULL，非写入不赋值
+  - **⚠️ 若生产环境用 MySQL：结论只会更重**（根因全在 Go 代码层，与引擎无关，10 项复现全部成立；另 2 处放大）：
+    ① MySQL 上 GORM `uint` user_id = `bigint unsigned NOT NULL DEFAULT 0` → 那 9 个带 key 的配置在 MySQL 上是 `user_id=0`
+    → `settings_api.go:641` `Where("user_id = ?", 0)` **直接命中** → 新用户注册白拿 6 个真实付费 key（SQLite 上因 NULL 侥幸躲过）
+    ② 无 WHERE 全表 DELETE 在 InnoDB 上 = 全表行锁 + redo/binlog 膨胀
+  - **顺带独立 Bug**：`backend/security/crypto.go:19` `devFallbackKey` 43 字节 → `aes.NewCipher` 报
+    `invalid key size 43`，未设 `GO_STOCK_SECRET_KEY` 时加解密**必然失败**（fallback 本身是坏的）
 - **路由**: `/api/v1/public` 免认证 ｜ `/api/v1/` protected ｜ `/api/v1/admin` AdminRequired
 - **响应格式**: `gin.H{"code":0,"message":"success","data":...}`（错误 `code:-1`）；SQLite 迁移 = AutoMigrate + `migrateUserIDColumn()`
 - **⚠️ 禁改 `frontend/wailsjs/`**（Wails 生成物，跨版本 diff 巨大）；Web 端只改 `wails-bridge.js`
@@ -25,6 +73,28 @@
 2. **双分支分叉不能用提交数判覆盖**（origin/dev 独有 67 / dev-web 独有 297，功能块移植不产生共同提交）。
    用符号级集合差（`func (a *App)` 全集 vs bridge 导出 + 路由）+ merge-base 三方比对区分「上游新增未同步 / Web 主动精简 / 刻意偏离」。
    `git diff --name-status HEAD origin/dev` 的 `D` = **本地独有**，不是上游删除。
+
+## ⚠️ 第三条检查纪律：「签名带 userID」≠「调用方真的传了 userID」（014 W3 血泪）
+- **症状**：T05 把 12 个 Agent 写路径（Follow/AddGroup/AddStockGroup/SetCostPriceAndVolume/SetTradingPrice/…）的签名都改成了带 `userID uint`，
+  但 `tools.AgentMeta.UserID` **从来没被赋值** → `agentUserID(ctx)` 恒返回 0 → Web 端这些写操作**全部静默落进全局桶（user_id=0）**：
+  用户既看不到自己的操作，别人还能看到。签名审查全绿，功能完全失效。
+- **根因**：`backend/agent/agent_api.go` 构造 `tools.WithAgentMeta(ctx, tools.AgentMeta{...})` 时只填了模型/提示词元数据，漏填 `UserID: req.UserID`。
+- **判据**：凡是「值经 context / 全局单例 / 中间层传递」的 userID，**必须做端到端实机验证**（真发一次请求查落库的 user_id），
+  只看签名等于没验。排查口诀：`grep -rn "UserID" <构造点>` 确认**赋值点存在**，而不是只看**消费点**存在。
+
+## ⚠️ 014 批次已落地的新增基础设施（2026-11-05 W1~W3）
+- `backend/data/user_filter.go`：`ApplyUserFilter(q, userID)`（全仓唯一过滤助手）+ `ToPublicSettingConfig/ToPublicAIConfigs`（脱敏投影）
+  + `CopyPublicSettingValues`（只复制公开字段，**不再整行浅拷贝**）+ `ApplySensitiveWritePolicy`（留空=不修改）
+- `backend/data/user_isolation_migration.go`：`MigrateUserIsolationSchema()` —— 补 `user_id` 列 + 重建复合唯一索引。
+  **迁移表清单已含**：`daily_reviews / morning_strategies / prompt_backtest_tasks / prompt_backtest_picks / skills /
+  custom_strategies / mcp_servers / signal_trade_record / chat_memory / agent_feedback`
+- `internal/handlers/mcp_redact.go`：MCP 读侧脱敏（Headers/Command/Args/AuthConfig/URL/TestResult 全清）
+- `backend/agent/cron_task_guard.go`：`ValidateCronTaskType` / `ValidateCronTaskReferences` / `ValidatePlazaApiBase`（SSRF）
+- `internal/handlers/admin_guard.go`：`requireAdminOperateTarget` / `requireRoleChangeAllowed` / `requireUserDeleteAllowed`
+  / `cascadeDeleteUserPrivateData`（**运行时发现**所有带 `user_id` 列的表，不硬编码清单）
+- `backend/agent/agent.go`：`UserRootDir(userID)` —— userID=0 返回 `RootDir()`（桌面端零影响），>0 返回 `RootDir()/users/<id>`
+- `frontend/src/utils/auth.js`：`currentUserId()` / `forUser(key)` / `clearUserNamespace(userId)`，
+  前缀 `u:<userId>:`；**桌面端无 user_info → forUser 原样返回，行为零变化**
 
 ## ⚠️ 组件级「两代分叉」处理范式（2026-11-05 市场快讯实战，已验证）
 - **症状**：Web 与上游同名组件是两代完全不同实现（Web 2048 行 vs 上游 1222 行）且**双向分叉**（上游独有 8 项、Web 独有 7 项）。整取上游 = 丢 Web 功能；手写重建 = 回归面大。

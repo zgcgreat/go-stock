@@ -560,6 +560,7 @@ import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from '
 import { sanitizeMd } from './agent/format'
 import { useAgentSessions } from './agent/useAgentSessions'
 import { useAgentStream, AGENT_EVENT } from './agent/useAgentStream'
+import { scopedKey } from '../utils/auth.js'
 
 const STORAGE_KEY_MODEL_ID = 'go-stock-agent-last-model-id'
 const STORAGE_KEY_SYS_PROMPT_ID = 'go-stock-agent-last-sys-prompt-id'
@@ -571,6 +572,11 @@ const STORAGE_KEY_AGENT_MODE = 'go-stock-agent-mode'
 const STORAGE_KEY_SKILL_ID = 'go-stock-agent-skill-id'
 const STORAGE_KEY_ACTIVE_SESSION = 'go-stock-agent-active-session'
 const STORAGE_KEY_CONCLUSION_ONLY = 'go-stock-agent-conclusion-only'
+
+// 014 批次 T15（AC-20）：模型 / 提示词 / 技能 / 会话等选择属于用户配置，
+// 按登录用户命名空间化，避免同一浏览器切换账号后沿用上一个人的配置。
+// 桌面端无 user_info 时 scopedKey 原样返回，行为不变。
+const sk = (k) => scopedKey(k)
 
 // 从 localStorage 读取布尔值，默认 fallback
 function loadBool(key, fallback) {
@@ -664,9 +670,9 @@ const userPromptOptions = computed(() =>
   userPromptTemplates.value.map(t => ({ label: t.name ?? '', value: t.ID ?? t.id }))
 )
 const userPromptId = ref(null)
-const thinkingMode = ref(loadBool(STORAGE_KEY_THINKING_MODE, true))
-const memoryMode = ref(loadBool(STORAGE_KEY_MEMORY_MODE, false))
-const memoryCount = ref(loadNum(STORAGE_KEY_MEMORY_COUNT, 1))
+const thinkingMode = ref(loadBool(sk(STORAGE_KEY_THINKING_MODE), true))
+const memoryMode = ref(loadBool(sk(STORAGE_KEY_MEMORY_MODE), false))
+const memoryCount = ref(loadNum(sk(STORAGE_KEY_MEMORY_COUNT), 1))
 const memoryCountOptions = [
   { label: '1 条', value: 1 },
   { label: '2 条', value: 2 },
@@ -675,7 +681,7 @@ const memoryCountOptions = [
   { label: '5 条', value: 5 },
   { label: '10 条', value: 10 },
 ]
-const agentMode = ref(localStorage.getItem(STORAGE_KEY_AGENT_MODE) || 'deepagents')
+const agentMode = ref(localStorage.getItem(sk(STORAGE_KEY_AGENT_MODE)) || 'deepagents')
 const agentModeOptions = [
   { label: '🤖 自动选择', value: 'auto' },
   { label: '⚡ 快速模式', value: 'react' },
@@ -1681,8 +1687,8 @@ function sendQuickPrompt(p) {
 }
 
 // ---- 只看结论模式（参考 Manus 行动时间线折叠）：隐藏任务清单/步骤/工具卡片/思考区，仅保留正文与报告 ----
-const conclusionOnly = ref(loadBool(STORAGE_KEY_CONCLUSION_ONLY, false))
-watch(conclusionOnly, (v) => localStorage.setItem(STORAGE_KEY_CONCLUSION_ONLY, String(v)))
+const conclusionOnly = ref(loadBool(sk(STORAGE_KEY_CONCLUSION_ONLY), false))
+watch(conclusionOnly, (v) => localStorage.setItem(sk(STORAGE_KEY_CONCLUSION_ONLY), String(v)))
 
 // ---- 建议追问 chips（参考 ChatGPT/Kimi）：回复结束后按上下文生成一键追问 ----
 // 客户端规则生成（不依赖模型输出解析）：从最后回复中提取股票代码生成标的类追问，
@@ -1756,14 +1762,14 @@ function loadPromptTemplates() {
     userPromptTemplates.value = list.filter(t => t.type === '模型用户Prompt')
     // 恢复缓存的提示词选择（仅在尚未选择时恢复，避免覆盖用户当前会话的改动）
     if (sysPromptId.value == null) {
-      const cachedSys = localStorage.getItem(STORAGE_KEY_SYS_PROMPT_ID)
+      const cachedSys = localStorage.getItem(sk(STORAGE_KEY_SYS_PROMPT_ID))
       if (cachedSys) {
         const id = Number(cachedSys)
         sysPromptId.value = validateOption(id, sysPromptOptions.value)
       }
     }
     if (userPromptId.value == null) {
-      const cachedUser = localStorage.getItem(STORAGE_KEY_USER_PROMPT_ID)
+      const cachedUser = localStorage.getItem(sk(STORAGE_KEY_USER_PROMPT_ID))
       if (cachedUser) {
         const id = Number(cachedUser)
         const valid = validateOption(id, userPromptOptions.value)
@@ -1791,7 +1797,7 @@ function loadSkills() {
       }
     }
     if (!selectedSkillDirs.value.length) {
-      const cached = localStorage.getItem(STORAGE_KEY_SKILL_ID)
+      const cached = localStorage.getItem(sk(STORAGE_KEY_SKILL_ID))
       if (cached) {
         const dirs = cached.split(',').filter(d => skills.value.some(s => s.dirName === d))
         if (dirs.length) selectedSkillDirs.value = dirs
@@ -1803,9 +1809,9 @@ function loadSkills() {
 // 持久化已选技能（逗号分隔，支持多选）
 function persistSkills() {
   if (selectedSkillDirs.value.length) {
-    localStorage.setItem(STORAGE_KEY_SKILL_ID, selectedSkillDirs.value.join(','))
+    localStorage.setItem(sk(STORAGE_KEY_SKILL_ID), selectedSkillDirs.value.join(','))
   } else {
-    localStorage.removeItem(STORAGE_KEY_SKILL_ID)
+    localStorage.removeItem(sk(STORAGE_KEY_SKILL_ID))
   }
 }
 
@@ -2119,7 +2125,7 @@ function loadAiConfigs() {
       }
     })
     if (aiConfigOptions.value.length) {
-      const lastModelId = localStorage.getItem(STORAGE_KEY_MODEL_ID)
+      const lastModelId = localStorage.getItem(sk(STORAGE_KEY_MODEL_ID))
       if (lastModelId) {
         const foundId = Number(lastModelId)
         const isValid = aiConfigOptions.value.some(opt => opt.value === foundId)
@@ -2146,22 +2152,22 @@ onMounted(() => {
 
 watch(aiConfigId, (newId) => {
   if (newId != null) {
-    localStorage.setItem(STORAGE_KEY_MODEL_ID, String(newId))
+    localStorage.setItem(sk(STORAGE_KEY_MODEL_ID), String(newId))
   }
 })
 
 // 持久化其余执行参数，避免用户每次重新选择
 watch(sysPromptId, (v) => {
-  if (v != null) localStorage.setItem(STORAGE_KEY_SYS_PROMPT_ID, String(v))
+  if (v != null) localStorage.setItem(sk(STORAGE_KEY_SYS_PROMPT_ID), String(v))
 })
 watch(userPromptId, (v) => {
-  if (v != null) localStorage.setItem(STORAGE_KEY_USER_PROMPT_ID, String(v))
+  if (v != null) localStorage.setItem(sk(STORAGE_KEY_USER_PROMPT_ID), String(v))
 })
-watch(thinkingMode, (v) => localStorage.setItem(STORAGE_KEY_THINKING_MODE, String(v)))
-watch(memoryMode, (v) => localStorage.setItem(STORAGE_KEY_MEMORY_MODE, String(v)))
-watch(memoryCount, (v) => localStorage.setItem(STORAGE_KEY_MEMORY_COUNT, String(v)))
+watch(thinkingMode, (v) => localStorage.setItem(sk(STORAGE_KEY_THINKING_MODE), String(v)))
+watch(memoryMode, (v) => localStorage.setItem(sk(STORAGE_KEY_MEMORY_MODE), String(v)))
+watch(memoryCount, (v) => localStorage.setItem(sk(STORAGE_KEY_MEMORY_COUNT), String(v)))
 watch(agentMode, (v) => {
-  if (v) localStorage.setItem(STORAGE_KEY_AGENT_MODE, v)
+  if (v) localStorage.setItem(sk(STORAGE_KEY_AGENT_MODE), v)
 })
 
 onBeforeUnmount(() => {

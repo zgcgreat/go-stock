@@ -31,45 +31,102 @@ import (
 )
 
 // UserProfileLearner 用户画像学习器（Wails 绑定）
-type UserProfileLearner struct{}
+//
+// userID 用户隔离（014 批次 T13/T14）：
+//   - 0：桌面端单用户语义，不过滤、不分目录（行为与改造前完全一致）；
+//   - >0：Web 端登录用户，画像素材只聚合该用户自己的行为数据，
+//     画像文件落在 RootDir()/users/<userID>/memory/ 下，与其它用户互不可见。
+type UserProfileLearner struct {
+	userID uint
+}
 
 var userProfileMu sync.Mutex
 
-// NewUserProfileLearner 构造画像学习器实例
+// NewUserProfileLearner 构造画像学习器实例（桌面端语义，userID=0）。
 func NewUserProfileLearner() *UserProfileLearner {
 	return &UserProfileLearner{}
 }
 
-// userProfilePath 返回 user_profile.md 完整路径。
-// 与 loadUserProfile（agent_context.go）读取路径保持一致。
-// 画像存放在程序（可执行文件）所在目录的 memory 子目录下。
-func userProfilePath() string {
-	rootDir := deepAgentRootDir()
-	if rootDir == "" || rootDir == "." {
-		return ""
-	}
-	return filepath.Join(rootDir, "memory", "user_profile.md")
+// NewUserProfileLearnerWithUser 构造带用户维度的画像学习器（014 批次 T13/T14）。
+// userID=0 时与 NewUserProfileLearner 完全等价。
+func NewUserProfileLearnerWithUser(userID uint) *UserProfileLearner {
+	return &UserProfileLearner{userID: userID}
 }
 
-func userProfileDisabledPath() string {
-	rootDir := deepAgentRootDir()
-	if rootDir == "" || rootDir == "." {
-		return ""
+// userProfilePaths 返回该用户画像文件的「主路径」与「回退路径」（014 批次 T14）。
+//
+//   - 主路径：<UserRootDir(userID)>/memory/user_profile.md
+//     —— userID==0 时即 <RootDir()>/memory/user_profile.md（桌面端，行为不变）；
+//     —— userID>0 时为 <RootDir()>/users/<userID>/memory/user_profile.md。
+//   - 回退路径：公共目录 <RootDir()>/memory/user_profile.md（仅 userID>0 时非空）。
+//
+// 回退规则：分目录上线之前产生的历史画像仍留在公共目录，读取时主路径未命中
+// 则回退公共目录，保证老用户历史数据不丢（见 02a M-3）；写入一律落主路径。
+//
+// 读取方（agent_context.go 的 loadUserProfile）必须复用本函数，
+// 否则读写路径不一致（风险 R5）。
+func userProfilePaths(userID uint) (primary string, fallback string) {
+	root := deepAgentRootDir()
+	if root == "" || root == "." {
+		return "", ""
 	}
-	return filepath.Join(rootDir, "memory", "user_profile.disabled")
+	primary = filepath.Join(UserRootDir(userID), "memory", "user_profile.md")
+	if userID == 0 {
+		return primary, ""
+	}
+	return primary, filepath.Join(root, "memory", "user_profile.md")
 }
 
-func IsUserProfileEnabled() bool {
-	p := userProfileDisabledPath()
-	if p == "" {
+// userProfileDisabledPaths 返回画像「禁用标记」文件的主路径与回退路径。
+func userProfileDisabledPaths(userID uint) (primary string, fallback string) {
+	root := deepAgentRootDir()
+	if root == "" || root == "." {
+		return "", ""
+	}
+	primary = filepath.Join(UserRootDir(userID), "memory", "user_profile.disabled")
+	if userID == 0 {
+		return primary, ""
+	}
+	return primary, filepath.Join(root, "memory", "user_profile.disabled")
+}
+
+// userProfilePath 返回该用户画像文件的写入路径（主路径）。
+func userProfilePath(userID uint) string {
+	p, _ := userProfilePaths(userID)
+	return p
+}
+
+func userProfileDisabledPath(userID uint) string {
+	p, _ := userProfileDisabledPaths(userID)
+	return p
+}
+
+// IsUserProfileEnabledFor 判断指定用户的画像是否会注入 Agent（014 批次 T14）。
+// 主路径的禁用标记优先；主路径无标记时回退公共目录的旧标记（迁移兼容）。
+func IsUserProfileEnabledFor(userID uint) bool {
+	primary, fallback := userProfileDisabledPaths(userID)
+	if primary == "" {
 		return true
 	}
-	_, err := os.Stat(p)
-	return os.IsNotExist(err)
+	if _, err := os.Stat(primary); err == nil {
+		return false
+	}
+	if fallback != "" {
+		if _, err := os.Stat(fallback); err == nil {
+			return false
+		}
+	}
+	return true
 }
 
-func SetUserProfileEnabled(enabled bool) error {
-	p := userProfileDisabledPath()
+// IsUserProfileEnabled 判断画像是否会注入 Agent（桌面端语义，userID=0）。
+func IsUserProfileEnabled() bool {
+	return IsUserProfileEnabledFor(0)
+}
+
+// SetUserProfileEnabledFor 设置指定用户的画像启用状态（014 批次 T14）。
+func SetUserProfileEnabledFor(userID uint, enabled bool) error {
+	p := userProfileDisabledPath(userID)
 	if p == "" {
 		return fmt.Errorf("无法定位用户画像启用状态路径")
 	}
@@ -85,26 +142,47 @@ func SetUserProfileEnabled(enabled bool) error {
 	return os.WriteFile(p, []byte("disabled\n"), 0o644)
 }
 
+// SetUserProfileEnabled 设置画像启用状态（桌面端语义，userID=0）。
+func SetUserProfileEnabled(enabled bool) error {
+	return SetUserProfileEnabledFor(0, enabled)
+}
+
+// readProfileFile 读取画像文件内容：主路径优先，未命中回退公共目录（迁移兼容）。
+func (u *UserProfileLearner) readProfileFile() (string, bool) {
+	primary, fallback := userProfilePaths(u.userID)
+	if primary == "" {
+		return "", false
+	}
+	if b, err := os.ReadFile(primary); err == nil {
+		return string(b), true
+	}
+	if fallback != "" {
+		if b, err := os.ReadFile(fallback); err == nil {
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
 // Get 读取当前画像内容（未生成或不存在时返回空字符串）。
 func (u *UserProfileLearner) Get() string {
-	p := userProfilePath()
-	if p == "" {
+	b, ok := u.readProfileFile()
+	if !ok {
 		return ""
 	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(b)
 }
 
 // UpdatedAt 返回画像文件最后更新时间。
 func (u *UserProfileLearner) UpdatedAt() string {
-	p := userProfilePath()
-	if p == "" {
+	primary, fallback := userProfilePaths(u.userID)
+	if primary == "" {
 		return ""
 	}
-	info, err := os.Stat(p)
+	info, err := os.Stat(primary)
+	if err != nil && fallback != "" {
+		info, err = os.Stat(fallback)
+	}
 	if err != nil {
 		return ""
 	}
@@ -112,8 +190,9 @@ func (u *UserProfileLearner) UpdatedAt() string {
 }
 
 // Save 手动覆盖画像（原子写）。content 为空视为非法，需用 Clear 清空。
+// 写入一律落主路径（用户目录），不会污染公共目录。
 func (u *UserProfileLearner) Save(content string) error {
-	p := userProfilePath()
+	p := userProfilePath(u.userID)
 	if p == "" {
 		return fmt.Errorf("无法定位 user_profile.md 路径")
 	}
@@ -124,8 +203,9 @@ func (u *UserProfileLearner) Save(content string) error {
 }
 
 // Clear 清空画像（删除文件）。
+// userID>0 时只删用户目录下的画像，公共目录的历史画像保留（其它用户可能仍在读）。
 func (u *UserProfileLearner) Clear() error {
-	p := userProfilePath()
+	p := userProfilePath(u.userID)
 	if p == "" {
 		return nil
 	}
@@ -153,7 +233,7 @@ func (u *UserProfileLearner) Relearn() (string, error) {
 		return "", fmt.Errorf("画像生成结果为空")
 	}
 
-	p := userProfilePath()
+	p := userProfilePath(u.userID)
 	if p == "" {
 		return "", fmt.Errorf("无法定位 user_profile.md 路径")
 	}
@@ -208,7 +288,7 @@ func (u *UserProfileLearner) RelearnAfterCorrection() {
 		if strings.TrimSpace(profile) == "" {
 			return
 		}
-		p := userProfilePath()
+		p := userProfilePath(u.userID)
 		if p == "" {
 			return
 		}
@@ -278,7 +358,8 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 	// 关注列表：市场分布、持仓明细（成本/止损/止盈）、报警/盯盘聚合统计、按市场分组标的清单。
 	// 注意控制快照体积：报警/盯盘只输出聚合计数，不逐行输出明细（否则大关注列表会撑爆 LLM 输入）。
 	var follows []data.FollowedStock
-	if err := db.Dao.Model(&data.FollowedStock{}).Order("sort asc,time desc").Find(&follows).Error; err == nil && len(follows) > 0 {
+	if err := data.ApplyUserFilter(db.Dao.Model(&data.FollowedStock{}), u.userID).
+		Order("sort asc,time desc").Find(&follows).Error; err == nil && len(follows) > 0 {
 		marketCount := map[string]int{}
 		namesByMarket := map[string][]string{}
 		var holdingLines []string
@@ -359,7 +440,8 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 
 	// 股票分组：分组名反映用户关注的板块/主题
 	var groups []data.Group
-	if err := db.Dao.Model(&data.Group{}).Order("sort asc").Find(&groups).Error; err == nil && len(groups) > 0 {
+	if err := data.ApplyUserFilter(db.Dao.Model(&data.Group{}), u.userID).
+		Order("sort asc").Find(&groups).Error; err == nil && len(groups) > 0 {
 		var names []string
 		for _, g := range groups {
 			if n := strings.TrimSpace(g.Name); n != "" {
@@ -372,8 +454,13 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 	}
 
 	// 交易记录：最近 100 条明细（含理由与心态）+ 统计概览
+	//
+	// 014 批次 T13：原先此处直接查全表（db.Dao.Model(&data.TradingRecord{})），
+	// Web 端为用户 B 生成画像时会混入用户 A 的交易明细（含成本、盈亏、交易理由与心态）。
+	// 改为按 userID 过滤（userID=0 保持桌面端不过滤的原行为）。
 	var records []data.TradingRecord
-	if err := db.Dao.Model(&data.TradingRecord{}).Order("trading_time desc").Limit(100).Find(&records).Error; err == nil && len(records) > 0 {
+	if err := data.ApplyUserFilter(db.Dao.Model(&data.TradingRecord{}), u.userID).
+		Order("trading_time desc").Limit(100).Find(&records).Error; err == nil && len(records) > 0 {
 		sb.WriteString("\n【最近交易记录】\n")
 		buyCount, sellCount, stopSet, tpSet := 0, 0, 0, 0
 		for _, r := range records {
@@ -429,7 +516,7 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 	recent7d, recent30d := 0, 0
 	cutoff7d := time.Now().AddDate(0, 0, -7)
 	cutoff30d := time.Now().AddDate(0, 0, -30)
-	if err := db.Dao.Model(&db.ChatMemory{}).
+	if err := data.ApplyUserFilter(db.Dao.Model(&db.ChatMemory{}), u.userID).
 		Where("role = ?", "user").
 		Order("created_at desc").Limit(500).Find(&userMessages).Error; err == nil {
 		for _, m := range userMessages {
@@ -453,7 +540,7 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 		}
 		sb.WriteString("\n")
 	}
-	reportQuestions, reportModeCount, reportTotal := gatherArchivedReportQuestions(14)
+	reportQuestions, reportModeCount, reportTotal := gatherArchivedReportQuestions(14, u.userID)
 
 	// AI 分析报告：数量与模式分布（用户让 AI 分析的频率与习惯）
 	if reportTotal > 0 {
@@ -496,7 +583,8 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 
 	// AI 推荐股票：评级与板块分布，反映用户让 AI 推荐股票的习惯（也是一种经常的提问）
 	var recs []models.AiRecommendStocks
-	if err := db.Dao.Model(&models.AiRecommendStocks{}).Order("data_time desc").Limit(50).Find(&recs).Error; err == nil && len(recs) > 0 {
+	if err := data.ApplyUserFilter(db.Dao.Model(&models.AiRecommendStocks{}), u.userID).
+		Order("data_time desc").Limit(50).Find(&recs).Error; err == nil && len(recs) > 0 {
 		ratingCount := map[string]int{}
 		bkCount := map[string]int{}
 		for _, r := range recs {
@@ -519,13 +607,24 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 	}
 
 	// 显式反馈：最近 50 条，用于识别认可/规避的分析风格；附带模式偏好统计
+	//
+	// 014 批次 T13：反馈的归属维度是 user_key。
+	//   - Web 端（userID>0）：服务端按登录用户注入 u:<userID>，按该前缀精确匹配；
+	//   - 桌面端（userID=0）：保持原语义（machineID 维度 + 可选 session 维度）。
+	// 原实现只按机器维度过滤，Web 端所有用户跑在同一台服务器上 machineID 相同，
+	// 会把所有人的反馈混入画像。
 	var feedbacks []models.AgentFeedback
 	currentUserKey := CurrentUserKey("")
-	// 显式反馈可能带 session 维度，隐式反馈通常只有机器维度；两者都必须
-	// 限定在当前机器，不能把其他用户的反馈混入画像。
 	feedbackScope := "(user_key = ? OR user_key LIKE ?)"
+	feedbackArgs := []any{currentUserKey, currentUserKey + ":s:%"}
+	if u.userID > 0 {
+		webKey := fmt.Sprintf("u:%d", u.userID)
+		// user_id 覆盖 014 批次 T12 之后新增的反馈；user_key 覆盖迁移前的存量行
+		feedbackScope = "(user_id = ? OR user_key = ? OR user_key LIKE ?)"
+		feedbackArgs = []any{u.userID, webKey, webKey + ":%"}
+	}
 	if err := db.Dao.Model(&models.AgentFeedback{}).
-		Where(feedbackScope, currentUserKey, currentUserKey+":s:%").
+		Where(feedbackScope, feedbackArgs...).
 		Order("feedback_at desc").Limit(50).Find(&feedbacks).Error; err == nil && len(feedbacks) > 0 {
 		sb.WriteString("\n【用户反馈】\n")
 		modeCount := map[string]int{}
@@ -563,12 +662,39 @@ func (u *UserProfileLearner) gatherProfileData() profileDataSnapshot {
 // gatherArchivedReportQuestions 从 memory/<YYYY-MM-DD>/*.md 分析报告归档中
 // 提取最近 days 天的问题与模式。只读文件头部元信息（问题/模式行），不解析全文。
 // 归档格式见 archiveAnalysisReport（agent_api.go）。
-func gatherArchivedReportQuestions(days int) (questions []string, modeCount map[string]int, total int) {
+//
+// 014 批次 T14：按用户目录读取（Web 端各用户报告互不可见），
+// 同时回退公共目录（迁移前的老归档不丢）。
+func gatherArchivedReportQuestions(days int, userID uint) (questions []string, modeCount map[string]int, total int) {
 	rootDir := deepAgentRootDir()
 	if rootDir == "" || rootDir == "." {
 		return nil, nil, 0
 	}
-	memoryDir := filepath.Join(rootDir, "memory")
+	memoryDirs := []string{filepath.Join(rootDir, "memory")}
+	if userID > 0 {
+		userMemory := filepath.Join(UserRootDir(userID), "memory")
+		if userMemory != memoryDirs[0] {
+			memoryDirs = append([]string{userMemory}, memoryDirs...)
+		}
+	}
+	modeCount = map[string]int{}
+	for _, memoryDir := range memoryDirs {
+		qs, mc, tt := gatherArchivedReportQuestionsFromDir(memoryDir, days)
+		for _, q := range qs {
+			questions = append(questions, q)
+		}
+		for k, v := range mc {
+			modeCount[k] += v
+		}
+		total += tt
+	}
+	return questions, modeCount, total
+}
+
+// gatherArchivedReportQuestionsFromDir 从单个 memory 目录提取最近 days 天的问题与模式。
+func gatherArchivedReportQuestionsFromDir(memoryDir string, days int) (questions []string, modeCount map[string]int, total int) {
+	modeCount = map[string]int{}
+	seenFiles := map[string]bool{}
 	entries, err := os.ReadDir(memoryDir)
 	if err != nil {
 		return nil, nil, 0
@@ -586,7 +712,6 @@ func gatherArchivedReportQuestions(days int) (questions []string, modeCount map[
 	if len(dateDirs) > days {
 		dateDirs = dateDirs[len(dateDirs)-days:]
 	}
-	modeCount = map[string]int{}
 	for _, d := range dateDirs {
 		files, err := os.ReadDir(filepath.Join(memoryDir, d))
 		if err != nil {
@@ -596,8 +721,13 @@ func gatherArchivedReportQuestions(days int) (questions []string, modeCount map[
 			if f.IsDir() || !strings.HasSuffix(strings.ToLower(f.Name()), ".md") {
 				continue
 			}
+			full := filepath.Join(memoryDir, d, f.Name())
+			if seenFiles[full] {
+				continue
+			}
+			seenFiles[full] = true
 			total++
-			q, mode := parseReportMeta(filepath.Join(memoryDir, d, f.Name()))
+			q, mode := parseReportMeta(full)
 			if mode != "" {
 				modeCount[mode]++
 			}
@@ -875,15 +1005,30 @@ const profileTemplate = `你是用户画像分析师。根据给定的用户行�
 2. 不输出任何其他标题、表格、代码块或解释文字。
 3. 每个字段一行，共11行，"## 用户画像"标题行之后紧跟。`
 
-// resolveProfileLearnAIConfigID 解析画像学习用的 AI 配置 ID。
+// resolveProfileLearnAIConfigID 解析画像学习用的 AI 配置 ID（桌面端语义）。
 // 优先级：设置项 ProfileLearnAiConfigId（用户指定的"画像学习模型"）>
 // 自动模式（resolveChatAIConfigID，第一个可用对话模型）。
 // 指定的配置不可用（不存在/缺 Key/Url/非对话模型）时回退自动模式。
 func resolveProfileLearnAIConfigID() uint {
+	return resolveProfileLearnAIConfigIDForUser(0)
+}
+
+// resolveProfileLearnAIConfigIDForUser 解析指定用户的画像学习 AI 配置 ID。
+//
+// 014 批次 T13：Web 端（userID>0）必须读该用户自己的设置行，
+// 否则会用全局行（user_id=0，即管理员）的画像学习模型替普通用户生成画像 ——
+// 既消耗管理员的模型额度，也让普通用户的画像依赖管理员的模型配置。
+func resolveProfileLearnAIConfigIDForUser(userID uint) uint {
 	settingConfig := data.GetSettingConfig()
-	if settingConfig != nil && settingConfig.ProfileLearnAiConfigId > 0 {
+	if userID > 0 {
+		settingConfig = data.GetSettingConfigByUserID(userID)
+	}
+	if settingConfig == nil {
+		return 0
+	}
+	if settingConfig.Settings != nil && settingConfig.Settings.ProfileLearnAiConfigId > 0 {
 		for _, cfg := range settingConfig.AiConfigs {
-			if cfg != nil && int(cfg.ID) == settingConfig.ProfileLearnAiConfigId &&
+			if cfg != nil && int(cfg.ID) == settingConfig.Settings.ProfileLearnAiConfigId &&
 				cfg.ApiKey != "" && cfg.BaseUrl != "" &&
 				(cfg.ModelType == "" || cfg.ModelType == "chat") {
 				return cfg.ID
@@ -897,7 +1042,7 @@ func resolveProfileLearnAIConfigID() uint {
 // buildProfileWithLLM 用 LLM 生成画像。existing 非空时做增量调和（以现有画像为基准）。
 // 失败返回 error（调用方回退规则模板）。
 func (u *UserProfileLearner) buildProfileWithLLM(dataText, existing string) (string, error) {
-	cfgID := resolveProfileLearnAIConfigID()
+	cfgID := resolveProfileLearnAIConfigIDForUser(u.userID)
 	if cfgID == 0 {
 		return "", fmt.Errorf("未配置可用的对话 AI 服务")
 	}

@@ -45,7 +45,9 @@ func NewGetUserProfileTool() tool.BaseTool {
 			"或需要先了解用户已记录的风险偏好/关注标的/需规避项再回答时调用。返回画像内容；未生成时提示为空。",
 		params: map[string]*schema.ParameterInfo{},
 		run: func(ctx context.Context, args string) (string, error) {
-			content := NewUserProfileLearner().Get()
+			// 014 批次 T13/T14：按当前登录用户读写画像（Web 端各用户画像互不可见）。
+			userID := toolUserID(ctx)
+			content := NewUserProfileLearnerWithUser(userID).Get()
 			if strings.TrimSpace(content) == "" {
 				return "当前尚未生成用户画像，无已记录偏好。", nil
 			}
@@ -70,19 +72,20 @@ func NewUpdateUserProfileTool() tool.BaseTool {
 		},
 		run: func(ctx context.Context, args string) (string, error) {
 			logger.SugaredLogger.Infof("Tool UpdateUserProfile called with args: %s", args)
+			userID := toolUserID(ctx)
 			incoming := strings.TrimSpace(gjson.Get(args, "content").String())
 			if incoming == "" {
 				return "content 参数不能为空，请提供要写入的用户画像内容。", nil
 			}
 			// 若画像曾被禁用，写入后自动启用，使本次更新生效。
-			if !IsUserProfileEnabled() {
-				if err := SetUserProfileEnabled(true); err != nil {
+			if !IsUserProfileEnabledFor(userID) {
+				if err := SetUserProfileEnabledFor(userID, true); err != nil {
 					logger.SugaredLogger.Warnf("启用用户画像失败: %v", err)
 				}
 			}
-			existing := NewUserProfileLearner().Get()
+			existing := NewUserProfileLearnerWithUser(userID).Get()
 			merged := mergeProfileContent(existing, incoming)
-			if err := NewUserProfileLearner().Save(merged); err != nil {
+			if err := NewUserProfileLearnerWithUser(userID).Save(merged); err != nil {
 				return fmt.Sprintf("更新用户画像失败: %v", err), nil
 			}
 			return "用户画像已更新：\n" + merged, nil

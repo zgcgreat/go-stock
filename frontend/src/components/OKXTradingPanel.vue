@@ -5,6 +5,7 @@
 // - 账户/交易接口走 Env 版绑定，显式传入 props.simulated 指定环境，不读取设置页「模拟盘」全局开关：
 //   simulated=true 用模拟盘密钥（模拟账户），false 用实盘密钥（真实资金，页面红色警示）。
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, nextTick, watch } from 'vue'
+import { scopedKey } from '../utils/auth.js'
 import { NButton, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
 import { createChart, CandlestickSeries, HistogramSeries, LineSeries, ColorType, createSeriesMarkers, LineStyle } from 'lightweight-charts'
 import { emaFinite, trixValues, emaLeadingNull } from './kline/calc'
@@ -84,8 +85,11 @@ const leverOptions = [
   { label: '20x', value: '20' },
 ]
 const LEVER_KEY_PREFIX = 'okxPanelLever:'
+// 014 批次 T15（AC-20）：杠杆 / 分栏比例 / 涨跌色 / 刷新间隔属于用户面板偏好，
+// 按登录用户命名空间化，避免同一浏览器切换账号后沿用上一个人的面板设置。
+const sk = (k) => scopedKey(k)
 const LEVER_ENV = props.simulated ? 'sim' : 'live'
-try { form.lever = localStorage.getItem(LEVER_KEY_PREFIX + LEVER_ENV) || '' } catch {}
+try { form.lever = localStorage.getItem(sk(LEVER_KEY_PREFIX + LEVER_ENV)) || '' } catch {}
 
 /** 把所选杠杆同步到交易所（当前合约）；失败抛错由调用方提示 */
 async function applyLeverage(instId: string, lever: string, silent = false) {
@@ -104,7 +108,7 @@ async function applyLeverage(instId: string, lever: string, silent = false) {
 
 async function onLeverChange(v: string) {
   try {
-    localStorage.setItem(LEVER_KEY_PREFIX + LEVER_ENV, v)
+    localStorage.setItem(sk(LEVER_KEY_PREFIX + LEVER_ENV), v)
   } catch {}
   if (!v || !selectedInst.value) return
   try {
@@ -715,7 +719,7 @@ function measureHeight() {
 const rightAreaRef = ref<HTMLElement | null>(null)
 const SPLIT_KEY_PREFIX = 'okxPanelSplitPct:'
 const splitEnv = computed(() => (props.simulated ? 'sim' : 'live'))
-const splitPct = ref(clampSplitPct(Number(localStorage.getItem(SPLIT_KEY_PREFIX + splitEnv.value)) || 70))
+const splitPct = ref(clampSplitPct(Number(localStorage.getItem(sk(SPLIT_KEY_PREFIX + splitEnv.value))) || 70))
 let splitDragging = false
 
 function clampSplitPct(v: number): number {
@@ -737,7 +741,7 @@ function onSplitDown(e: MouseEvent) {
   const up = () => {
     splitDragging = false
     document.body.style.userSelect = ''
-    try { localStorage.setItem(SPLIT_KEY_PREFIX + splitEnv.value, String(splitPct.value)) } catch {}
+    try { localStorage.setItem(sk(SPLIT_KEY_PREFIX + splitEnv.value), String(splitPct.value)) } catch {}
     window.removeEventListener('mousemove', move)
     window.removeEventListener('mouseup', up)
   }
@@ -1078,7 +1082,7 @@ watch(posTpslMap, drawTpslLines)
 // 全局记忆（localStorage），模拟盘/实盘两个面板实例通过 window 事件同步切换。
 const COLOR_STORAGE_KEY = 'okx-up-color'
 const COLORChangeEvent = 'okx-up-color-change'
-const upColorMode = ref(localStorage.getItem(COLOR_STORAGE_KEY) !== 'intl') // true=红涨绿跌（A股）
+const upColorMode = ref(localStorage.getItem(sk(COLOR_STORAGE_KEY)) !== 'intl') // true=红涨绿跌（A股）
 const upColor = computed(() => (upColorMode.value ? '#d03050' : '#18a058'))
 const downColor = computed(() => (upColorMode.value ? '#18a058' : '#d03050'))
 const upVolColor = computed(() => (upColorMode.value ? 'rgba(208,48,80,0.45)' : 'rgba(24,160,88,0.45)'))
@@ -1105,13 +1109,13 @@ function applyColorMode() {
 
 function toggleColorMode() {
   upColorMode.value = !upColorMode.value
-  localStorage.setItem(COLOR_STORAGE_KEY, upColorMode.value ? 'cn' : 'intl')
+  localStorage.setItem(sk(COLOR_STORAGE_KEY), upColorMode.value ? 'cn' : 'intl')
   applyColorMode()
   window.dispatchEvent(new CustomEvent(COLORChangeEvent))
 }
 
 function syncColorMode() {
-  const v = localStorage.getItem(COLOR_STORAGE_KEY) !== 'intl'
+  const v = localStorage.getItem(sk(COLOR_STORAGE_KEY)) !== 'intl'
   if (v !== upColorMode.value) {
     upColorMode.value = v
     applyColorMode()
@@ -1404,13 +1408,13 @@ function onBarChange(b: string) {
 const REFRESH_BASE_OPTIONS = [3, 5, 10, 15, 30, 60].map((s) => ({ label: `${s}秒`, value: s }))
 const refreshBase = ref(5)
 try {
-  const saved = Number(localStorage.getItem(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`))
+  const saved = Number(localStorage.getItem(sk(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`)))
   if (REFRESH_BASE_OPTIONS.some((o) => o.value === saved)) refreshBase.value = saved
 } catch { /* 脏数据忽略 */ }
 function onRefreshBaseChange(v: number) {
   refreshBase.value = v
   try {
-    localStorage.setItem(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`, String(v))
+    localStorage.setItem(sk(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`), String(v))
   } catch { /* 存储失败忽略 */ }
   // 重启定时器让新间隔立即生效；页签非激活时本来就没有定时器在跑
   stopTimers()

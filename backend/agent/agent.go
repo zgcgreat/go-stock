@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -632,6 +633,22 @@ func hasAgentData(dir string) bool {
 
 func deepAgentRootDir() string {
 	return RootDir()
+}
+
+// UserRootDir 返回指定用户的数据根目录（014 批次 T14）。
+//
+//   - userID == 0：返回 RootDir()，桌面端行为与改造前**完全一致**（零影响）；
+//   - userID > 0：返回 RootDir()/users/<userID>，Web 端多用户各自独立目录，
+//     用户画像、报告归档等文件型数据互不可见。
+//
+// 注意：本函数不自动创建目录（惰性创建），避免为从未使用过的用户预创建空目录。
+// 见 02-design.md D16。
+func UserRootDir(userID uint) string {
+	root := RootDir()
+	if userID == 0 {
+		return root
+	}
+	return filepath.Join(root, "users", strconv.FormatUint(uint64(userID), 10))
 }
 
 func errorRecoveryMiddleware() compose.ToolMiddleware {

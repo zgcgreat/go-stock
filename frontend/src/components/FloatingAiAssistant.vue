@@ -325,10 +325,15 @@ import 'md-editor-v3/lib/preview.css'
 import 'katex/dist/katex.min.css'
 import html2canvas from 'html2canvas'
 import { enhanceCodeBlocks, getCodeTheme } from '../utils/codeBlockEnhancer.js'
+import { scopedKey } from '../utils/auth.js'
 
 const DEFAULT_VISIBLE_COUNT = 20
 const COLLAPSE_CHAR_LIMIT = 200
 const STORAGE_KEY_MODEL_ID = 'go-stock-ai-last-model-id'
+
+// 014 批次 T15（AC-20）：按登录用户命名空间化，避免同一浏览器切换账号后
+// 沿用上一个人的会话 / 模型选择。桌面端无 user_info 时 scopedKey 原样返回。
+const sk = (k) => scopedKey(k)
 
 const route = useRoute()
 // 注意：抽屉遮罩层 z-index 很高，使用全局 notification/message 可能被遮罩盖住。
@@ -867,7 +872,7 @@ onMounted(() => {
     })
     if (aiConfigOptions.value.length) {
       // 优先使用 localStorage 中保存的上一次模型 ID
-      const lastModelId = localStorage.getItem(STORAGE_KEY_MODEL_ID)
+      const lastModelId = localStorage.getItem(sk(STORAGE_KEY_MODEL_ID))
       if (lastModelId) {
         const foundId = Number(lastModelId)
         // 检查该 ID 是否仍然可用
@@ -887,7 +892,7 @@ onMounted(() => {
 // 监听模型选择变化，保存到 localStorage
 watch(aiConfigId, (newId) => {
   if (newId != null) {
-    localStorage.setItem(STORAGE_KEY_MODEL_ID, String(newId))
+    localStorage.setItem(sk(STORAGE_KEY_MODEL_ID), String(newId))
   }
 })
 </script>

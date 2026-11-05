@@ -2381,6 +2381,9 @@ type RzrqTrendData struct {
 // UserKey 为用户标识（当前无账号体系，用 machineID+sessionID 组合），见方案文档 6.1。
 type AgentFeedback struct {
 	gorm.Model
+	// UserID 用户隔离（014 批次 T12）：Web 端由服务端按登录用户写入，0 = 桌面端。
+	// UserKey 仍保留（机器维度 + 可选 session 维度），Web 端服务端覆盖为 u:<userID>。
+	UserID     uint      `json:"userId" gorm:"column:user_id;index"`
 	UserKey    string    `json:"userKey" gorm:"index;size:64"`   // 用户标识
 	SessionID  string    `json:"sessionId" gorm:"index;size:64"` // 会话标识
 	Question   string    `json:"question" gorm:"type:text"`      // 触发反馈的问题

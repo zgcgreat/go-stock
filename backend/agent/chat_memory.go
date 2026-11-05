@@ -10,20 +10,29 @@ import (
 type ChatMemoryService struct {
 	sessionID string
 	maxMemory int
+	// userID 用户隔离（014 批次 T13）：0 = 桌面端语义（不过滤）。
+	userID uint
 }
 
 func NewChatMemoryService(sessionID string, maxMemory int) *ChatMemoryService {
+	return NewChatMemoryServiceWithUser(sessionID, maxMemory, 0)
+}
+
+// NewChatMemoryServiceWithUser 构造带用户维度的对话记忆服务（014 批次 T13）。
+func NewChatMemoryServiceWithUser(sessionID string, maxMemory int, userID uint) *ChatMemoryService {
 	if maxMemory <= 0 {
 		maxMemory = 20
 	}
 	return &ChatMemoryService{
 		sessionID: sessionID,
 		maxMemory: maxMemory * 2,
+		userID:    userID,
 	}
 }
 
 func (s *ChatMemoryService) AddUserMessage(content string) error {
 	memory := &db.ChatMemory{
+		UserID:    s.userID,
 		SessionID: s.sessionID,
 		Role:      "user",
 		Content:   content,
@@ -33,6 +42,7 @@ func (s *ChatMemoryService) AddUserMessage(content string) error {
 
 func (s *ChatMemoryService) AddAssistantMessage(content string) error {
 	memory := &db.ChatMemory{
+		UserID:    s.userID,
 		SessionID: s.sessionID,
 		Role:      "assistant",
 		Content:   content,
@@ -41,7 +51,7 @@ func (s *ChatMemoryService) AddAssistantMessage(content string) error {
 }
 
 func (s *ChatMemoryService) GetHistoryMessages() ([]*schema.Message, error) {
-	memories, err := db.GetRecentChatMemory(s.sessionID, s.maxMemory)
+	memories, err := db.GetRecentChatMemoryByUser(s.sessionID, s.userID, s.maxMemory)
 	if err != nil {
 		logger.SugaredLogger.Errorf("GetChatMemoryList failed: %v", err)
 		return nil, err
@@ -65,7 +75,7 @@ func (s *ChatMemoryService) GetHistoryMessages() ([]*schema.Message, error) {
 }
 
 func (s *ChatMemoryService) GetHistory() ([]string, error) {
-	memories, err := db.GetRecentChatMemory(s.sessionID, s.maxMemory)
+	memories, err := db.GetRecentChatMemoryByUser(s.sessionID, s.userID, s.maxMemory)
 	if err != nil {
 		logger.SugaredLogger.Errorf("GetChatMemoryList failed: %v", err)
 		return nil, err
@@ -99,5 +109,5 @@ func (s *ChatMemoryService) GetFormattedHistory() (string, error) {
 }
 
 func (s *ChatMemoryService) Clear() error {
-	return db.ClearChatMemory(s.sessionID)
+	return db.ClearChatMemoryByUser(s.sessionID, s.userID)
 }

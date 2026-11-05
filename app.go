@@ -3714,7 +3714,7 @@ func (a *App) GetCronTaskTypes() []lo.Tuple2[string, string] {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (a *App) GenerateDailyReviewNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewDailyReviewApi().GenerateDailyReview(a.ctx, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewDailyReviewApi().GenerateDailyReview(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成复盘报告失败：%v", err)
 		}
@@ -3724,22 +3724,22 @@ func (a *App) GenerateDailyReviewNow(date string, aiConfigId int, sysPromptId in
 
 // GetDailyReviewByDate 按日期查询复盘报告
 func (a *App) GetDailyReviewByDate(date string) *models.DailyReview {
-	return agent.NewDailyReviewApi().GetDailyReviewByDate(date)
+	return agent.NewDailyReviewApi().GetDailyReviewByDate(0, date)
 }
 
 // GetLatestDailyReview 查询最近一条复盘报告
 func (a *App) GetLatestDailyReview() *models.DailyReview {
-	return agent.NewDailyReviewApi().GetLatestDailyReview()
+	return agent.NewDailyReviewApi().GetLatestDailyReview(0)
 }
 
 // GetDailyReviewList 分页查询历史复盘报告
 func (a *App) GetDailyReviewList(page int, pageSize int) *models.DailyReviewPageData {
-	return agent.NewDailyReviewApi().GetDailyReviewList(page, pageSize)
+	return agent.NewDailyReviewApi().GetDailyReviewList(0, page, pageSize)
 }
 
 // DeleteDailyReview 删除复盘报告
 func (a *App) DeleteDailyReview(id uint) string {
-	err := agent.NewDailyReviewApi().DeleteDailyReview(id)
+	err := agent.NewDailyReviewApi().DeleteDailyReview(0, id)
 	if err != nil {
 		return fmt.Sprintf("删除失败：%v", err)
 	}
@@ -3755,7 +3755,7 @@ func (a *App) DeleteDailyReview(id uint) string {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (a *App) GenerateMorningStrategyNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(a.ctx, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(a.ctx, 0, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成盘前策略失败：%v", err)
 		}
@@ -3765,22 +3765,22 @@ func (a *App) GenerateMorningStrategyNow(date string, aiConfigId int, sysPromptI
 
 // GetMorningStrategyByDate 按日期查询盘前策略
 func (a *App) GetMorningStrategyByDate(date string) *models.MorningStrategy {
-	return agent.NewMorningStrategyApi().GetMorningStrategyByDate(date)
+	return agent.NewMorningStrategyApi().GetMorningStrategyByDate(0, date)
 }
 
 // GetLatestMorningStrategy 查询最近一条盘前策略
 func (a *App) GetLatestMorningStrategy() *models.MorningStrategy {
-	return agent.NewMorningStrategyApi().GetLatestMorningStrategy()
+	return agent.NewMorningStrategyApi().GetLatestMorningStrategy(0)
 }
 
 // GetMorningStrategyList 分页查询历史盘前策略
 func (a *App) GetMorningStrategyList(page int, pageSize int) *models.MorningStrategyPageData {
-	return agent.NewMorningStrategyApi().GetMorningStrategyList(page, pageSize)
+	return agent.NewMorningStrategyApi().GetMorningStrategyList(0, page, pageSize)
 }
 
 // DeleteMorningStrategy 删除盘前策略
 func (a *App) DeleteMorningStrategy(id uint) string {
-	err := agent.NewMorningStrategyApi().DeleteMorningStrategy(id)
+	err := agent.NewMorningStrategyApi().DeleteMorningStrategy(0, id)
 	if err != nil {
 		return fmt.Sprintf("删除失败：%v", err)
 	}

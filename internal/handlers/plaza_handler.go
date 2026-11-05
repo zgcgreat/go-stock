@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -378,6 +379,48 @@ func GetPlazaSyncStatus(c *gin.Context) {
 	})
 }
 
+// sanitizePlazaProxyPath 归一化并校验广场代理的相对路径（014 批次 T18）。
+//
+// 规则：
+//   - 空串 → "/"（根路径）；
+//   - 反斜杠先统一成正斜杠，避免 Windows 风格变体绕过；
+//   - 任何一段为 ".." 一律拒绝（先拒绝再归一化，不做"清理后放行"，
+//     避免 `....//`、编码变体等绕过）；
+//   - URL 编码的 %2e%2e 变体解码后同样按 ".." 段拒绝；
+//   - 归一化结果必须以 "/" 开头。
+func sanitizePlazaProxyPath(raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "/", true
+	}
+	p = strings.ReplaceAll(p, "\\", "/")
+	for _, candidate := range []string{p} {
+		if decoded, err := url.PathUnescape(candidate); err == nil && decoded != candidate {
+			candidate = decoded
+		}
+		for _, seg := range strings.Split(strings.ReplaceAll(candidate, "\\", "/"), "/") {
+			if seg == ".." {
+				return "", false
+			}
+		}
+	}
+	cleaned := path.Clean("/" + strings.TrimPrefix(p, "/"))
+	if !strings.HasPrefix(cleaned, "/") {
+		return "", false
+	}
+	return cleaned, true
+}
+
+// pathWithinBase 判断目标路径是否仍在 base 路径前缀之内。
+// base 路径为空或为根（形如 https://host）时不限制。
+func pathWithinBase(target, basePath string) bool {
+	basePath = path.Clean("/" + strings.TrimPrefix(basePath, "/"))
+	if basePath == "/" {
+		return true
+	}
+	return target == basePath || strings.HasPrefix(target, basePath+"/")
+}
+
 // PlazaProxy 服务端代理提示词/技能广场的外部 API 请求。
 // Web 模式下浏览器直连外部 HTTP 会被混合内容拦截且存在 CORS 问题，
 // 这里由服务端转发，请求始终同源。目标地址需通过内网/保留地址校验（SSRF 防护）。
@@ -424,11 +467,45 @@ func PlazaProxy(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T18：路径穿越防护
+	//
+	// req.Path 由前端传入，若直接拼接就可能用 `..` 跳出 base 的路径前缀，
+	// 代理到广场服务的未授权端点（如 /admin/*）。这里做三件事：
+	//   1. 归一化前先拒绝任何含 `..` 段的路径（不做"清理后再放行"，
+	//      避免 `....//` 之类的编码变体绕过）；
+	//   2. path.Clean 归一化，保证最终路径以 `/` 开头且不含 `.` / `..` 段；
+	//   3. 拼接后再解析一次完整 URL，确认主机未被拼接结果改写，
+	//      且最终路径仍落在 base 的路径前缀之内。
+	cleanPath, ok := sanitizePlazaProxyPath(req.Path)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "path 不合法：不允许包含 .. 路径穿越片段"})
+		return
+	}
+
 	target := base
-	if !strings.HasPrefix(req.Path, "/") {
+	if !strings.HasPrefix(cleanPath, "/") {
 		target += "/"
 	}
-	target += req.Path
+	target += cleanPath
+
+	// 拼接结果复核：主机必须与 base 一致，路径必须仍在 base 前缀内
+	targetURL, err := url.Parse(target)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "目标地址不合法"})
+		return
+	}
+	if targetURL.Hostname() != parsedBase.Hostname() {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问外部主机"})
+		return
+	}
+	if isSSRFBlockedHost(targetURL.Hostname()) {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问内网地址"})
+		return
+	}
+	if !pathWithinBase(targetURL.Path, parsedBase.Path) {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "path 超出允许的广场根路径"})
+		return
+	}
 
 	// 广场线路实测存在「空闲后首个连接长时间停顿，紧接着毫秒级成功」的抖动，且停顿点漂移：
 	// 2026-10-31 实测先是 TCP dial 8s 超时，随后又是 TLS handshake timeout——

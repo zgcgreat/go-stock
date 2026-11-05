@@ -11,6 +11,7 @@ import (
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
+	"go-stock/backend/services"
 )
 
 // DailyReviewApi 每日自动复盘 API
@@ -42,15 +43,20 @@ const dailyReviewDefaultSysPrompt = `你是一位拥有20年A股实战经验的�
 （基于今日数据的推演要点与注意事项，不超过 5 条）`
 
 // GenerateDailyReview 生成每日复盘报告（全流程编排，同步执行，调用方自行决定是否放协程）
-func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (*models.DailyReview, error) {
+//
+// 014 批次 T13：userID 为报告归属用户（桌面端 0 = 不过滤；Web 端为登录用户）。
+// 素材拼装、落库、并发防抖检查一律按该用户收敛，避免 A 的交易明细进入 B 的复盘。
+func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, userID uint, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (*models.DailyReview, error) {
 	if date == "" {
 		date = time.Now().Format("2006-01-02")
 	}
-	logger.SugaredLogger.Infof("开始生成每日复盘报告：%s（trigger=%s, aiConfigId=%d, sysPromptId=%d, agentMode=%s）", date, triggerType, aiConfigId, sysPromptId, agentMode)
+	logger.SugaredLogger.Infof("开始生成每日复盘报告：%s（trigger=%s, aiConfigId=%d, sysPromptId=%d, agentMode=%s, userID=%d）", date, triggerType, aiConfigId, sysPromptId, agentMode, userID)
 
 	// 并发防抖：当日已有 generating 记录且未超时（10 分钟，防止进程被杀导致永久卡 generating）
 	var existing models.DailyReview
-	db.Dao.Where("review_date = ?", date).First(&existing)
+	reviewQ := db.Dao.Where("review_date = ?", date)
+	reviewQ = data.ApplyUserFilter(reviewQ, userID)
+	reviewQ.First(&existing)
 	if existing.ID != 0 && existing.Status == "generating" && time.Since(existing.UpdatedAt) < 10*time.Minute {
 		return nil, fmt.Errorf("%s 的复盘报告正在生成中，请稍候", date)
 	}
@@ -69,7 +75,7 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, a
 	// Upsert：一天一条，重新生成覆盖
 	review := existing
 	if review.ID == 0 {
-		review = models.DailyReview{ReviewDate: date}
+		review = models.DailyReview{ReviewDate: date, UserID: userID}
 	}
 	review.Status = "generating"
 	review.TriggerType = triggerType
@@ -81,7 +87,7 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, a
 	}
 
 	start := time.Now()
-	material := a.buildDailyReviewMaterial(date)
+	material := a.buildDailyReviewMaterial(userID, date)
 	prompt := fmt.Sprintf("请生成 %s 的每日复盘报告。\n\n# 当日素材\n%s", date, material)
 
 	// sysPromptId>0 时使用提示词模板内容（ChatWithContext 内部按 ID 加载），否则注入内置复盘提示词
@@ -98,6 +104,7 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, date string, a
 		ThinkingMode:      thinking,
 		AgentMode:         agentMode,
 		SysPromptOverride: sysPromptOverride,
+		UserID:            userID,
 	})
 	for msg := range ch {
 		if msg == nil {
@@ -151,7 +158,10 @@ func (a *DailyReviewApi) emitEvent(ctx context.Context, date string, review mode
 }
 
 // buildDailyReviewMaterial 拼装当日复盘素材 Markdown（各段容错，无数据时显式标注防 AI 幻觉）
-func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
+//
+// 014 批次 T13：userID 决定「交易记录」这一段的数据范围（走 backend/services 的
+// 带过滤实现）。市场统计、龙虎榜等为全站公共数据，不按用户切分。
+func (a *DailyReviewApi) buildDailyReviewMaterial(userID uint, date string) string {
 	sb := &strings.Builder{}
 
 	// 1. 市场统计：当日收盘快照 + 情绪演变 + 近5日趋势
@@ -191,7 +201,11 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
 
 	// 2. 当日交易记录
 	sb.WriteString("\n## 2. 当日交易记录\n")
-	trades, err := data.NewStockDataApi().GetTradingRecordList(data.TradingRecordListQuery{Page: 1, PageSize: 50, StartDate: date, EndDate: date})
+	// 014 批次 T13：改走 backend/services 的带用户过滤实现
+	// （data 层 GetTradingRecordList 忽略 UserID，会把全站交易记录拼进素材）
+	trades, err := services.GetTradingService().GetTradingRecordList(data.TradingRecordListQuery{
+		Page: 1, PageSize: 50, StartDate: date, EndDate: date, UserID: userID,
+	})
 	if err != nil || trades == nil || len(trades.List) == 0 {
 		sb.WriteString("（无数据，今日无交易）\n")
 	} else {
@@ -207,7 +221,7 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
 			}
 			fmt.Fprintf(sb, "- %s[%s] %s %.2f元 x %d股%s%s\n", t.StockName, t.StockCode, t.Direction, t.Price, t.Volume, reason, mindset)
 		}
-		if stat, e := data.NewStockDataApi().GetTradingRecordStatistics(); e == nil && stat != nil {
+		if stat, e := services.GetTradingService().GetTradingRecordStatistics(userID); e == nil && stat != nil {
 			fmt.Fprintf(sb, "- 当日合计：买入 %.2f 元，卖出 %.2f 元，今日总盈亏 %.2f 元（收益率 %.2f%%）\n",
 				stat.TodayBuyAmount, stat.TodaySellAmount, stat.TodayProfit, stat.TodayProfitRate)
 		}
@@ -256,7 +270,9 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
 	prevDate := prevTradeDate(date)
 	sb.WriteString("\n## 4. 昨日盘前策略预判（用于检验实际走势 vs 预判）\n")
 	var prevStrategy models.MorningStrategy
-	db.Dao.Where("strategy_date = ? AND status = ?", prevDate, "success").First(&prevStrategy)
+	prevStrategyQ := db.Dao.Where("strategy_date = ? AND status = ?", prevDate, "success")
+	prevStrategyQ = data.ApplyUserFilter(prevStrategyQ, userID)
+	prevStrategyQ.First(&prevStrategy)
 	if prevStrategy.ID == 0 {
 		sb.WriteString("（无数据）\n")
 	} else {
@@ -269,7 +285,9 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
 	}
 	sb.WriteString("\n## 5. 前一交易日复盘摘要（衔接参考）\n")
 	var prevReview models.DailyReview
-	db.Dao.Where("review_date < ? AND status = ?", date, "success").Order("review_date DESC").First(&prevReview)
+	prevReviewQ := db.Dao.Where("review_date < ? AND status = ?", date, "success")
+	prevReviewQ = data.ApplyUserFilter(prevReviewQ, userID)
+	prevReviewQ.Order("review_date DESC").First(&prevReview)
 	if prevReview.ID == 0 {
 		sb.WriteString("（无数据）\n")
 	} else {
@@ -280,9 +298,12 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(date string) string {
 }
 
 // GetDailyReviewByDate 按日期查询复盘报告
-func (a *DailyReviewApi) GetDailyReviewByDate(date string) *models.DailyReview {
+// 014 批次 T13：按 userID 过滤（userID=0 不过滤，桌面端语义）
+func (a *DailyReviewApi) GetDailyReviewByDate(userID uint, date string) *models.DailyReview {
 	var review models.DailyReview
-	err := db.Dao.Where("review_date = ?", date).First(&review).Error
+	q := db.Dao.Where("review_date = ?", date)
+	q = data.ApplyUserFilter(q, userID)
+	err := q.First(&review).Error
 	if err != nil {
 		return nil
 	}
@@ -298,9 +319,12 @@ func (a *DailyReviewApi) GetDailyReviewByDate(date string) *models.DailyReview {
 }
 
 // GetLatestDailyReview 查询最近一条复盘报告
-func (a *DailyReviewApi) GetLatestDailyReview() *models.DailyReview {
+// 014 批次 T13：按 userID 过滤
+func (a *DailyReviewApi) GetLatestDailyReview(userID uint) *models.DailyReview {
 	var review models.DailyReview
-	err := db.Dao.Order("review_date DESC").First(&review).Error
+	q := db.Dao.Model(&models.DailyReview{})
+	q = data.ApplyUserFilter(q, userID)
+	err := q.Order("review_date DESC").First(&review).Error
 	if err != nil {
 		return nil
 	}
@@ -308,7 +332,8 @@ func (a *DailyReviewApi) GetLatestDailyReview() *models.DailyReview {
 }
 
 // GetDailyReviewList 分页查询历史复盘报告（列表不带全文）
-func (a *DailyReviewApi) GetDailyReviewList(page, pageSize int) *models.DailyReviewPageData {
+// 014 批次 T13：按 userID 过滤
+func (a *DailyReviewApi) GetDailyReviewList(userID uint, page, pageSize int) *models.DailyReviewPageData {
 	if page < 1 {
 		page = 1
 	}
@@ -316,9 +341,13 @@ func (a *DailyReviewApi) GetDailyReviewList(page, pageSize int) *models.DailyRev
 		pageSize = 10
 	}
 	var total int64
-	db.Dao.Model(&models.DailyReview{}).Count(&total)
+	countQ := db.Dao.Model(&models.DailyReview{})
+	countQ = data.ApplyUserFilter(countQ, userID)
+	countQ.Count(&total)
 	var list []models.DailyReview
-	db.Dao.Order("review_date DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list)
+	listQ := db.Dao.Model(&models.DailyReview{})
+	listQ = data.ApplyUserFilter(listQ, userID)
+	listQ.Order("review_date DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list)
 	for i := range list {
 		list[i].Content = ""
 	}
@@ -330,8 +359,19 @@ func (a *DailyReviewApi) GetDailyReviewList(page, pageSize int) *models.DailyRev
 }
 
 // DeleteDailyReview 删除复盘报告
-func (a *DailyReviewApi) DeleteDailyReview(id uint) error {
-	return db.Dao.Delete(&models.DailyReview{}, id).Error
+// 014 批次 T13：按 userID 过滤，防止删掉他人报告；
+// 命中 0 行时返回明确错误（避免"删除成功"的假象掩盖越权或 id 不存在）。
+func (a *DailyReviewApi) DeleteDailyReview(userID uint, id uint) error {
+	q := db.Dao.Where("id = ?", id)
+	q = data.ApplyUserFilter(q, userID)
+	result := q.Delete(&models.DailyReview{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("复盘报告不存在或不属于当前用户")
+	}
+	return nil
 }
 
 // ---------------- 通用辅助（复盘/盘前策略共用） ----------------

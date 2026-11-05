@@ -186,8 +186,8 @@ function sanitizeKlts(v) {
  */
 function migrateCryptoPoolFromStock() {
   try {
-    if (localStorage.getItem(OKX_PERSIST_KEY)) return
-    const raw = localStorage.getItem(STOCK_PERSIST_KEY)
+    if (localStorage.getItem(scopedKey(OKX_PERSIST_KEY))) return
+    const raw = localStorage.getItem(scopedKey(STOCK_PERSIST_KEY))
     if (!raw) return
     const d = JSON.parse(raw) || {}
     if (!Array.isArray(d.pool)) return
@@ -195,8 +195,8 @@ function migrateCryptoPoolFromStock() {
     if (!crypto.length) return
     d.pool = d.pool.filter((e) => !crypto.includes(e))
     const { enabled, klt, minScore, families, channels, sound, voice } = d
-    localStorage.setItem(STOCK_PERSIST_KEY, JSON.stringify({ enabled, pool: d.pool, klt, minScore, families, channels, sound, voice }))
-    localStorage.setItem(OKX_PERSIST_KEY, JSON.stringify({
+    localStorage.setItem(scopedKey(STOCK_PERSIST_KEY), JSON.stringify({ enabled, pool: d.pool, klt, minScore, families, channels, sound, voice }))
+    localStorage.setItem(scopedKey(OKX_PERSIST_KEY), JSON.stringify({
       enabled: false, pool: crypto, klt: '101', minScore: 6, families: ['buysell'], channels: ['app'], sound: true, voice: true,
     }))
   } catch { /* 脏数据忽略，不做迁移 */ }
@@ -210,11 +210,11 @@ migrateCryptoPoolFromStock()
  * 带迁移标记只执行一次：迁移后用户手动改回 5m 或换其他周期，不再强制覆盖。
  */
 function migrateOkxPoolTo15m() {
-  const FLAG = 'okx-pool-15m-migrated'
+  const FLAG = scopedKey('okx-pool-15m-migrated')
   try {
     if (localStorage.getItem(FLAG)) return
     localStorage.setItem(FLAG, '1')
-    for (const key of [OKX_PERSIST_KEY, OKX_LIVE_PERSIST_KEY]) {
+    for (const key of [scopedKey(OKX_PERSIST_KEY), scopedKey(OKX_LIVE_PERSIST_KEY)]) {
       const raw = localStorage.getItem(key)
       if (!raw) continue
       const d = JSON.parse(raw) || {}
@@ -502,7 +502,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
 
   function loadSettings() {
     try {
-      const raw = localStorage.getItem(opts.persistKey)
+      const raw = localStorage.getItem(scopedKey(opts.persistKey))
       if (!raw) return
       const d = JSON.parse(raw) || {}
       if (typeof d.enabled === 'boolean') state.enabled = d.enabled
@@ -557,7 +557,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
       try {
         const { enabled, pool, klt, minScore, families, channels, sound, voice, scanIntervalSec } = state
         const { enabled: atOn, bar: atBar, minScore: atMin, exitScore: atExit, intervalMin: atIv } = state.autoTrend
-        localStorage.setItem(opts.persistKey, JSON.stringify({
+        localStorage.setItem(scopedKey(opts.persistKey), JSON.stringify({
           enabled, pool, klt, minScore, families, channels, sound, voice, scanIntervalSec,
           autoTrend: opts.trendFollow ? { enabled: atOn, bar: atBar, minScore: atMin, exitScore: atExit, intervalMin: atIv } : undefined,
         }))

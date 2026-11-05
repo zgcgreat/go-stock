@@ -12,8 +12,13 @@ import {
   SetAiAssistantSessionPinned,
   DeleteAiAssistantSession
 } from '../../../wailsjs/go/main/App'
+import { scopedKey } from '../../utils/auth.js'
 
 const STORAGE_KEY_ACTIVE_SESSION = 'go-stock-agent-active-session'
+
+// 014 批次 T15（AC-20）：按登录用户命名空间化，避免同一浏览器切换账号后
+// 沿用上一个人的会话 / 模型选择。桌面端无 user_info 时 scopedKey 原样返回。
+const sk = (k) => scopedKey(k)
 
 /**
  * 多会话状态仓库
@@ -314,7 +319,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
   async function setActiveSession(sid) {
     if (!sid) return
     activeSessionId.value = sid
-    localStorage.setItem(STORAGE_KEY_ACTIVE_SESSION, sid)
+    localStorage.setItem(sk(STORAGE_KEY_ACTIVE_SESSION), sid)
     ensureSessionState(sid)
     await loadSessionMessages(sid)
     nextTick(() => {
@@ -356,7 +361,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
   async function loadHistory() {
     await refreshSessionList()
     if (!activeSessionId.value) {
-      const remembered = localStorage.getItem(STORAGE_KEY_ACTIVE_SESSION)
+      const remembered = localStorage.getItem(sk(STORAGE_KEY_ACTIVE_SESSION))
       if (remembered) {
         // 上次会话若不在「最近 10 条」内，也仍需恢复它，并临时挂到列表顶部以便可见
         if (!sessionOrder.value.some(s => s.sessionId === remembered)) {
@@ -374,7 +379,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
     }
     const sid = activeSessionId.value
     const st = ensureSessionState(sid)
-    localStorage.setItem(STORAGE_KEY_ACTIVE_SESSION, sid)
+    localStorage.setItem(sk(STORAGE_KEY_ACTIVE_SESSION), sid)
     await loadSessionMessages(sid)
     // 无历史内容时给当前会话补欢迎语
     if (st.messages.length === 0) {

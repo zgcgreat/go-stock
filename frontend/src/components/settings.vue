@@ -24,6 +24,69 @@ const message = useMessage()
 // Web 端不走赞助码：VIP 由本地用户管理（管理员设置 vipLevel）发放，设置页隐藏赞助码入口
 const {isWebMode} = useIsWebMode()
 
+// ===== 014 批次 T16（AC-5）：密钥字段「已配置」状态 + 保存时不回传密钥明文 =====
+//
+// Web 端 GET /config 返回的是**脱敏**结果：机密字段根本不在响应里，只带
+// `<字段名>Configured` 布尔位。若前端照单全传（把 undefined 当空串下发），
+// 一方面会把用户自己已保存的密钥清空，另一方面在服务端「留空=不修改」的
+// 兜底之外又制造了一条密钥横向扩散的路径。
+//
+// 这里的做法：
+//   1. 读取后记录每个密钥字段是否「已配置」，界面显示「已配置 / 未配置」；
+//   2. 保存时**只在用户本次显式输入了新值**时才带上该字段，其余一律不下发；
+//   3. 桌面端保持原样（桌面端能拿到真实值，清空即清空，行为零变化）。
+const SENSITIVE_SETTING_FIELDS = [
+  'tushareToken', 'iwencaiApiKey', 'emApiKey', 'deepSeekSearchApiKey',
+  'dingRobot', 'feishuRobot', 'feishuSecret', 'feishuAppSecret',
+  'okxApiKey', 'okxSecretKey', 'okxPassphrase',
+  'okxLiveApiKey', 'okxLiveSecretKey', 'okxLivePassphrase',
+]
+
+// secretConfigured: 字段名 -> 是否已配置
+const secretConfigured = ref({})
+
+function isSecretConfigured(field) {
+  return !!secretConfigured.value[field]
+}
+
+function secretHintText(field) {
+  return isSecretConfigured(field) ? '已配置（留空表示不修改）' : '未配置'
+}
+
+// 从脱敏响应里记录各密钥字段的配置状态（Web 端读 xxxConfigured；桌面端按值非空判断）
+function applySecretConfiguredState(res) {
+  const state = {}
+  for (const field of SENSITIVE_SETTING_FIELDS) {
+    if (typeof res?.[field + 'Configured'] === 'boolean') {
+      state[field] = res[field + 'Configured']
+    } else {
+      state[field] = !!res?.[field]
+    }
+  }
+  secretConfigured.value = state
+}
+
+// 保存时的密钥取值策略：
+//   - 桌面端：原样返回（清空即清空，保持既有行为）
+//   - Web 端：空值一律不下发（undefined 会被 JSON.stringify 直接丢弃）
+function secretValue(v) {
+  if (!isWebMode.value) return v
+  if (typeof v !== 'string') return undefined
+  return v.trim() === '' ? undefined : v
+}
+
+// AI 配置列表里的密钥同样处理（apiKey / extraHeaders）
+function sanitizeAiConfigsForSave(list) {
+  const arr = Array.isArray(list) ? list : []
+  if (!isWebMode.value) return arr
+  return arr.map((cfg) => {
+    const out = { ...cfg }
+    if (typeof out.apiKey !== 'string' || out.apiKey.trim() === '') delete out.apiKey
+    if (typeof out.extraHeaders !== 'string' || out.extraHeaders.trim() === '') delete out.extraHeaders
+    return out
+  })
+}
+
 // HelpTip 表单项 label 的问号图标 + 悬停提示（lines 支持字符串或多行数组，每行一个 div）（上游 2872d65）
 const HelpTip = defineComponent({
   props: { lines: { type: [String, Array], required: true } },
@@ -337,6 +400,7 @@ onMounted(() => {
   loadContractProxy()
   GetConfig().then(res => {
     console.log('GetConfig 返回数据:', res)
+    applySecretConfiguredState(res)
     formValue.value.ID = res.ID || 1
     formValue.value.tushareToken = res.tushareToken
     formValue.value.iwencaiApiKey = res.iwencaiApiKey || ''
@@ -525,20 +589,20 @@ function saveConfig() {
   let config = {
     ID: formValue.value.ID,
     dingPushEnable: formValue.value.dingPush.enable,
-    dingRobot: formValue.value.dingPush.dingRobot,
+    dingRobot: secretValue(formValue.value.dingPush.dingRobot),
     feishuPushEnable: formValue.value.feishuPush.enable,
-    feishuRobot: formValue.value.feishuPush.feishuRobot,
-    feishuSecret: formValue.value.feishuPush.feishuSecret,
+    feishuRobot: secretValue(formValue.value.feishuPush.feishuRobot),
+    feishuSecret: secretValue(formValue.value.feishuPush.feishuSecret),
     localPushEnable: formValue.value.localPush.enable,
     updateBasicInfoOnStart: formValue.value.updateBasicInfoOnStart,
     refreshInterval: formValue.value.refreshInterval,
     openAiEnable: formValue.value.openAI.enable,
-    aiConfigs: formValue.value.openAI.aiConfigs,
+    aiConfigs: sanitizeAiConfigsForSave(formValue.value.openAI.aiConfigs),
     // 序列化aiConfigs列表以传递给后端
-    tushareToken: formValue.value.tushareToken,
-    iwencaiApiKey: formValue.value.iwencaiApiKey,
-    emApiKey: formValue.value.emApiKey,
-    deepSeekSearchApiKey: formValue.value.deepSeekSearchApiKey,
+    tushareToken: secretValue(formValue.value.tushareToken),
+    iwencaiApiKey: secretValue(formValue.value.iwencaiApiKey),
+    emApiKey: secretValue(formValue.value.emApiKey),
+    deepSeekSearchApiKey: secretValue(formValue.value.deepSeekSearchApiKey),
     prompt: formValue.value.openAI.prompt,
     questionTemplate: formValue.value.openAI.questionTemplate,
     crawlTimeOut: formValue.value.openAI.crawlTimeOut,
@@ -556,12 +620,12 @@ function saveConfig() {
     httpProxyEnabled:formValue.value.httpProxyEnabled,
     // [007] 代理作用范围 + OKX 交易设置提交
     httpProxyMode:formValue.value.httpProxyMode || "overseas",
-    okxApiKey:formValue.value.okxApiKey,
-    okxSecretKey:formValue.value.okxSecretKey,
-    okxPassphrase:formValue.value.okxPassphrase,
-    okxLiveApiKey:formValue.value.okxLiveApiKey,
-    okxLiveSecretKey:formValue.value.okxLiveSecretKey,
-    okxLivePassphrase:formValue.value.okxLivePassphrase,
+    okxApiKey:secretValue(formValue.value.okxApiKey),
+    okxSecretKey:secretValue(formValue.value.okxSecretKey),
+    okxPassphrase:secretValue(formValue.value.okxPassphrase),
+    okxLiveApiKey:secretValue(formValue.value.okxLiveApiKey),
+    okxLiveSecretKey:secretValue(formValue.value.okxLiveSecretKey),
+    okxLivePassphrase:secretValue(formValue.value.okxLivePassphrase),
     okxEnableTrade:formValue.value.okxEnableTrade,
     okxSimulated:formValue.value.okxSimulated,
     okxSignalTradeEnable:formValue.value.okxSignalTradeEnable,
@@ -916,6 +980,7 @@ function deletePrompt(ID) {
 
             <n-form-item-gi :span="11" label="问财API密钥：" path="iwencaiApiKey">
               <n-input type="password" placeholder="同花顺问财开放平台API Key" v-model:value="formValue.iwencaiApiKey" clearable show-password-on="click"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('iwencaiApiKey') }}</n-text>
               <n-tooltip placement="top">
                 <template #trigger>
                   <n-icon color="#0e7a0d" size="20">
@@ -938,6 +1003,7 @@ function deletePrompt(ID) {
 
             <n-form-item-gi :span="11" label="东财AI密钥：" path="emApiKey">
               <n-input type="password" placeholder="东方财富AI SaaS API Key" v-model:value="formValue.emApiKey" clearable show-password-on="click"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('emApiKey') }}</n-text>
               <n-tooltip placement="top">
                 <template #trigger>
                   <n-icon color="#0e7a0d" size="20">
@@ -959,6 +1025,7 @@ function deletePrompt(ID) {
 
             <n-form-item-gi :span="11" label="DeepSeek搜索密钥：" path="deepSeekSearchApiKey">
               <n-input type="password" placeholder="DeepSeek API Key（api.deepseek.com）" v-model:value="formValue.deepSeekSearchApiKey" clearable show-password-on="click"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('deepSeekSearchApiKey') }}</n-text>
               <n-tooltip placement="top">
                 <template #trigger>
                   <n-icon color="#0e7a0d" size="20">
@@ -1058,6 +1125,7 @@ function deletePrompt(ID) {
             <n-form-item-gi :span="22" v-if="formValue.dingPush.enable" label="钉钉机器人接口地址："
                             path="dingPush.dingRobot">
               <n-input placeholder="请输入钉钉机器人接口地址" v-model:value="formValue.dingPush.dingRobot"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('dingRobot') }}</n-text>
               <n-button type="primary" @click="sendTestNotice">发送测试通知</n-button>
             </n-form-item-gi>
 
@@ -1067,10 +1135,12 @@ function deletePrompt(ID) {
             <n-form-item-gi :span="22" v-if="formValue.feishuPush.enable" label="飞书机器人Webhook："
                             path="feishuPush.feishuRobot">
               <n-input placeholder="请输入飞书机器人Webhook地址" v-model:value="formValue.feishuPush.feishuRobot"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('feishuRobot') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="22" v-if="formValue.feishuPush.enable" label="飞书机器人签名密钥："
                             path="feishuPush.feishuSecret">
               <n-input placeholder="请输入飞书机器人签名密钥（选填）" v-model:value="formValue.feishuPush.feishuSecret"/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('feishuSecret') }}</n-text>
               <n-button type="primary" @click="sendFeishuTestNotice">发送飞书测试通知</n-button>
             </n-form-item-gi>
 
@@ -1134,21 +1204,27 @@ function deletePrompt(ID) {
             </n-gi>
             <n-form-item-gi :span="8" label="模拟盘 API Key" path="okxApiKey">
               <n-input type="password" show-password-on="click" placeholder="OKX 模拟交易环境创建的 API Key" v-model:value="formValue.okxApiKey" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxApiKey') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" label="模拟盘 Secret Key" path="okxSecretKey">
               <n-input type="password" show-password-on="click" placeholder="模拟盘 Secret Key" v-model:value="formValue.okxSecretKey" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxSecretKey') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" label="模拟盘口令" path="okxPassphrase">
               <n-input type="password" show-password-on="click" placeholder="模拟盘密钥的「口令」（非备注名）" v-model:value="formValue.okxPassphrase" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxPassphrase') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" label="实盘 API Key" path="okxLiveApiKey">
               <n-input type="password" show-password-on="click" placeholder="OKX 真实环境创建的 API Key" v-model:value="formValue.okxLiveApiKey" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxLiveApiKey') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" label="实盘 Secret Key" path="okxLiveSecretKey">
               <n-input type="password" show-password-on="click" placeholder="实盘 Secret Key" v-model:value="formValue.okxLiveSecretKey" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxLiveSecretKey') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" label="实盘口令" path="okxLivePassphrase">
               <n-input type="password" show-password-on="click" placeholder="实盘密钥的「口令」（非备注名）" v-model:value="formValue.okxLivePassphrase" clearable/>
+              <n-text depth="3" style="font-size: 12px;">{{ secretHintText('okxLivePassphrase') }}</n-text>
             </n-form-item-gi>
             <n-form-item-gi :span="8" path="okxEnableTrade">
               <template #label>OKX 交易<HelpTip :lines="['AI 助手交易权限总开关：开启后 AI 助手才可实际下单/撤单（如对话中说「用 OKX 市价买入 0.01 BTC」），关闭时仅可查询行情、持仓、账户等只读操作。', '与下方「模拟盘/实盘自动下单」无关：信号自动交易只受各自开关控制，不受此开关限制。']"/></template>
@@ -1437,6 +1513,7 @@ function deletePrompt(ID) {
                       <n-form-item-gi :span="12" label="令牌(apiKey)" :path="`openAI.aiConfigs[${index}].apiKey`">
                         <n-input type="password" placeholder="apiKey" v-model:value="aiConfig.apiKey" clearable
                                  show-password-on="click"/>
+                        <n-text depth="3" style="font-size: 12px;">{{ aiConfig.apiKeyConfigured ? '已配置（留空表示不修改）' : '未配置' }}</n-text>
                       </n-form-item-gi>
                       <n-form-item-gi :span="8" label="模型名称" :path="`openAI.aiConfigs[${index}].modelName`">
                         <n-select

@@ -102,18 +102,36 @@ func loadProjectInstructions(workDir string) string {
 //
 // 设计参考：Claude Code（~/.claude/profile.md）、Cursor（用户设置）。
 // 让 Agent 跨会话记住用户的风险偏好、关注市场、默认分析模式等。
+//
+// 014 批次 T14：按用户目录读取（Web 端各用户画像互不可见），
+// 路径解析复用 userProfilePaths（与 user_profile_learner.go 的写侧同源，避免读写不一致）。
 func loadUserProfile() string {
-	if !IsUserProfileEnabled() {
+	return loadUserProfileFor(0)
+}
+
+// loadUserProfileFor 读取指定用户的偏好文件并注入系统提示词。
+// userID=0 表示桌面端语义（公共目录）。
+func loadUserProfileFor(userID uint) string {
+	if !IsUserProfileEnabledFor(userID) {
 		return ""
 	}
-	rootDir := deepAgentRootDir()
-	if rootDir == "" || rootDir == "." {
+	primary, fallback := userProfilePaths(userID)
+	if primary == "" {
 		return ""
 	}
-	path := filepath.Join(rootDir, "memory", "user_profile.md")
-	// 走文件级 mtime 缓存（sysprompt_cache.go），文件未修改时免读盘。
-	content, _, _ := globalFileCache.readCachedFile(path)
-	text := strings.TrimSpace(content)
+	readProfile := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		// 走文件级 mtime 缓存（sysprompt_cache.go），文件未修改时免读盘。
+		content, _, _ := globalFileCache.readCachedFile(path)
+		return strings.TrimSpace(content)
+	}
+	text := readProfile(primary)
+	if text == "" && fallback != "" {
+		// 回退公共目录（分目录上线前的历史画像，保证老用户数据不丢）
+		text = readProfile(fallback)
+	}
 	if text == "" {
 		return ""
 	}

@@ -1,5 +1,6 @@
 <script setup>
 import {nextTick, reactive, ref, watch} from 'vue'
+import { scopedKey } from '../utils/auth.js'
 import {PromptPlazaRequest} from "../../wailsjs/go/main/App"
 import {useMessage} from "naive-ui"
 
@@ -27,8 +28,8 @@ const emit = defineEmits(['update:show', 'update:tab', 'logged-in'])
 const message = useMessage()
 
 const loginForm = reactive({
-  username: localStorage.getItem('promptPlazaUsername') || '',
-  password: localStorage.getItem('promptPlazaPassword') || ''
+  username: localStorage.getItem(scopedKey('promptPlazaUsername')) || '',
+  password: localStorage.getItem(scopedKey('promptPlazaPassword')) || ''
 })
 
 const registerForm = reactive({
@@ -141,9 +142,9 @@ function switchTab(tab) {
 }
 
 function onLoggedIn(data, username, password) {
-  localStorage.setItem('promptPlazaToken', data.token)
-  localStorage.setItem('promptPlazaUsername', username)
-  localStorage.setItem('promptPlazaPassword', password)
+  localStorage.setItem(scopedKey('promptPlazaToken'), data.token)
+  localStorage.setItem(scopedKey('promptPlazaUsername'), username)
+  localStorage.setItem(scopedKey('promptPlazaPassword'), password)
   emit('update:show', false)
   emit('logged-in', data)
 }

@@ -1,5 +1,6 @@
 <script setup>
 import {computed, onBeforeMount, onMounted, ref, reactive} from 'vue'
+import { scopedKey } from '../utils/auth.js'
 import {
   GetConfig, GetSponsorInfo, GetMachineId, CheckDeviceBinding, QuitApp,
   GetEffectiveSponsorVip, PromptPlazaRequest, ListFilesystemSkills,
@@ -30,7 +31,7 @@ const isWebMode = computed(() => {
   }
 })
 // 与提示词广场共用同一账号体系（同一 token）；Web 端改服务端会话制，不再读本地 Token
-const token = ref(isWebMode.value ? '' : (localStorage.getItem('promptPlazaToken') || ''))
+const token = ref(isWebMode.value ? '' : (localStorage.getItem(scopedKey('promptPlazaToken')) || ''))
 const currentUser = ref(null)
 const categories = ref([])
 const activeCategory = ref(null)
@@ -55,8 +56,8 @@ const detailModal = reactive({
 const loginModal = reactive({
   show: false,
   tab: 'login',
-  username: localStorage.getItem('promptPlazaUsername') || '',
-  password: localStorage.getItem('promptPlazaPassword') || '',
+  username: localStorage.getItem(scopedKey('promptPlazaUsername')) || '',
+  password: localStorage.getItem(scopedKey('promptPlazaPassword')) || '',
   nickname: ''
 })
 
@@ -100,9 +101,9 @@ async function initWebToken() {
   if (!isWebMode.value || webTokenInitialized.value) return
   webTokenInitialized.value = true
   if (token.value) return
-  localStorage.removeItem('promptPlazaToken')
-  localStorage.removeItem('promptPlazaUsername')
-  localStorage.removeItem('promptPlazaPassword')
+  localStorage.removeItem(scopedKey('promptPlazaToken'))
+  localStorage.removeItem(scopedKey('promptPlazaUsername'))
+  localStorage.removeItem(scopedKey('promptPlazaPassword'))
 
   const res = await PlazaSession()
   if (res.code === 0) {
@@ -146,9 +147,9 @@ onBeforeMount(() => {
 
 onMounted(async () => {
   // 011 批次：浏览走本地库，不再需要预登录；顺带清理旧版暴露在前端的广场凭据/Token
-  localStorage.removeItem('promptPlazaToken')
-  localStorage.removeItem('promptPlazaUsername')
-  localStorage.removeItem('promptPlazaPassword')
+  localStorage.removeItem(scopedKey('promptPlazaToken'))
+  localStorage.removeItem(scopedKey('promptPlazaUsername'))
+  localStorage.removeItem(scopedKey('promptPlazaPassword'))
   loadCategories()
   loadSkills()
   if (token.value) {
@@ -249,7 +250,7 @@ async function fetchCurrentUser() {
     checkDeviceLimit()
   } catch (e) {
     token.value = ''
-    localStorage.removeItem('promptPlazaToken')
+    localStorage.removeItem(scopedKey('promptPlazaToken'))
     currentUser.value = null
     // Web 端 token 失效自愈：清掉后立即重新派生登录（不展示登录页）
     if (isWebMode.value) {
@@ -344,9 +345,9 @@ async function handleLogin() {
       password: loginModal.password
     })
     token.value = data.token
-    localStorage.setItem('promptPlazaToken', data.token)
-    localStorage.setItem('promptPlazaUsername', loginModal.username)
-    localStorage.setItem('promptPlazaPassword', loginModal.password)
+    localStorage.setItem(scopedKey('promptPlazaToken'), data.token)
+    localStorage.setItem(scopedKey('promptPlazaUsername'), loginModal.username)
+    localStorage.setItem(scopedKey('promptPlazaPassword'), loginModal.password)
     currentUser.value = data.user
     loginModal.show = false
     message.success('登录成功')
@@ -366,9 +367,9 @@ async function handleRegister() {
       nickname: loginModal.nickname
     })
     token.value = data.token
-    localStorage.setItem('promptPlazaToken', data.token)
-    localStorage.setItem('promptPlazaUsername', loginModal.username)
-    localStorage.setItem('promptPlazaPassword', loginModal.password)
+    localStorage.setItem(scopedKey('promptPlazaToken'), data.token)
+    localStorage.setItem(scopedKey('promptPlazaUsername'), loginModal.username)
+    localStorage.setItem(scopedKey('promptPlazaPassword'), loginModal.password)
     currentUser.value = data.user
     loginModal.show = false
     loginModal.username = ''
@@ -391,7 +392,7 @@ function handleLogout() {
     negativeText: '取消',
     onPositiveClick: () => {
       token.value = ''
-      localStorage.removeItem('promptPlazaToken')
+      localStorage.removeItem(scopedKey('promptPlazaToken'))
       currentUser.value = null
       message.success('已退出登录')
       loadSkills()

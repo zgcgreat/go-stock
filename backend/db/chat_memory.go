@@ -6,7 +6,11 @@ import (
 )
 
 type ChatMemory struct {
-	ID        uint      `gorm:"primarykey" json:"id"`
+	ID uint `gorm:"primarykey" json:"id"`
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T13）。
+	// 此前 chat_memory 只有 session_id，而 Web 端 sessionId 由前端传入，
+	// 导致「用他人 sessionId 发起对话」即可读到对方的对话历史。
+	UserID    uint      `gorm:"column:user_id;index" json:"userId"`
 	SessionID string    `gorm:"index;size:64" json:"sessionId"`
 	Role      string    `gorm:"size:20" json:"role"`
 	Content   string    `gorm:"type:text" json:"content"`
@@ -37,14 +41,24 @@ func GetChatMemoryList(sessionID string, limit int) ([]ChatMemory, error) {
 }
 
 func GetRecentChatMemory(sessionID string, limit int) ([]ChatMemory, error) {
+	return GetRecentChatMemoryByUser(sessionID, 0, limit)
+}
+
+// GetRecentChatMemoryByUser 按用户读取对话历史（014 批次 T13）。
+// userID=0 表示桌面端语义（不过滤）。
+func GetRecentChatMemoryByUser(sessionID string, userID uint, limit int) ([]ChatMemory, error) {
 	var memories []ChatMemory
+	q := Dao.Model(&ChatMemory{})
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
 	var err error
 	if sessionID == "" {
-		err = Dao.Order("created_at DESC").
+		err = q.Order("created_at DESC").
 			Limit(limit).
 			Find(&memories).Error
 	} else {
-		err = Dao.Where("session_id = ?", sessionID).
+		err = q.Where("session_id = ?", sessionID).
 			Order("created_at DESC").
 			Limit(limit).
 			Find(&memories).Error
@@ -56,7 +70,16 @@ func GetRecentChatMemory(sessionID string, limit int) ([]ChatMemory, error) {
 }
 
 func ClearChatMemory(sessionID string) error {
-	return Dao.Where("session_id = ?", sessionID).Delete(&ChatMemory{}).Error
+	return ClearChatMemoryByUser(sessionID, 0)
+}
+
+// ClearChatMemoryByUser 按用户清空对话历史（014 批次 T13）。
+func ClearChatMemoryByUser(sessionID string, userID uint) error {
+	q := Dao.Where("session_id = ?", sessionID)
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
+	return q.Delete(&ChatMemory{}).Error
 }
 
 func AutoMigrate() {

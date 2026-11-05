@@ -51,7 +51,14 @@ func (a *UserProfileApi) GetUserProfileUpdatedAt() string {
 
 // GetUserProfileSnapshot 一次读取画像内容、启用状态、更新时间和完整度。
 func (a *UserProfileApi) GetUserProfileSnapshot() *UserProfileSnapshot {
-	content := NewUserProfileLearner().Get()
+	return a.GetUserProfileSnapshotByUserID(0)
+}
+
+// GetUserProfileSnapshotByUserID 读取指定用户的画像快照（014 批次 T13/T14）。
+// userID=0 表示桌面端语义。
+func (a *UserProfileApi) GetUserProfileSnapshotByUserID(userID uint) *UserProfileSnapshot {
+	learner := NewUserProfileLearnerWithUser(userID)
+	content := learner.Get()
 	total := len(userProfileFieldLabels)
 	known := 0
 	for _, label := range userProfileFieldLabels {
@@ -66,7 +73,32 @@ func (a *UserProfileApi) GetUserProfileSnapshot() *UserProfileSnapshot {
 			}
 		}
 	}
-	return &UserProfileSnapshot{Content: content, Enabled: IsUserProfileEnabled(), UpdatedAt: NewUserProfileLearner().UpdatedAt(), KnownFields: known, TotalFields: total}
+	return &UserProfileSnapshot{Content: content, Enabled: IsUserProfileEnabledFor(userID), UpdatedAt: learner.UpdatedAt(), KnownFields: known, TotalFields: total}
+}
+
+// GetUserProfileByUserID 读取指定用户的画像内容（014 批次 T14）。
+func (a *UserProfileApi) GetUserProfileByUserID(userID uint) string {
+	return NewUserProfileLearnerWithUser(userID).Get()
+}
+
+// GetUserProfileUpdatedAtByUserID 读取指定用户画像的最后更新时间（014 批次 T14）。
+func (a *UserProfileApi) GetUserProfileUpdatedAtByUserID(userID uint) string {
+	return NewUserProfileLearnerWithUser(userID).UpdatedAt()
+}
+
+// SaveUserProfileByUserID 保存指定用户的画像（014 批次 T14）。
+func (a *UserProfileApi) SaveUserProfileByUserID(userID uint, content string) error {
+	return NewUserProfileLearnerWithUser(userID).Save(content)
+}
+
+// RelearnUserProfileByUserID 按用户重新学习画像（014 批次 T13/T14）。
+func (a *UserProfileApi) RelearnUserProfileByUserID(userID uint) (string, error) {
+	return NewUserProfileLearnerWithUser(userID).Relearn()
+}
+
+// ClearUserProfileByUserID 清空指定用户的画像（014 批次 T14）。
+func (a *UserProfileApi) ClearUserProfileByUserID(userID uint) error {
+	return NewUserProfileLearnerWithUser(userID).Clear()
 }
 
 // GetUserProfileEnabled 返回用户画像是否会注入 Agent。
@@ -74,9 +106,19 @@ func (a *UserProfileApi) GetUserProfileEnabled() bool {
 	return IsUserProfileEnabled()
 }
 
+// GetUserProfileEnabledByUserID 返回指定用户的画像是否会注入 Agent（014 批次 T14）。
+func (a *UserProfileApi) GetUserProfileEnabledByUserID(userID uint) bool {
+	return IsUserProfileEnabledFor(userID)
+}
+
 // SetUserProfileEnabled 设置用户画像是否注入 Agent。
 func (a *UserProfileApi) SetUserProfileEnabled(enabled bool) error {
 	return SetUserProfileEnabled(enabled)
+}
+
+// SetUserProfileEnabledByUserID 设置指定用户的画像启用状态（014 批次 T14）。
+func (a *UserProfileApi) SetUserProfileEnabledByUserID(userID uint, enabled bool) error {
+	return SetUserProfileEnabledFor(userID, enabled)
 }
 
 // SaveUserProfile 手动覆盖画像。

@@ -11,6 +11,7 @@ import {
   GetMorningStrategyByDate, GetMorningStrategyList, GetPromptTemplates
 } from '../../wailsjs/go/main/App'
 import {MdPreview} from 'md-editor-v3'
+import {scopedKey} from '../utils/auth.js'
 import 'md-editor-v3/lib/preview.css'
 
 const message = useMessage()
@@ -76,10 +77,12 @@ const mdTheme = ref('dark')
 const streamingContent = ref('')
 
 // 记住用户上次的选择（AI 配置/提示词模板/分析模式），下次打开自动恢复
-const choiceStorageKey = 'morningStrategyUserChoice'
+// 014 批次 T15（AC-20）：记住的「AI 配置/提示词/模式」属于用户偏好，
+// 按登录用户命名空间化；用函数而非常量，登录信息在模块加载后才就绪。
+const choiceStorageKey = () => scopedKey('morningStrategyUserChoice')
 
 function persistChoice() {
-  localStorage.setItem(choiceStorageKey, JSON.stringify({
+  localStorage.setItem(choiceStorageKey(), JSON.stringify({
     aiConfigId: aiConfigId.value,
     sysPromptId: sysPromptId.value,
     agentMode: agentMode.value
@@ -88,7 +91,7 @@ function persistChoice() {
 
 function restoreChoice() {
   try {
-    const saved = JSON.parse(localStorage.getItem(choiceStorageKey) || '{}')
+    const saved = JSON.parse(localStorage.getItem(choiceStorageKey()) || '{}')
     if (saved.aiConfigId > 0) {
       aiConfigId.value = saved.aiConfigId
     }

@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/tidwall/gjson"
 
+	"go-stock/backend/agent/tools"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
 )
@@ -84,7 +85,7 @@ func (t *dailyReviewTool) InvokableRun(ctx context.Context, argumentsInJSON stri
 		if pageSize <= 0 {
 			pageSize = 10
 		}
-		list := NewDailyReviewApi().GetDailyReviewList(page, pageSize)
+		list := NewDailyReviewApi().GetDailyReviewList(toolUserID(ctx), page, pageSize)
 		if list == nil || len(list.List) == 0 {
 			return "暂无历史复盘报告。", nil
 		}
@@ -100,11 +101,12 @@ func (t *dailyReviewTool) InvokableRun(ctx context.Context, argumentsInJSON stri
 
 	date := strings.TrimSpace(args.Get("date").String())
 	api := NewDailyReviewApi()
+	uid := toolUserID(ctx)
 	var review *models.DailyReview
 	if date == "" {
-		review = api.GetLatestDailyReview()
+		review = api.GetLatestDailyReview(uid)
 	} else {
-		review = api.GetDailyReviewByDate(date)
+		review = api.GetDailyReviewByDate(uid, date)
 	}
 	if review == nil {
 		return "未找到复盘报告。报告由系统每个交易日晚间自动生成，也可在前端手动触发。", nil
@@ -123,4 +125,16 @@ func (t *dailyReviewTool) InvokableRun(ctx context.Context, argumentsInJSON stri
 		b.WriteString("### 正文\n\n" + review.Content + "\n")
 	}
 	return b.String(), nil
+}
+
+// toolUserID 从执行上下文取当前用户 ID（014 批次 T13）。
+// 取不到时按 0（桌面端语义，不过滤）处理。
+func toolUserID(ctx context.Context) uint {
+	if ctx == nil {
+		return 0
+	}
+	if meta, ok := tools.AgentMetaFromCtx(ctx); ok {
+		return meta.UserID
+	}
+	return 0
 }

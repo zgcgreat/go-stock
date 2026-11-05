@@ -41,17 +41,33 @@ func CurrentUserKey(sessionID string) string {
 	return "m:" + mid + ":s:" + sessionID
 }
 
-// SubmitFeedback 提交一条反馈（幂等：同 session+question 已评则更新）。
+// SubmitFeedback 提交一条反馈（桌面端语义，userID=0）。
 // rating: 1=有用/up，-1=没用/down。
 func (a *AgentFeedbackApi) SubmitFeedback(fb *models.AgentFeedback) error {
+	return a.SubmitFeedbackByUser(fb, 0)
+}
+
+// SubmitFeedbackByUser 提交一条反馈（幂等：同 session+question 已评则更新）。
+// rating: 1=有用/up，-1=没用/down。
+//
+// 014 批次 T12/T13：userID>0（Web 端）时由服务端注入归属信息，
+// 不采信客户端传入的 UserKey / UserID，避免跨用户伪造与覆盖。
+func (a *AgentFeedbackApi) SubmitFeedbackByUser(fb *models.AgentFeedback, userID uint) error {
 	if fb == nil {
 		return fmt.Errorf("反馈数据不能为空")
 	}
 	if fb.Rating != 1 && fb.Rating != -1 {
 		return fmt.Errorf("rating 必须为 1（有用）或 -1（没用）")
 	}
-	if fb.UserKey == "" {
-		fb.UserKey = CurrentUserKey(fb.SessionID)
+	if userID > 0 {
+		// 服务端覆盖：Web 端 user_key 固定为 u:<userID>，不采信前端值
+		fb.UserID = userID
+		fb.UserKey = fmt.Sprintf("u:%d", userID)
+	} else {
+		fb.UserID = 0
+		if fb.UserKey == "" {
+			fb.UserKey = CurrentUserKey(fb.SessionID)
+		}
 	}
 	if fb.FeedbackAt.IsZero() {
 		fb.FeedbackAt = time.Now()
@@ -69,28 +85,31 @@ func (a *AgentFeedbackApi) SubmitFeedback(fb *models.AgentFeedback) error {
 			existing.Rating = fb.Rating
 			existing.Reason = fb.Reason
 			existing.FeedbackAt = time.Now()
+			existing.UserID = fb.UserID
 			if err := db.Dao.Save(&existing).Error; err != nil {
 				return err
 			}
-			a.triggerCorrectionLearning(existing.Rating)
+			a.triggerCorrectionLearning(existing.Rating, userID)
 			return nil
 		}
 	}
 	if err := db.Dao.Create(fb).Error; err != nil {
 		return err
 	}
-	a.triggerCorrectionLearning(fb.Rating)
+	a.triggerCorrectionLearning(fb.Rating, userID)
 	return nil
 }
 
 // triggerCorrectionLearning 纠正即学习（参考 Claude Code Auto Memory）：
 // 负面反馈（👎）意味着用户在纠正 Agent 的行为/风格，异步触发画像增量学习，
 // 让"需规避项/偏好格式"等字段尽快吸收纠正内容。内部有 10 分钟防抖。
-func (a *AgentFeedbackApi) triggerCorrectionLearning(rating int) {
+//
+// 014 批次 T13：画像学习按用户维度执行（userID>0 时只聚合该用户自己的数据）。
+func (a *AgentFeedbackApi) triggerCorrectionLearning(rating int, userID uint) {
 	if rating != -1 {
 		return // 只对"没用"纠正触发；正向反馈留给手动重新学习
 	}
-	NewUserProfileLearner().RelearnAfterCorrection()
+	NewUserProfileLearnerWithUser(userID).RelearnAfterCorrection()
 }
 
 // FeedbackItem 反馈列表条目（含格式化时间，便于前端展示）

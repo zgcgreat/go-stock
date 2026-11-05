@@ -264,7 +264,161 @@
 
 ## Wave 3（T13–T18，6 任务并行）
 
-> 待执行。
+### 3.1 任务完成情况
+
+| 任务 | 状态 | 关键产出 |
+|---|---|---|
+| T13 Agent 侧跨用户读取修复 | ✅ | `user_profile_learner.go` 六处读取按 userID 过滤；`chat_memory` 加 user_id；`AgentMeta.UserID` 补赋值；`agent_feedback` 加 user_id |
+| T14 画像/报告归档按 userID 分目录 | ✅ | `agent.UserRootDir()`；`userProfilePaths()` 主路径 + 公共目录回退；`archiveAnalysisReport` 分目录 |
+| T15 登出吊销 token + 缓存命名空间 | ✅ | `WebLayout.handleLogout` 调 `apiService.logout()`；`Auth.forUser/clearUserNamespace`；13 处业务缓存命名空间化 |
+| T16 设置页密钥「已配置」显示 | ✅ | `settings.vue` 13 处密钥提示 + 保存时不下发密钥（Web 端），桌面端行为不变 |
+| T17 admin 提权防护 + 删用户级联 | ✅ | `admin_guard.go` 4 个判定函数 + 运行时发现私有表级联清理 |
+| T18 广场代理路径穿越防护 | ✅ | `sanitizePlazaProxyPath` + `pathWithinBase` + 拼接后主机/路径复核 |
+
+### 3.2 T13：Agent 侧跨用户读取修复（AC-17）
+
+**六处读取点全部改为按 userID 过滤**（`backend/agent/user_profile_learner.go`）：
+
+| 数据 | 原实现 | 现实现 |
+|---|---|---|
+| 关注列表 | `db.Dao.Model(&data.FollowedStock{})` | `data.ApplyUserFilter(..., u.userID)` |
+| 股票分组 | `db.Dao.Model(&data.Group{})` | 同上 |
+| 交易记录 | `db.Dao.Model(&data.TradingRecord{})` | 同上 |
+| 对话历史 | `db.Dao.Model(&db.ChatMemory{})` | 同上（依赖 `chat_memory.user_id` 新列） |
+| AI 推荐 | `db.Dao.Model(&models.AiRecommendStocks{})` | 同上 |
+| 显式反馈 | 按 machineID 的 user_key | Web 端按 `user_id` / `u:<userID>` 前缀 |
+
+**复盘 / 盘前**（`daily_review_api.go` / `morning_strategy_api.go`）：素材拼装改走
+`services.GetTradingService().GetTradingRecordList({UserID})` 与 `GetTradingRecordStatistics(userID)`；
+报告行本身的读（按日期取 / 列表 / 最新 / 删除）全部加 `data.ApplyUserFilter`。
+
+**对话记忆**（`backend/db/chat_memory.go` + `backend/agent/chat_memory.go`）：
+`ChatMemory` 补 `UserID uint`；新增 `GetRecentChatMemoryByUser` / `ClearChatMemoryByUser`；
+`ChatMemoryService` 携带 userID，`agent_api.go` 改用 `NewChatMemoryServiceWithUser(..., req.UserID)`。
+
+### 3.3 ⚠️ T13 顺带发现并修复的隐性断链（此前 W1/W2 未暴露）
+
+**`tools.AgentMeta.UserID` 从未被赋值** → `agentUserID(ctx)` 恒返回 0 →
+T05 改造的 Agent 工具（关注 / 分组 / 成本价 / 止盈止损 / 删分组）在 Web 端
+**全部落进全局桶（user_id=0）**：用户的操作既不生效在自己账号下，又被所有用户共享。
+
+- 根因：`backend/agent/agent_api.go` 构造 `tools.WithAgentMeta(ctx, tools.AgentMeta{...})` 时
+  只填了模型/提示词元数据，漏了 `UserID`。
+- 影响面：T05 的 12 个写路径（Follow / AddGroup / AddStockGroup / SetCostPriceAndVolume /
+  SetTradingPrice / UpdateGroup / RemoveGroup / 概念分组 …）+ T13 的 `toolUserID(ctx)`。
+- 修复：`agent_api.go` 补 `UserID: req.UserID`。
+
+> **教训**：「函数签名带 userID」≠「调用方真的传了 userID」。
+> 中间隔着 context 传递时，**签名正确但值恒为 0** 是最难发现的一类缺陷 ——
+> 与 012 批次「文件同步到位 ≠ 能力可达」同源，必须做**端到端实机验证**而非只看签名。
+
+### 3.4 T14：画像 / 报告归档按 userID 分目录（AC-28）
+
+- 新增 `agent.UserRootDir(userID uint) string`：`userID==0` → `RootDir()`（桌面端零影响）；
+  `userID>0` → `RootDir()/users/<userID>`。
+- 画像路径统一由 `userProfilePaths(userID)` 解析，返回**主路径 + 公共目录回退路径**：
+  读侧主路径未命中则回退公共目录（迁移前的历史画像不丢），写侧一律落主路径。
+- **读写同源**：`user_profile_learner.go`（写）与 `agent_context.go` 的 `loadUserProfileFor()`
+  （读）复用同一个 `userProfilePaths`，避免 R5「两处手工拼接不一致」。
+- `archiveAnalysisReport(ctx, ...)` 改按 `UserRootDir(userID)` 归档，userID 取自 ctx 的 AgentMeta。
+- 报告归档读取（`gatherArchivedReportQuestions`）同时扫用户目录与公共目录并按绝对路径去重。
+
+### 3.5 T15：登出吊销 token + 业务缓存按用户命名空间（AC-19 / AC-20）
+
+**登出**：`WebLayout.handleLogout` 的 `onPositiveClick` 改为 async，先
+`await apiService.logout()`（服务端 `POST /auth/logout` → `middleware.RevokeToken`），
+失败也继续清理本地状态并给出「服务端吊销失败」提示。
+**注意**：必须**先记住 userId 再调 logout** —— `apiService.logout()` 会清掉 `user_info`，
+之后再取就拿不到命名空间前缀了。
+
+**命名空间**：`utils/auth.js` 新增 `currentUserId()` / `forUser(key)` / `clearUserNamespace(userId)`，
+前缀格式 `u:<userId>:`；token 与 user_info 保持全局键（多标签页共享会话）。
+桌面端无 `user_info` → `forUser` 原样返回 key，**桌面端行为零变化**。
+
+已命名空间化的业务缓存（13 类）：
+
+| 文件 | 键 |
+|---|---|
+| `kline/signalMonitor.ts` | `signal-monitor-settings`、`okx-signal-monitor-settings`、`okx-live-signal-monitor-settings`、`okx-pool-15m-migrated` |
+| `FloatingAgentAssistant.vue` | `go-stock-agent-*` 共 10 个（模型 / 提示词 / 技能 / 会话 / 模式 / 思考 / 记忆） |
+| `agent/useAgentSessions.js` | `go-stock-agent-active-session`（与上表同键，必须同源） |
+| `FloatingAiAssistant.vue` | `go-stock-ai-last-model-id` |
+| `DailyReview.vue` / `MorningStrategy.vue` | `dailyReviewUserChoice` / `morningStrategyUserChoice`（改为**惰性函数**，登录信息在模块加载后才就绪） |
+| `OKXTradingPanel.vue` | `okxPanelLever:*`、`okxPanelSplitPct:*`、`okx-up-color`、`okx-panel-refresh-base-*` |
+| `aiRecommendStocksList.vue` | `ai-recommend-signal-autoscan` |
+| `kline-analysis.vue` | `kline-recent-stocks` |
+| `plazaAuthModal.vue` / `skillPlaza.vue` | `promptPlazaToken` / `promptPlazaUsername` / `promptPlazaPassword` |
+
+### 3.6 T16：设置页密钥「已配置」显示 + 保存不下发密钥（AC-5）
+
+- 读取 `GET /config` 后记录每个密钥字段的 `xxxConfigured` 布尔位 →
+  界面显示「已配置（留空表示不修改）」/「未配置」，共 13 处提示。
+- 保存时 `secretValue(v)`：**仅当用户本次显式输入了新值**才带上该字段，
+  空值一律置 `undefined`（`JSON.stringify` 直接丢弃），密钥明文不再出现在请求体里。
+- AI 配置列表同步处理：`sanitizeAiConfigsForSave` 剔除空的 `apiKey` / `extraHeaders`。
+- **桌面端保持原样**（`isWebMode` 为假时 `secretValue` 原样返回），清空即清空，行为零变化。
+- 服务端第二道防线仍在：`ApplySensitiveWritePolicy`（留空 = 不修改）与
+  `updateAiConfigsByUserID` 的「机密字段留空 = 继承库中原值」。
+
+### 3.7 T17：admin 提权防护 + 删用户级联清理（AC-21 / AC-22）
+
+新增 `internal/handlers/admin_guard.go`：
+
+| 函数 | 规则 |
+|---|---|
+| `requireAdminOperateTarget` | 操作者须为 admin/super_admin；**目标是 super_admin 时只有 super_admin 能操作** |
+| `requireRoleChangeAllowed` | 授予 admin/super_admin 角色只有 super_admin 可以；**修改自己的角色禁止升权**（允许自降权） |
+| `requireUserDeleteAllowed` | `PermUserDelete` 只授予 super_admin（对齐 `rolePermissions`） |
+| `cascadeDeleteUserPrivateData` | **运行时发现**所有带 `user_id` 列的表并逐表清理（不硬编码清单，迁移新增的表自动纳入） |
+
+接入 5 个 handler：`UpdateUserInfoHandler` / `UpdateUserRoleHandler` /
+`ResetUserPasswordHandler` / `UpdateUserActiveStatus` / `CreateUser` / `DeleteUserHandler`。
+删用户时同步清理该用户的 `UserRootDir` 目录（画像 / 报告归档）。
+
+### 3.8 T18：广场代理路径穿越防护（AC-23）
+
+- `sanitizePlazaProxyPath(raw)`：反斜杠归一 → **先拒绝任何 `..` 段**（不做「清理后放行」，
+  避免 `....//` 与 `%2e%2e` 编码变体绕过）→ `path.Clean` → 必须以 `/` 开头。
+- `pathWithinBase(target, base)`：归一化后仍需落在 base 的路径前缀之内。
+- 拼接后再解析一次完整 URL，复核**主机未变**且**路径未越界**，并对最终主机再做一次 SSRF 判定。
+
+### 3.9 本批次新增测试
+
+| 测试 | 覆盖 |
+|---|---|
+| `TestUserProfileGatherIsolatesByUser` | AC-17：画像六处读取隔离 + 反向校验（不是全空）+ 桌面端不过滤 |
+| `TestUserProfilePathsArePerUser` | AC-28：用户路径互不相同、与桌面端不冲突、回退路径统一 |
+| `TestReviewAndStrategyIsolationByUser` | AC-17：复盘 / 盘前的取、列表、删隔离 |
+| `TestAdminGuardPrivilegeEscalation` | AC-21：提权 / 越级 / 自我提权 / 删除权限 |
+| `TestCascadeDeleteUserPrivateData` | AC-22：级联清理 + 不误删他人数据 |
+| `TestSanitizePlazaProxyPathRejectsTraversal` / `...AcceptsNormalPaths` / `TestPathWithinBase` | AC-23：路径穿越拒绝 / 正常路径归一 / 前缀校验 |
+
+### 3.10 验证结果
+
+| 验证项 | 结果 |
+|---|---|
+| `go build ./backend/... ./internal/... ./web/` | ✅ |
+| `go build .`（桌面根包） | ✅ |
+| `go vet ./backend/agent/ ./backend/data/ ./backend/models/ ./backend/db/ ./backend/security/ ./internal/handlers/ ./internal/webserver/ ./internal/migrations/` | ✅ |
+| `go test ./backend/agent/ -run 'TestUserProfile\|TestReviewAndStrategy\|TestValidateCronTask\|TestValidatePlazaApiBase'` | ✅ |
+| `go test ./internal/handlers/ -run 'TestAdminGuard\|TestCascade\|TestSanitizePlaza\|TestPathWithinBase'` | ✅ |
+| `go test ./backend/data/ -run TestUserIsolation` | ✅ |
+| `vite build`（前端） | ✅ 1056 modules transformed |
+| `frontend/dist` 产物交换 | ✅ `assets/index-DFwsKWQb.js`（与构建产物一致） |
+
+### 3.11 本波次的工具性教训
+
+1. **`AgentMeta.UserID` 这类「跨 ctx 传递的值」必须做端到端实机验证**：
+   T05 把 12 个写路径的签名改对了，但因为 `AgentMeta.UserID` 没赋值，
+   Web 端这些写操作**全部静默落到全局桶**。签名审查通过 ≠ 功能可用。
+2. **模块级 `const` 缓存 key 在登录前求值会拿到错误结果**：
+   `dailyReviewUserChoice` 这类「登录后才确定命名空间」的键必须改成**惰性函数**，
+   否则模块加载早于登录时，前缀为空 → 退化成全局键。
+3. **登出要先取 userId 再调 logout**：`apiService.logout()` 会清 `user_info`，
+   顺序反了命名空间清理就是空操作。
+4. **Web 端脱敏后前端必须自己收敛 payload**：服务端「留空 = 不修改」是第一道防线，
+   前端不下发密钥是第二道，缺一不可。
+
 
 ---
 

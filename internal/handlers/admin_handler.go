@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"go-stock/backend/agent"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -210,6 +211,17 @@ func UpdateUserActiveStatus(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T17：admin 不得停用 super_admin（纵深防御，AdminRequired 只区分「是不是管理员」）
+	operatorID, exists := middleware.GetUserIDFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未找到用户信息", "message": "认证失败"})
+		return
+	}
+	if err := requireAdminOperateTarget(operatorID, req.UserID); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足", "message": err.Error()})
+		return
+	}
+
 	manager := &AdminUserManager{}
 	err := manager.UpdateUserStatus(req.UserID, req.Active)
 	if err != nil {
@@ -255,6 +267,17 @@ func CreateUser(c *gin.Context) {
 			"error":   "无效的角色",
 			"message": "角色必须是 user, vip, admin 或 super_admin 之一",
 		})
+		return
+	}
+
+	// 014 批次 T17：授予管理员角色只有超管可以做（防 admin 互相提权）
+	operatorID, exists := middleware.GetUserIDFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未找到用户信息", "message": "认证失败"})
+		return
+	}
+	if err := requireRoleChangeAllowed(operatorID, 0, req.Role); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足", "message": err.Error()})
 		return
 	}
 
@@ -354,6 +377,19 @@ func DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T17（AC-21）：删除用户属 PermUserDelete，只授予 super_admin；
+	// 且不得删除 super_admin 账号（除非操作者本人就是超管）。
+	if err := requireUserDeleteAllowed(currentUserID, uint(userID)); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":   "权限不足",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	// 014 批次 T17（AC-22）：级联清理该用户的私有数据，不留孤儿行
+	deletedRows := cascadeDeleteUserPrivateData(uint(userID))
+
 	manager := &AdminUserManager{}
 	err = manager.DeleteUser(uint(userID))
 	if err != nil {
@@ -364,9 +400,19 @@ func DeleteUserHandler(c *gin.Context) {
 		return
 	}
 
+	// 清理该用户的文件型数据目录（画像 / 报告归档，014 批次 T14 的按用户分目录）
+	if dir := agent.UserRootDir(uint(userID)); dir != "" && dir != "." {
+		if err := os.RemoveAll(dir); err != nil {
+			logger.SugaredLogger.Warnf("删除用户 %d 的数据目录失败: %v (dir=%s)", userID, err, dir)
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "用户删除成功",
+		"data": gin.H{
+			"deletedPrivateRows": deletedRows,
+		},
 	})
 }
 
@@ -383,6 +429,17 @@ func ResetUserPasswordHandler(c *gin.Context) {
 			"error":   "请求数据错误",
 			"message": err.Error(),
 		})
+		return
+	}
+
+	// 014 批次 T17（AC-21）：admin 不得重置 super_admin 的密码（等价于接管超管）
+	operatorID, exists := middleware.GetUserIDFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未找到用户信息", "message": "认证失败"})
+		return
+	}
+	if err := requireAdminOperateTarget(operatorID, req.UserID); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足", "message": err.Error()})
 		return
 	}
 
@@ -466,6 +523,23 @@ func UpdateUserInfoHandler(c *gin.Context) {
 		return
 	}
 
+	// 014 批次 T17（AC-21）：角色变更权限校验
+	//   - 修改自己的角色：禁止升权（自我提权）；
+	//   - 授予 admin / super_admin：只有 super_admin 可以。
+	operatorID, exists := middleware.GetUserIDFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"code": 1, "message": "认证失败"})
+		return
+	}
+	if err := requireAdminOperateTarget(operatorID, uint(userID)); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "message": err.Error()})
+		return
+	}
+	if err := requireRoleChangeAllowed(operatorID, uint(userID), req.Role); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "message": err.Error()})
+		return
+	}
+
 	updates := map[string]interface{}{}
 	if req.Username != "" {
 		updates["username"] = req.Username
@@ -520,6 +594,21 @@ func UpdateUserRoleHandler(c *gin.Context) {
 			"error":   "请求数据错误",
 			"message": "角色必须是 user, vip, admin 或 super_admin 之一",
 		})
+		return
+	}
+
+	// 014 批次 T17（AC-21）：角色变更权限校验（防自我提权 / admin 互相提权）
+	operatorID, exists := middleware.GetUserIDFromContext(c)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未找到用户信息", "message": "认证失败"})
+		return
+	}
+	if err := requireAdminOperateTarget(operatorID, uint(userID)); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足", "message": err.Error()})
+		return
+	}
+	if err := requireRoleChangeAllowed(operatorID, uint(userID), req.Role); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "权限不足", "message": err.Error()})
 		return
 	}
 

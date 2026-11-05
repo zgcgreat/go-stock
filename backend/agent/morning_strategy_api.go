@@ -42,15 +42,20 @@ const morningStrategyDefaultSysPrompt = `你是一位拥有20年A股实战经验
 ## 六、风险提示`
 
 // GenerateMorningStrategy 生成盘前策略（全流程编排，同步执行，调用方自行决定是否放协程）
-func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (*models.MorningStrategy, error) {
+//
+// 014 批次 T13：userID 为策略归属用户（桌面端 0 = 不过滤；Web 端为登录用户）。
+// 素材拼装、落库、并发防抖检查一律按该用户收敛。
+func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, userID uint, date string, aiConfigId, sysPromptId int, thinking bool, agentMode, triggerType string) (*models.MorningStrategy, error) {
 	if date == "" {
 		date = time.Now().Format("2006-01-02")
 	}
-	logger.SugaredLogger.Infof("开始生成盘前策略：%s（trigger=%s, aiConfigId=%d, sysPromptId=%d, agentMode=%s）", date, triggerType, aiConfigId, sysPromptId, agentMode)
+	logger.SugaredLogger.Infof("开始生成盘前策略：%s（trigger=%s, aiConfigId=%d, sysPromptId=%d, agentMode=%s, userID=%d）", date, triggerType, aiConfigId, sysPromptId, agentMode, userID)
 
 	// 并发防抖：当日已有 generating 记录且未超时（10 分钟，防止进程被杀导致永久卡 generating）
 	var existing models.MorningStrategy
-	db.Dao.Where("strategy_date = ?", date).First(&existing)
+	existingQ := db.Dao.Where("strategy_date = ?", date)
+	existingQ = data.ApplyUserFilter(existingQ, userID)
+	existingQ.First(&existing)
 	if existing.ID != 0 && existing.Status == "generating" && time.Since(existing.UpdatedAt) < 10*time.Minute {
 		return nil, fmt.Errorf("%s 的盘前策略正在生成中，请稍候", date)
 	}
@@ -59,7 +64,9 @@ func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, date s
 	if triggerType == "cron" {
 		prev := prevTradeDate(date)
 		var prevReview models.DailyReview
-		db.Dao.Where("review_date = ? AND status = ?", prev, "success").First(&prevReview)
+		prevReviewQ := db.Dao.Where("review_date = ? AND status = ?", prev, "success")
+		prevReviewQ = data.ApplyUserFilter(prevReviewQ, userID)
+		prevReviewQ.First(&prevReview)
 		if prevReview.ID == 0 && len(data.NewMarketStatisticApi().GetByDate(prev)) == 0 {
 			logger.SugaredLogger.Infof("%s 前一交易日无复盘与市场数据（可能为长假），跳过盘前策略生成", date)
 			return nil, nil
@@ -69,7 +76,7 @@ func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, date s
 	// Upsert：一天一条，重新生成覆盖
 	strategy := existing
 	if strategy.ID == 0 {
-		strategy = models.MorningStrategy{StrategyDate: date}
+		strategy = models.MorningStrategy{StrategyDate: date, UserID: userID}
 	}
 	strategy.Status = "generating"
 	strategy.TriggerType = triggerType
@@ -81,7 +88,7 @@ func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, date s
 	}
 
 	start := time.Now()
-	material := a.buildMorningStrategyMaterial(date)
+	material := a.buildMorningStrategyMaterial(userID, date)
 	prompt := fmt.Sprintf("请生成 %s 的盘前策略。\n\n# 盘前素材\n%s", date, material)
 
 	// sysPromptId>0 时使用提示词模板内容（ChatWithContext 内部按 ID 加载），否则注入内置盘前策略提示词
@@ -98,6 +105,7 @@ func (a *MorningStrategyApi) GenerateMorningStrategy(ctx context.Context, date s
 		ThinkingMode:      thinking,
 		AgentMode:         agentMode,
 		SysPromptOverride: sysPromptOverride,
+		UserID:            userID,
 	})
 	for msg := range ch {
 		if msg == nil {
@@ -151,17 +159,24 @@ func (a *MorningStrategyApi) emitEvent(ctx context.Context, date string, strateg
 }
 
 // buildMorningStrategyMaterial 拼装盘前素材 Markdown（各段容错，无数据时显式标注防 AI 幻觉）
-func (a *MorningStrategyApi) buildMorningStrategyMaterial(date string) string {
+//
+// 014 批次 T13：userID 决定「昨日复盘」与「自选股清单」两段的数据范围。
+// 全球指数缓存与市场统计为全站公共数据，不按用户切分。
+func (a *MorningStrategyApi) buildMorningStrategyMaterial(userID uint, date string) string {
 	sb := &strings.Builder{}
 	prevDate := prevTradeDate(date)
 
 	// 1. 昨日复盘全文（闭环核心）
 	sb.WriteString("## 1. 昨日复盘报告\n")
 	var prevReview models.DailyReview
-	db.Dao.Where("review_date = ? AND status = ?", prevDate, "success").First(&prevReview)
+	prevReviewQ := db.Dao.Where("review_date = ? AND status = ?", prevDate, "success")
+	prevReviewQ = data.ApplyUserFilter(prevReviewQ, userID)
+	prevReviewQ.First(&prevReview)
 	if prevReview.ID == 0 {
 		// 回退：取最近一条成功复盘
-		db.Dao.Where("review_date < ? AND status = ?", date, "success").Order("review_date DESC").First(&prevReview)
+		fallbackQ := db.Dao.Where("review_date < ? AND status = ?", date, "success")
+		fallbackQ = data.ApplyUserFilter(fallbackQ, userID)
+		fallbackQ.Order("review_date DESC").First(&prevReview)
 	}
 	if prevReview.ID == 0 {
 		sb.WriteString("（无数据）\n")
@@ -233,7 +248,10 @@ func (a *MorningStrategyApi) buildMorningStrategyMaterial(date string) string {
 	// 5. 自选股清单
 	sb.WriteString("\n## 5. 自选股清单\n")
 	var stocks []data.FollowedStock
-	db.Dao.Order("sort ASC").Find(&stocks)
+	// 014 批次 T13：自选股按用户过滤（原实现读全表，会把他人自选股拼进盘前策略）
+	followQ := db.Dao.Model(&data.FollowedStock{})
+	followQ = data.ApplyUserFilter(followQ, userID)
+	followQ.Order("sort ASC").Find(&stocks)
 	if len(stocks) == 0 {
 		sb.WriteString("（无数据，自选股为空）\n")
 	} else {
@@ -262,9 +280,12 @@ func parseZdf(zdf string) float64 {
 }
 
 // GetMorningStrategyByDate 按日期查询盘前策略
-func (a *MorningStrategyApi) GetMorningStrategyByDate(date string) *models.MorningStrategy {
+// 014 批次 T13：按 userID 过滤
+func (a *MorningStrategyApi) GetMorningStrategyByDate(userID uint, date string) *models.MorningStrategy {
 	var strategy models.MorningStrategy
-	err := db.Dao.Where("strategy_date = ?", date).First(&strategy).Error
+	q := db.Dao.Where("strategy_date = ?", date)
+	q = data.ApplyUserFilter(q, userID)
+	err := q.First(&strategy).Error
 	if err != nil {
 		return nil
 	}
@@ -281,9 +302,12 @@ func (a *MorningStrategyApi) GetMorningStrategyByDate(date string) *models.Morni
 }
 
 // GetLatestMorningStrategy 查询最近一条盘前策略
-func (a *MorningStrategyApi) GetLatestMorningStrategy() *models.MorningStrategy {
+// 014 批次 T13：按 userID 过滤
+func (a *MorningStrategyApi) GetLatestMorningStrategy(userID uint) *models.MorningStrategy {
 	var strategy models.MorningStrategy
-	err := db.Dao.Order("strategy_date DESC").First(&strategy).Error
+	q := db.Dao.Model(&models.MorningStrategy{})
+	q = data.ApplyUserFilter(q, userID)
+	err := q.Order("strategy_date DESC").First(&strategy).Error
 	if err != nil {
 		return nil
 	}
@@ -291,7 +315,8 @@ func (a *MorningStrategyApi) GetLatestMorningStrategy() *models.MorningStrategy 
 }
 
 // GetMorningStrategyList 分页查询历史盘前策略（列表不带全文）
-func (a *MorningStrategyApi) GetMorningStrategyList(page, pageSize int) *models.MorningStrategyPageData {
+// 014 批次 T13：按 userID 过滤
+func (a *MorningStrategyApi) GetMorningStrategyList(userID uint, page, pageSize int) *models.MorningStrategyPageData {
 	if page < 1 {
 		page = 1
 	}
@@ -299,9 +324,13 @@ func (a *MorningStrategyApi) GetMorningStrategyList(page, pageSize int) *models.
 		pageSize = 10
 	}
 	var total int64
-	db.Dao.Model(&models.MorningStrategy{}).Count(&total)
+	countQ := db.Dao.Model(&models.MorningStrategy{})
+	countQ = data.ApplyUserFilter(countQ, userID)
+	countQ.Count(&total)
 	var list []models.MorningStrategy
-	db.Dao.Order("strategy_date DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list)
+	listQ := db.Dao.Model(&models.MorningStrategy{})
+	listQ = data.ApplyUserFilter(listQ, userID)
+	listQ.Order("strategy_date DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list)
 	for i := range list {
 		list[i].Content = ""
 	}
@@ -313,6 +342,17 @@ func (a *MorningStrategyApi) GetMorningStrategyList(page, pageSize int) *models.
 }
 
 // DeleteMorningStrategy 删除盘前策略
-func (a *MorningStrategyApi) DeleteMorningStrategy(id uint) error {
-	return db.Dao.Delete(&models.MorningStrategy{}, id).Error
+// 014 批次 T13：按 userID 过滤，防止删掉他人策略；
+// 命中 0 行时返回明确错误（避免"删除成功"的假象掩盖越权或 id 不存在）。
+func (a *MorningStrategyApi) DeleteMorningStrategy(userID uint, id uint) error {
+	q := db.Dao.Where("id = ?", id)
+	q = data.ApplyUserFilter(q, userID)
+	result := q.Delete(&models.MorningStrategy{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("盘前策略不存在或不属于当前用户")
+	}
+	return nil
 }

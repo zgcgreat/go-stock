@@ -1,37 +1,36 @@
 <template>
   <div class="web-layout">
-    <!-- 顶部导航栏：只有一级Tab -->
+    <!-- 顶部栏：logo + 移动端菜单按钮 + 用户信息 -->
     <header class="web-header">
       <div class="header-inner">
-        <!-- 主 Tab 导航 -->
-        <n-tabs
-          :value="activeMainTab"
-          type="line"
-          size="small"
-          animated
-          class="main-tabs"
-          @update:value="handleMainTabChange"
-        >
-          <n-tab v-for="tab in visibleMainTabs" :key="tab.key" :name="tab.key">
-            <n-icon :size="16" style="margin-right: 4px; vertical-align: middle;">
-              <component :is="tab.icon" />
-            </n-icon>
-            <span style="vertical-align: middle;">{{ tab.label }}</span>
-          </n-tab>
-        </n-tabs>
-
-        <!-- 窄屏（移动端/窄桌面）：更多菜单按钮 -->
         <n-button
-          v-if="showOverflowBtn && overflowTabs.length > 0"
+          v-if="isMobile"
           quaternary
           size="small"
-          @click="showMoreDrawer = true"
-          class="more-btn"
+          class="menu-toggle"
+          @click="toggleSidebar"
         >
           <template #icon>
             <n-icon><MenuOutline /></n-icon>
           </template>
         </n-button>
+        <n-button
+          v-if="!isMobile"
+          quaternary
+          size="small"
+          class="sidebar-toggle"
+          @click="toggleSidebarCollapse"
+          :title="sidebarCollapsed ? '展开菜单' : '收起菜单'"
+        >
+          <template #icon>
+            <n-icon>
+              <MenuUnfoldOutlined v-if="sidebarCollapsed" />
+              <MenuFoldOutlined v-else />
+            </n-icon>
+          </template>
+        </n-button>
+        <span class="logo">go-stock</span>
+        <div class="header-spacer"></div>
 
         <!-- 用户信息 + 退出登录 -->
         <div class="user-area" v-if="isWebMode">
@@ -47,18 +46,33 @@
       </div>
     </header>
 
-    <!-- 内容区域：各页面自带内部Tab切换 -->
-    <main class="web-content">
-      <slot />
-    </main>
-
-    <!-- 溢出功能菜单 Drawer（移动端/窄桌面） -->
-    <n-drawer v-model:show="showMoreDrawer" :width="260" placement="right" v-if="showOverflowBtn">
-      <n-drawer-content title="更多功能" closable>
+    <!-- 主体：左侧分组导航 + 右侧内容（所有一级功能常驻可见，便于查找） -->
+    <div class="web-body">
+      <aside class="web-sidebar" :class="{ collapsed: sidebarCollapsed }" v-if="!isMobile">
         <n-menu
-          :value="activeKey"
-          :options="overflowMenuOptions"
-          @update:value="handleOverflowSelect"
+          :value="activeMainTab"
+          :options="sidebarMenuOptions"
+          :indent="18"
+          :collapsed="sidebarCollapsed"
+          :collapsed-width="64"
+          class="sidebar-menu"
+          @update:value="handleMainTabChange"
+        />
+      </aside>
+
+      <main class="web-content">
+        <slot />
+      </main>
+    </div>
+
+    <!-- 移动端：左侧抽屉导航 -->
+    <n-drawer v-model:show="showMobileDrawer" :width="240" placement="left" v-if="isMobile">
+      <n-drawer-content title="go-stock" closable>
+        <n-menu
+          :value="activeMainTab"
+          :options="sidebarMenuOptions"
+          :indent="18"
+          @update:value="handleMobileSelect"
         />
       </n-drawer-content>
     </n-drawer>
@@ -100,6 +114,7 @@ import {
   GlobeOutline,
   InformationCircleOutline,
 } from '@vicons/ionicons5'
+import { MenuFoldOutlined, MenuUnfoldOutlined } from '@vicons/antd'
 import { Robot } from '@vicons/fa'
 import { useResponsive } from '../../composables/useResponsive'
 import { useIsWebMode } from '../../composables/useResponsive'
@@ -125,19 +140,44 @@ const { isMobile } = useResponsive()
 const { isWebMode } = useIsWebMode()
 const message = useMessage()
 const dialog = useDialog()
-const showMoreDrawer = ref(false)
+const showMobileDrawer = ref(false)
+const sidebarCollapsed = ref(false)
 
 // 退出登录
+//
+// 014 批次 T15（AC-19）：必须先调服务端 POST /auth/logout 吊销 token，
+// 否则旧 token 在 24h 有效期内仍可用（前端清 localStorage 只是"表面登出"）。
+// 服务端不可达时也要清理本地状态，但要在提示里说明 token 未被吊销。
 function handleLogout() {
   dialog.warning({
     title: '退出登录',
     content: '确定要退出登录吗？',
     positiveText: '确定退出',
     negativeText: '取消',
-    onPositiveClick: () => {
+    onPositiveClick: async () => {
+      // 先记住用户 ID：apiService.logout() 会清掉 user_info，
+      // 之后再取就拿不到命名空间前缀了。
+      const uid = Auth.currentUserId()
+      let revoked = true
+      try {
+        await apiService.logout()
+      } catch (e) {
+        revoked = false
+        console.warn('[WebLayout] 服务端登出失败:', e)
+      }
+      // 清理该用户的业务缓存命名空间，避免下一个登录者读到上一个人的配置
+      try {
+        Auth.clearUserNamespace(uid)
+      } catch (e) {
+        console.warn('[WebLayout] 清理用户缓存失败:', e)
+      }
       Auth.clearToken()
       window.dispatchEvent(new Event('user-info-updated'))
-      message.success('已退出登录')
+      if (revoked) {
+        message.success('已退出登录')
+      } else {
+        message.warning('已退出登录，但服务端吊销失败，请稍后重新登录以确保账号安全')
+      }
       router.push({ name: 'login' })
     }
   })
@@ -211,9 +251,6 @@ loadMenuVisibility()
 // 监听 storage 事件（其他 Tab 登录/退出时触发）
 onMounted(() => {
   window.addEventListener('storage', refreshUserRole)
-  // 窄桌面溢出检测（窗口宽度变化时重算）
-  updateNarrowDesktop()
-  window.addEventListener('resize', updateNarrowDesktop)
   // 自定义事件：同 Tab 内 Login.vue 登录成功后触发；登出时 loadMenuVisibility 因无 token 自动跳过
   window.addEventListener('user-info-updated', () => {
     refreshUserRole()
@@ -222,7 +259,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', updateNarrowDesktop)
+  window.removeEventListener('storage', refreshUserRole)
 })
 
 // 监听设置变更事件（settings.vue 保存后触发），实时更新菜单可见性
@@ -241,84 +278,71 @@ onMounted(() => {
   })
 })
 
-// 主Tab定义：只负责一级页面切换，子页面内部自己管Tab
+// 主Tab定义：只负责一级页面切换，子页面内部自己管Tab。
+// group 字段用于左侧分组导航。
 const mainTabs = [
-  { key: 'home', label: '首页', icon: HomeOutline, route: { name: 'home' } },
-  { key: 'stock', label: '自选', icon: StarOutline, route: { name: 'stock' } },
-  { key: 'market', label: '行情', icon: NewspaperOutline, route: { name: 'market' } },
-  { key: 'klineAnalysis', label: 'K线', icon: StatsChartOutline, route: { name: 'klineAnalysis' } },
-  { key: 'contracts', label: '合约', icon: GlobeOutline, route: { name: 'contracts' }, contractsOnly: true },
-  { key: 'dailyOperationPlans', label: '计划', icon: CalendarOutline, route: { name: 'dailyOperationPlans' } },
-  { key: 'fund', label: '基金', icon: SparklesOutline, route: { name: 'fund' }, fundOnly: true },
-  { key: 'agent', label: 'AI', icon: Robot, route: { name: 'agent' }, agentOnly: true },
-  { key: 'research', label: '研究', icon: FlaskOutline, route: { name: 'research' } },
-  { key: 'knowledgeBase', label: '知识库', icon: LibraryOutline, route: { name: 'knowledgeBase' } },
-  { key: 'userProfile', label: '画像', icon: PersonOutline, route: { name: 'userProfile' } },
-  { key: 'policyNews', label: '政策', icon: DocumentTextOutline, route: { name: 'policyNews' } },
-  { key: 'lhbHotMoney', label: '龙虎', icon: TrendingUpOutline, route: { name: 'lhbHotMoney' } },
-  { key: 'hotMoneySeats', label: '游资', icon: RibbonOutline, route: { name: 'hotMoneySeats' }, adminOnly: true },
-  { key: 'dailyReview', label: '复盘', icon: BookOutline, route: { name: 'dailyReview' } },
-  { key: 'morningStrategy', label: '晨报', icon: SunnyOutline, route: { name: 'morningStrategy' } },
-  { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' } },
-  { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' } },
-  { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' } },
-  { key: 'about', label: '关于', icon: InformationCircleOutline, route: { name: 'about' } },
-  { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true },
+  { key: 'home', label: '首页', icon: HomeOutline, route: { name: 'home' }, group: null },
+  { key: 'stock', label: '自选', icon: StarOutline, route: { name: 'stock' }, group: '行情交易' },
+  { key: 'market', label: '行情', icon: NewspaperOutline, route: { name: 'market' }, group: '行情交易' },
+  { key: 'klineAnalysis', label: 'K线', icon: StatsChartOutline, route: { name: 'klineAnalysis' }, group: '行情交易' },
+  { key: 'contracts', label: '合约', icon: GlobeOutline, route: { name: 'contracts' }, contractsOnly: true, group: '行情交易' },
+  { key: 'dailyOperationPlans', label: '计划', icon: CalendarOutline, route: { name: 'dailyOperationPlans' }, group: '计划复盘' },
+  { key: 'fund', label: '基金', icon: SparklesOutline, route: { name: 'fund' }, fundOnly: true, group: '智能工具' },
+  { key: 'agent', label: 'AI', icon: Robot, route: { name: 'agent' }, agentOnly: true, group: '智能工具' },
+  { key: 'research', label: '研究', icon: FlaskOutline, route: { name: 'research' }, group: '研究分析' },
+  { key: 'knowledgeBase', label: '知识库', icon: LibraryOutline, route: { name: 'knowledgeBase' }, group: '研究分析' },
+  { key: 'userProfile', label: '画像', icon: PersonOutline, route: { name: 'userProfile' }, group: '研究分析' },
+  { key: 'policyNews', label: '政策', icon: DocumentTextOutline, route: { name: 'policyNews' }, group: '计划复盘' },
+  { key: 'lhbHotMoney', label: '龙虎', icon: TrendingUpOutline, route: { name: 'lhbHotMoney' }, group: '计划复盘' },
+  { key: 'hotMoneySeats', label: '游资', icon: RibbonOutline, route: { name: 'hotMoneySeats' }, adminOnly: true, group: '计划复盘' },
+  { key: 'dailyReview', label: '复盘', icon: BookOutline, route: { name: 'dailyReview' }, group: '计划复盘' },
+  { key: 'morningStrategy', label: '晨报', icon: SunnyOutline, route: { name: 'morningStrategy' }, group: '计划复盘' },
+  { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' }, group: '研究分析' },
+  { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' }, group: '研究分析' },
+  { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' }, group: '系统' },
+  { key: 'about', label: '关于', icon: InformationCircleOutline, route: { name: 'about' }, group: '系统' },
+  { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true, group: '系统' },
 ]
 
-// 移动端只显示4个核心Tab
-const mobileVisibleCount = 4
-// 窄桌面（Tab 栏放不下全部一级 Tab）保留前 N 个核心 Tab，其余收进"更多"抽屉
-const desktopNarrowCount = 10
-const narrowDesktop = ref(false)
+// 分组顺序
+const GROUP_ORDER = ['行情交易', '计划复盘', '研究分析', '智能工具', '系统']
 
-function updateNarrowDesktop() {
-  narrowDesktop.value = !isMobile.value && window.innerWidth < 1250
+// 可见性过滤（与桌面端一致）
+function isTabVisible(tab) {
+  if (tab.adminOnly && !isAdmin.value) return false
+  if (tab.agentOnly && !enableAgent.value) return false
+  if (tab.fundOnly && !enableFund.value) return false
+  if (tab.contractsOnly && !enableContracts.value) return false
+  return true
 }
 
-const showOverflowBtn = computed(() => isMobile.value || narrowDesktop.value)
-
-const visibleMainTabs = computed(() => {
-  const tabs = mainTabs.filter(tab => {
-    if (tab.adminOnly && !isAdmin.value) return false
-    if (tab.agentOnly && !enableAgent.value) return false
-    if (tab.fundOnly && !enableFund.value) return false
-    if (tab.contractsOnly && !enableContracts.value) return false
-    return true
-  })
-  if (isMobile.value) {
-    return tabs.slice(0, mobileVisibleCount)
-  }
-  if (narrowDesktop.value) {
-    return tabs.slice(0, desktopNarrowCount)
-  }
-  return tabs
-})
-
-const overflowTabs = computed(() => {
-  const tabs = mainTabs.filter(tab => {
-    if (tab.adminOnly && !isAdmin.value) return false
-    if (tab.agentOnly && !enableAgent.value) return false
-    if (tab.fundOnly && !enableFund.value) return false
-    if (tab.contractsOnly && !enableContracts.value) return false
-    return true
-  })
-  if (isMobile.value) {
-    return tabs.slice(mobileVisibleCount)
-  }
-  if (narrowDesktop.value) {
-    return tabs.slice(desktopNarrowCount)
-  }
-  return []
-})
-
-// overflow 菜单选项（给移动端 Drawer 用）
-const overflowMenuOptions = computed(() => {
-  return overflowTabs.value.map(tab => ({
+// 单条菜单项 → n-menu option
+function toMenuOption(tab) {
+  return {
     label: tab.label,
     key: tab.key,
     icon: () => h(NIcon, null, { default: () => h(tab.icon) }),
-  }))
+  }
+}
+
+// 左侧分组导航的 n-menu options：首页独立项 + 5 个分组（全部常驻展开，便于查找）
+const sidebarMenuOptions = computed(() => {
+  const visible = mainTabs.filter(isTabVisible)
+  const home = visible.find(t => t.key === 'home')
+  const groups = {}
+  for (const t of visible) {
+    if (t.key === 'home') continue
+    if (!groups[t.group]) groups[t.group] = []
+    groups[t.group].push(toMenuOption(t))
+  }
+  const opts = []
+  if (home) opts.push(toMenuOption(home))
+  for (const g of GROUP_ORDER) {
+    if (groups[g] && groups[g].length) {
+      opts.push({ type: 'group', label: g, key: 'grp-' + g, children: groups[g] })
+    }
+  }
+  return opts
 })
 
 // 路由 name → 一级 Tab key 映射。
@@ -393,7 +417,7 @@ const activeMainTab = computed(() => {
   return 'stock'
 })
 
-// 主Tab切换
+// 主Tab切换（n-menu / 抽屉共用）
 const handleMainTabChange = (key) => {
   const tab = mainTabs.find(t => t.key === key)
   if (tab) {
@@ -406,22 +430,23 @@ const handleMainTabChange = (key) => {
   }
 }
 
-// 移动端 overflow 菜单选中
-const handleOverflowSelect = (key) => {
-  showMoreDrawer.value = false
-  const tab = mainTabs.find(t => t.key === key)
-  if (tab) {
-    pendingTabKey.value = key
-    emit('update:activeKey', key)
-    router.push(tab.route).catch(() => {
-      pendingTabKey.value = ''
-    })
+// 移动端抽屉选中
+function handleMobileSelect(key) {
+  showMobileDrawer.value = false
+  handleMainTabChange(key)
+}
+
+// 头部菜单按钮：移动端打开抽屉（桌面端侧栏常驻，无需按钮）
+function toggleSidebar() {
+  if (isMobile.value) {
+    showMobileDrawer.value = true
   }
 }
 
-watch([isMobile, narrowDesktop], () => {
-  showMoreDrawer.value = false
-})
+// 桌面端侧栏折叠/展开（收成图标栏，宽度随 transition 过渡）
+function toggleSidebarCollapse() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+}
 
 // 用户下拉菜单
 const userMenuOptions = computed(() => {
@@ -441,13 +466,6 @@ function handleUserMenuSelect(key) {
 </script>
 
 <style scoped>
-/* 中窄视口：压缩一级 Tab（隐藏图标），避免 Tab 栏横向溢出导致右侧入口不可达 */
-@media (max-width: 1560px) {
-  .main-tabs :deep(.n-tabs-tab .n-icon) {
-    display: none;
-  }
-}
-
 .web-layout {
   width: 100%;
   height: 100dvh;
@@ -483,35 +501,49 @@ function handleUserMenuSelect(key) {
   box-sizing: border-box;
 }
 
-.main-tabs {
+.logo {
+  font-size: 15px;
+  font-weight: 500;
+  color: #0c447c;
+  white-space: nowrap;
+}
+
+.header-spacer {
   flex: 1;
-  min-width: 0;
 }
 
-/* 移动端 Tab 支持左右滑动 */
-@media (max-width: 768px) {
-  .main-tabs :deep(.n-tabs-nav-scroll-wrapper) {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  
-  .main-tabs :deep(.n-tabs-nav-scroll-wrapper::-webkit-scrollbar) {
-    display: none;
-  }
-}
-
-.main-tabs :deep(.n-tabs-nav) {
-  justify-content: flex-start;
-}
-
-.main-tabs :deep(.n-tab) {
-  padding: 6px 10px;
-  font-size: 14px;
-}
-
-.more-btn {
+.menu-toggle {
   flex-shrink: 0;
+}
+
+.sidebar-toggle {
+  flex-shrink: 0;
+}
+
+.web-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.web-sidebar {
+  width: 220px;
+  flex-shrink: 0;
+  background: #f7f8fa;
+  border-right: 1px solid var(--n-border-color, #e0e0e6);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 0;
+  box-sizing: border-box;
+  transition: width 0.2s ease;
+}
+
+.web-sidebar.collapsed {
+  width: 64px;
+}
+
+.sidebar-menu {
+  /* 不锁死高度，纵向滚动交由父容器 .web-sidebar 负责 */
 }
 
 .web-content {
@@ -538,4 +570,20 @@ function handleUserMenuSelect(key) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 移动端抽屉内菜单上间距 */
+.web-sidebar :deep(.n-menu-item-group-title) {
+  padding-left: 18px;
+}
 </style>
+
+<!-- 非 scoped：覆盖全局 style.css 的 text-align:center 继承，让菜单图标与文字左对齐成组。
+     全局 html/#app 的居中会让 n-menu 标签在格子内居中、与图标脱节（桌面端菜单同款 bug）。
+     此处仅作用于 Web 端菜单（侧栏 + 抽屉），不动全局样式，避免其它页面回归。 -->
+<style>
+.n-menu-item-content-header,
+.n-menu-item-group-title {
+  text-align: left !important;
+}
+</style>
+

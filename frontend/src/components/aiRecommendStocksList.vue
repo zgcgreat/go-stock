@@ -1,5 +1,6 @@
 <script setup>
 import {computed, h, onBeforeMount, onBeforeUnmount, onMounted, ref, reactive, watch} from 'vue'
+import {scopedKey} from '../utils/auth.js'
 import {useRouter} from 'vue-router'
 import {
   GetAiRecommendStocksList,
@@ -771,6 +772,8 @@ const signalRangeOptions = [
 
 // ===== 定时扫描 + 新信号推送：设置持久化，定时触发与手动同走 scanSignals，只对增量弹通知 =====
 const SIGNAL_AUTO_KEY = 'ai-recommend-signal-autoscan'
+// 014 批次 T15（AC-20）：定时扫描参数属于用户配置，按登录用户命名空间化。
+const sk = (k) => scopedKey(k)
 const signalAutoRef = ref(false)
 const signalAutoMinRef = ref(15)
 const signalLastScanAtRef = ref('')
@@ -781,7 +784,7 @@ let lastSignalKeys = new Set()
 let lastSignalParams = ''
 
 function persistSignalAuto() {
-  localStorage.setItem(SIGNAL_AUTO_KEY, JSON.stringify({
+  localStorage.setItem(sk(SIGNAL_AUTO_KEY), JSON.stringify({
     enabled: signalAutoRef.value,
     intervalMin: signalAutoMinRef.value,
     klt: signalKltRef.value,
@@ -790,7 +793,7 @@ function persistSignalAuto() {
   }))
 }
 try {
-  const saved = JSON.parse(localStorage.getItem(SIGNAL_AUTO_KEY) || '{}')
+  const saved = JSON.parse(localStorage.getItem(sk(SIGNAL_AUTO_KEY)) || '{}')
   if (typeof saved.enabled === 'boolean') signalAutoRef.value = saved.enabled
   if (signalAutoOptions.some((o) => o.value === saved.intervalMin)) signalAutoMinRef.value = saved.intervalMin
   if (SIGNAL_INTERVAL_OPTIONS.some((o) => o.klt === saved.klt)) signalKltRef.value = saved.klt
