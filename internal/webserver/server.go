@@ -205,6 +205,8 @@ func (ws *WebServer) initRouter() {
 
 			// 010 同步：全市场信号扫描（进度/命中经 SSE 推送）+ 批量实时行情
 			protected.GET("/signals/market-scan/status", handlers.GetMarketSignalScanStatusHandler)
+			// 016 方案 C：命中结果进程内回放（切换页签/刷新后重建列表），只读故放 protected
+			protected.GET("/signals/market-scan/hits", handlers.GetMarketSignalScanHitsHandler)
 			protected.GET("/stocks/realtime-quotes", handlers.GetStocksRealtimeQuotesHandler)
 
 			// 004 批3：SSE 事件总线（signalMonitorTick 节拍的 Web 载体）

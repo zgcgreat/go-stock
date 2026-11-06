@@ -116,6 +116,8 @@ logs/
 /data/*.db*
 dist/
 dist-old-*/
+# Vite 临时构建目录（safe-delete fail-closed 无法移走，直接忽略）
+dist-[0-9]*/
 tmp-dist-*/
 dist-w5tmp/
 dist-*tmp/

@@ -13,7 +13,7 @@ import {
   NButton, NEmpty, NFlex, NModal, NProgress, NSelect, NTag, NText, NTooltip, useMessage,
 } from 'naive-ui'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
-import { GetConfig, GetMarketSignalScanStatus, StartMarketSignalScan, StopMarketSignalScan } from '../../wailsjs/go/main/App'
+import { GetConfig, GetMarketSignalScanStatus, GetMarketSignalScanHits, StartMarketSignalScan, StopMarketSignalScan } from '../../wailsjs/go/main/App'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { BUY_SELL_SCORE_OPTIONS } from './kline/constants'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
@@ -55,6 +55,45 @@ const kindOptions = [
 const progress = ref({ running: false, total: 0, scanned: 0, hits: 0, current: '', error: '' })
 /** 命中结果（追加序，展示时排序 + 方向过滤） */
 const rows = ref([])
+/** 与 rows 同步的去重键集合：实时 SSE 与服务端回放可能产生同一条命中，必须幂等合并 */
+const seenKeys = new Set()
+/** 服务端环形缓冲溢出的提示（方案 C 有上限，超出部分淘汰最旧） */
+const hitsTruncated = ref(false)
+/** 本页面是否发起过新一轮扫描：发起后不再回放服务端快照，避免旧批次结果闪回 */
+let newBatchStarted = false
+
+// 016b：SSE 断流兜底。progress 原本只在挂载时拉一次 status，运行期 100% 依赖 SSE；
+// 该标签页 SSE 未送达时界面会永久停在 startScan 写入的占位值「扫描中 0/0 · 命中 0」。
+// 现在运行期定时拉 status（轻量）保证进度；仅在「服务端命中数 > 本地行数」且
+// 「命中数较上次补漏有增长」时才补拉 hits 快照，避免大结果集下反复拉全量。
+const POLL_INTERVAL_MS = 2500
+const HYDRATE_MIN_GAP_MS = 5000
+let lastHydrateAt = 0
+let lastHydratedHits = -1
+let polling = false
+let pollTimer = null
+
+function hitKey(h) {
+  return `${h.code}|${h.kind}|${h.time}`
+}
+
+/** 幂等合并命中：服务端回放与 SSE 实时推送共用此入口 */
+function mergeHits(list) {
+  const add = []
+  for (const h of list || []) {
+    if (!h || !h.code) continue
+    const k = hitKey(h)
+    if (seenKeys.has(k)) continue
+    seenKeys.add(k)
+    add.push(h)
+  }
+  if (add.length) rows.value.push(...add)
+}
+
+function clearRows() {
+  rows.value = []
+  seenKeys.clear()
+}
 
 const scanPercent = computed(() => {
   const p = progress.value
@@ -64,6 +103,8 @@ const scanPercent = computed(() => {
 const scanSummary = computed(() => {
   const p = progress.value
   if (p.running) {
+    // 刚启动、还没拿到股票列表：不显示误导性的「扫描中 0/0」
+    if (!p.total && !p.scanned) return '正在连接行情源并获取股票列表…'
     const cur = p.current ? ` · 当前 ${p.current}` : ''
     return `扫描中 ${p.scanned}/${p.total} · 命中 ${p.hits}${cur}`
   }
@@ -79,8 +120,10 @@ const visibleRows = computed(() => {
 })
 
 async function startScan() {
-  rows.value = []
-  progress.value.error = ''
+  clearRows()
+  hitsTruncated.value = false
+  lastHydratedHits = -1
+  newBatchStarted = true
   try {
     await StartMarketSignalScan({
       markets: markets.value,
@@ -88,9 +131,19 @@ async function startScan() {
       minScore: minScore.value,
       recentDays: recentDays.value,
     })
-    progress.value = { ...progress.value, running: true, scanned: 0, hits: 0, finishedAt: 0 }
+    // 占位值只用于立刻切换按钮态；真实 total / batchId 由 pollStatus 立即补齐
+    progress.value = {
+      running: true, total: 0, scanned: 0, hits: 0,
+      current: '', error: '', finishedAt: 0, batchId: '',
+    }
+    // 此时 newBatchStarted 仍为 true：只刷新进度，不把上一轮命中回放进来
+    await pollStatus()
+    newBatchStarted = false
   } catch (e) {
+    // 启动失败时回滚「新批次」标记并尝试恢复上一轮结果，避免误清屏
+    newBatchStarted = false
     message.error(`启动扫描失败: ${e}`)
+    hydrateHits(progress.value.batchId).catch(() => {})
   }
 }
 
@@ -99,23 +152,106 @@ function stopScan() {
   message.info('正在停止扫描…')
 }
 
-// ---- 事件订阅（组件常驻：订阅一次，跟随父面板生命周期） ----
+// ---- 事件订阅 + 服务端命中快照回放（016 方案 C / 016b 轮询兜底） ----
+/**
+ * 统一进度入口。SSE 是实时通道；轮询快照可能晚于 SSE 到达，同批次内不允许把
+ * scanned 往回写，否则界面会出现进度倒退一帧。
+ */
+function applyProgress(p, fromSse = true) {
+  if (!p || typeof p !== 'object') return
+  const cur = progress.value
+  if (!fromSse && p.batchId && cur.batchId === p.batchId
+    && Number(p.scanned || 0) < Number(cur.scanned || 0)) return
+  progress.value = p
+}
 function onProgress(p) {
-  if (p && typeof p === 'object') progress.value = p
+  applyProgress(p, true)
 }
 function onHit(h) {
-  if (!h || !h.code) return
-  rows.value.push(h)
+  mergeHits([h])
 }
 
+/**
+ * 运行期兜底：拉一次 status 保证进度；仅在服务端命中数多于本地、且较上次补漏
+ * 有新增时才补拉 hits。SSE 正常时每条轮询只有一次轻量 status 请求，
+ * SSE 断流时也能自愈，且不会因为「断流」本身反复拉全量结果。
+ */
+async function pollStatus() {
+  if (polling) return
+  polling = true
+  try {
+    const p = await GetMarketSignalScanStatus()
+    // bridge 失败降级为 {running:false}（无 batchId 字段），不要用假终态覆盖运行中的界面
+    if (!p || typeof p !== 'object' || !('batchId' in p)) return
+    applyProgress(p, false)
+    if (!p.batchId || newBatchStarted || !(p.running || p.finishedAt)) return
+    const hitCount = Number(p.hits || 0)
+    const hitsMissing = hitCount > rows.value.length
+    const newHits = hitCount > lastHydratedHits
+    if (!(hitsMissing && newHits)) return
+    if (Date.now() - lastHydrateAt < HYDRATE_MIN_GAP_MS) return
+    const snap = await GetMarketSignalScanHits()
+    lastHydrateAt = Date.now()
+    lastHydratedHits = hitCount
+    if (!snap || !Array.isArray(snap.hits) || !snap.hits.length) return
+    // await 期间可能又发起了新扫描或批次已切换，丢弃过期快照
+    if (newBatchStarted || snap.batchId !== p.batchId) return
+    hitsTruncated.value = !!snap.truncated
+    mergeHits(snap.hits)
+  } catch (e) {
+    // 兜底通道失败静默：SSE 正常时不影响界面
+  } finally {
+    polling = false
+  }
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = setInterval(() => {
+    if (progress.value.running) pollStatus()
+  }, POLL_INTERVAL_MS)
+}
+
+/**
+ * 从服务端进程内环形缓冲重建结果列表。
+ * 组件被 v-if 销毁后重挂载、或整页刷新时调用；与 SSE 实时推送经 mergeHits 幂等合并。
+ * currentBatchId 为调用时拿到的进度批次，用于丢弃已过期批次的旧快照。
+ */
+async function hydrateHits(currentBatchId) {
+  const res = await GetMarketSignalScanHits()
+  if (!res || !Array.isArray(res.hits) || !res.hits.length) return
+  // await 期间可能已由本页面发起新一轮扫描（扫描中的结果会走 SSE 实时到达）
+  if (newBatchStarted) return
+  if (currentBatchId && res.batchId && res.batchId !== currentBatchId) return
+  hitsTruncated.value = !!res.truncated
+  mergeHits(res.hits)
+}
+
+let offProgress = null
+let offHit = null
+
 onMounted(() => {
-  EventsOn('marketSignalScanProgress', onProgress)
-  EventsOn('marketSignalScanHit', onHit)
-  // 应用重启/页面刷新后，若 Go 侧扫描仍在进行，接上进度显示
-  GetMarketSignalScanStatus().then(onProgress).catch(() => {})
+  offProgress = EventsOn('marketSignalScanProgress', onProgress)
+  offHit = EventsOn('marketSignalScanHit', onHit)
+  // 先取进度（拿到当前 batchId），再按同批次拉命中快照；串行避免批次判定竞态
+  GetMarketSignalScanStatus()
+    .then((p) => {
+      applyProgress(p, false)
+      lastHydrateAt = Date.now()
+      // 挂载时已按同批次回放过，运行期只在命中数继续增长时再补
+      lastHydratedHits = Number((p && p.hits) || 0)
+      return hydrateHits(p && p.batchId)
+    })
+    .catch(() => {})
+  startPolling()
   GetConfig().then((res) => { darkTheme.value = !!res.darkTheme }).catch(() => {})
 })
 onBeforeUnmount(() => {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  // Web 分支 EventsOff 是空实现，必须调 EventsOn 返回的 cleanup，否则反复切页签会累积监听
+  if (typeof offProgress === 'function') offProgress()
+  if (typeof offHit === 'function') offHit()
+  // 桌面 Wails 分支仍按事件名清理一次（该事件仅本组件订阅）
   EventsOff('marketSignalScanProgress')
   EventsOff('marketSignalScanHit')
 })
@@ -248,6 +384,9 @@ function pctVsSignal(r) {
         <NText strong>命中信号</NText>
         <NText depth="3" style="font-size: 12px;">{{ visibleRows.length }} 条</NText>
       </NFlex>
+      <NText v-if="hitsTruncated" type="warning" style="font-size: 12px; display: block; margin-top: 6px;">
+        服务端仅缓存最近 {{ rows.length }} 条命中（本轮累计 {{ progress.hits }} 条），较早结果已淘汰
+      </NText>
       <NEmpty v-if="!visibleRows.length" description="尚无命中信号，设置条件后点击「开始扫描」" style="margin-top: 20px;" />
       <div v-else class="result-table">
         <div class="rt-row rt-head">

@@ -3695,6 +3695,21 @@ export function GetMarketSignalScanStatus() {
     .catch(() => ({ running: false }));
 }
 
+// [016 方案 C] GetMarketSignalScanHits 拉取最近一轮扫描的命中结果快照（服务端进程内环形缓冲，
+// 不落库），供面板重新挂载/页面刷新后重建结果列表。失败一律降级空快照，不破坏同页其它模块。
+// 桌面根包在 010 批次未绑定 App.GetMarketSignalScanHits，故 Wails 分支安全降级。
+export function GetMarketSignalScanHits() {
+  const empty = { batchId: '', startedAt: 0, hits: [], truncated: false, total: 0 };
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.GetMarketSignalScanHits;
+    return fn ? fn() : Promise.resolve(empty);
+  }
+  return apiService.client.get('/signals/market-scan/hits', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(res => (res && Array.isArray(res.hits) ? res : empty))
+    .catch(() => empty);
+}
+
 // [010] GetStocksRealtimeQuotes 批量取标的最新价/昨收/涨跌幅（查不到的代码不出现在结果里）。
 export function GetStocksRealtimeQuotes(stockCodes) {
   if (isWailsMode()) return window.go.main.App.GetStocksRealtimeQuotes(stockCodes);

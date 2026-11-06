@@ -183,3 +183,11 @@ func StopMarketSignalScanHandler(c *gin.Context) {
 func GetMarketSignalScanStatusHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": data.GetMarketSignalScanStatus()})
 }
+
+// GetMarketSignalScanHitsHandler GET /signals/market-scan/hits
+// 016 方案 C：返回最近一轮扫描的命中结果快照（进程内环形缓冲，不落库）。
+// 与 status 同属 protected（只读）；start/stop 因扫描器为全局单例仍限管理员（011 批次加固）。
+// 前端在面板挂载/刷新时拉取，用于重建被组件销毁丢掉的 rows；服务重启后返回空快照属预期语义。
+func GetMarketSignalScanHitsHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": data.GetMarketSignalScanHits()})
+}

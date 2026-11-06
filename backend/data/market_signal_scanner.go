@@ -28,6 +28,12 @@ import (
 // 信号算法所需最少 K 线根数（与前端 signalMonitor.ts MIN_BARS 一致，低于此值门控会静默失效）
 const marketScanMinBars = 300
 
+// 016 方案 C：服务端命中结果环形缓冲上限。
+// 全市场数千只票、每只可能命中多条，全量常驻内存不可控；只保留最近 N 条供
+// 「切换页签 / 刷新页面」后回放，超出部分淘汰最旧并置 Truncated 提示前端。
+// 边界：这是进程内缓存，不落库——服务重启后本轮结果不可恢复（方案 C 的既定范围）。
+const marketScanHitBufferLimit = 5000
+
 // dailyLikeKlt 日K类周期（分时之外；与前端 constants.ts DAILY_LIKE_KLT 一致）
 func dailyLikeKlt(klt string) bool {
 	switch klt {
@@ -95,13 +101,24 @@ type MarketSignalHit struct {
 // MarketSignalScanProgress 扫描进度快照
 type MarketSignalScanProgress struct {
 	Running    bool   `json:"running"`
-	Total      int    `json:"total"`      // 本轮计划扫描的股票数
+	Total      int    `json:"total"`     // 本轮计划扫描的股票数
 	Scanned    int    `json:"scanned"`   // 已扫描数
 	Hits       int    `json:"hits"`      // 命中信号数
 	Current    string `json:"current"`   // 当前正在扫描的股票（名称+代码）
 	StartedAt  int64  `json:"startedAt"` // 开始时间（毫秒）
 	FinishedAt int64  `json:"finishedAt"`
 	Error      string `json:"error"`
+	BatchID    string `json:"batchId"` // 016：本轮批次 ID，前端据此校验回放快照是否属于当前批次
+}
+
+// MarketSignalScanHits 016 方案 C：最近一轮扫描的命中结果快照（进程内回放用）。
+// 扫描器是进程级全局单例，与用户无关；与 start/stop/status 保持同一可见性语义。
+type MarketSignalScanHits struct {
+	BatchID   string            `json:"batchId"`
+	StartedAt int64             `json:"startedAt"`
+	Hits      []MarketSignalHit `json:"hits"`
+	Truncated bool              `json:"truncated"` // 累计命中数超过缓冲上限，仅返回最近 N 条
+	Total     int               `json:"total"`     // 本轮累计命中数（含被淘汰的）
 }
 
 // MarketSignalScanCallbacks 扫描事件回调（由上层注入，桥接 EventsEmit）
@@ -116,6 +133,14 @@ type marketSignalScanner struct {
 	running  bool
 	cancel   context.CancelFunc
 	progress MarketSignalScanProgress
+
+	// 016：命中结果环形缓冲（方案 C，进程内回放）。hitBuf 固定长度，hitHead 指向下一写入位；
+	// hitCount 为当前有效条数，hitTotal 为本轮累计条数，batchSeq 保证同毫秒内批次 ID 唯一。
+	hitBuf   []MarketSignalHit
+	hitHead  int
+	hitCount int
+	hitTotal int
+	batchSeq uint64
 }
 
 var marketSignalScannerInst = &marketSignalScanner{}
@@ -131,10 +156,8 @@ func StartMarketSignalScan(req MarketSignalScanRequest, cbs MarketSignalScanCall
 	ctx, cancel := context.WithCancel(context.Background())
 	s.running = true
 	s.cancel = cancel
-	s.progress = MarketSignalScanProgress{
-		Running:   true,
-		StartedAt: time.Now().UnixMilli(),
-	}
+	// 016 方案 C：每轮扫描开启新批次，清掉上一轮命中缓冲（回放只反映最近一轮）。
+	s.beginBatch()
 	s.mu.Unlock()
 
 	go s.run(ctx, req, cbs)
@@ -157,6 +180,62 @@ func GetMarketSignalScanStatus() MarketSignalScanProgress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.progress
+}
+
+// beginBatch 开启新一轮扫描批次：生成批次 ID 并清空命中缓冲。调用方必须持有 s.mu。
+// 抽成方法是为了让「新批次清空旧结果」这条语义可被单元测试直接覆盖（不依赖 TDX 行情）。
+func (s *marketSignalScanner) beginBatch() {
+	startedAt := time.Now().UnixMilli()
+	s.batchSeq++
+	s.progress = MarketSignalScanProgress{
+		Running:   true,
+		StartedAt: startedAt,
+		BatchID:   fmt.Sprintf("%d-%d", startedAt, s.batchSeq),
+	}
+	s.hitBuf = make([]MarketSignalHit, marketScanHitBufferLimit)
+	s.hitHead = 0
+	s.hitCount = 0
+	s.hitTotal = 0
+}
+
+// GetMarketSignalScanHits 016 方案 C：返回最近一轮扫描的命中结果快照，供前端
+// 「切换页签 / 刷新页面」后重建列表。返回独立切片拷贝，调用方改动不影响内部环形缓冲。
+func GetMarketSignalScanHits() MarketSignalScanHits {
+	s := marketSignalScannerInst
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := MarketSignalScanHits{
+		BatchID:   s.progress.BatchID,
+		StartedAt: s.progress.StartedAt,
+		Hits:      make([]MarketSignalHit, 0, s.hitCount),
+		Total:     s.hitTotal,
+		Truncated: s.hitTotal > s.hitCount,
+	}
+	if s.hitCount == 0 || len(s.hitBuf) == 0 {
+		return out
+	}
+	start := (s.hitHead - s.hitCount + len(s.hitBuf)) % len(s.hitBuf)
+	for i := 0; i < s.hitCount; i++ {
+		out.Hits = append(out.Hits, s.hitBuf[(start+i)%len(s.hitBuf)])
+	}
+	return out
+}
+
+// appendHit 把单条命中写入环形缓冲，并同步 progress.Hits 计数（与 SSE 前端计数同源）。
+// Start 时已预分配 hitBuf，这里兜底处理测试/异常路径下未初始化的情况。
+func (s *marketSignalScanner) appendHit(hit MarketSignalHit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.hitBuf) == 0 {
+		s.hitBuf = make([]MarketSignalHit, marketScanHitBufferLimit)
+	}
+	s.hitBuf[s.hitHead] = hit
+	s.hitHead = (s.hitHead + 1) % len(s.hitBuf)
+	if s.hitCount < len(s.hitBuf) {
+		s.hitCount++
+	}
+	s.hitTotal++
+	s.progress.Hits++
 }
 
 // progressEmitThrottle 进度回调节流间隔
@@ -307,10 +386,10 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st TdxStockBasic, klt
 	}
 
 	opts := &BuySellPointsOptions{
-		MinScore:   float64(req.MinScore),
-		MinGroups:  minGroups,
-		DayKeys:    dayKeys,
-		Intraday:   intraday,
+		MinScore:  float64(req.MinScore),
+		MinGroups: minGroups,
+		DayKeys:   dayKeys,
+		Intraday:  intraday,
 	}
 	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
@@ -367,9 +446,8 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st TdxStockBasic, klt
 				Lag:         last - p.I,
 				Bars:        n,
 			}
-			s.mu.Lock()
-			s.progress.Hits++
-			s.mu.Unlock()
+			// 016 方案 C：除实时广播外，留一份进程内快照供切换页签/刷新后回放
+			s.appendHit(hit)
 			if cbs.OnHit != nil {
 				cbs.OnHit(hit)
 			}
