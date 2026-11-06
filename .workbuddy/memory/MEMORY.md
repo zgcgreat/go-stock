@@ -64,10 +64,11 @@
 - **边界**：进程内内存，重启/多实例仍丢（跨重启须方案 B 落库）；扫描器全局单例、结果未按用户归属；桌面 Wails 分支因 010 跳过根包仍降级。
 - **验证范式**：负向验证 3 次人为破坏（Truncated / 回放起点 / 新批次清空）必须 FAIL；实机用 `page.route` 拦 `/user/profile` 模拟 admin 过 VIP2 门槛；`.edge-trigger` 多个且遮挡 → 用 `getByText('信号监控',{exact:true}).click({force:true})`。
 
-## 016b：进度卡「扫描中 0/0」诊断（2026-11-06，只诊断未改码）
+## 016b：进度卡「扫描中 0/0」诊断与根治（2026-11-06，已落地）
 - **结论**：后端与 SSE 都正常，卡的是**标签页的显示状态**。实测 8080 实例 `status` 为 `running:true, total:16960, scanned:6027, hits:30`；SSE 直连 8 秒收到 20 条 `marketSignalScanProgress`；新开页面 T0 即显示真实进度。
 - **根因**：`MarketSignalScanPanel.vue` 的 progress **只在 onMounted 拉一次 status**，之后 100% 依赖 SSE；`startScan()` 写入本地占位值 `{running:true, scanned:0, hits:0}`（`total` 不重置、不从服务端取）。该标签页 SSE 未送达时界面永久停在 0/0。负向验证：`page.route` 断 SSE + 固定 status 为 0/0 → 12 秒后仍 0/0，`statusCalls=1`（无轮询）。
-- **恢复**：刷新页面 / 切走页签再切回（重新挂载 → 拉 status + hits）。**根治**：运行期轮询 `status`（2-3s）并顺带补 `hits`，或 SSE 重连后主动拉一次；约 1 前端文件 + 重建 dist。
+- **恢复**：刷新页面 / 切走页签再切回（重新挂载 → 拉 status + hits）。
+- **✅ 根治已落地**（1 前端文件）：`MarketSignalScanPanel.vue` 加 2.5s `status` 轮询（仅 running 时发、卸载清 timer），命中数对不上且较上次补漏有增长才补拉 `hits`（增量判断 + 5s 限流 + `batchId` 一致性）；轮询快照同批次 `scanned` 倒退则丢弃；bridge 降级对象 `{running:false}`（无 batchId 字段）不覆盖运行态；`startScan()` 成功后立即取真实 total；启动阶段显示「正在获取股票列表」而非 0/0。**不动 SSE 心跳/重连**，用只读轮询做正交兜底。实机负向验证：掐断 SSE 且轮询请求全失败 → 界面仍卡住；只掐断 SSE → 9 秒自愈。dist 主 chunk `index-CEuw2K2j.js`。
 - 关联：`BroadcastEvent` 缓冲 8、满即丢、断线不回放、无 `Last-Event-ID`；016 的 hits 回放只在挂载时触发，不覆盖「运行中 SSE 断流」。非 016 回归，是 010 上游既有设计。
 
 ## 待办欠账
@@ -75,4 +76,4 @@
 - **013 — 24 项端点级三层接线欠账**（012b 划走 7 项后剩余）+ 16 业务型假 stub；模板 `.devflow/012-.../alignment-matrix.md` §7.2。013 新增 3 项需确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014 — 组件级大改**：K线 5 原语 + 11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
 - **014 二轮移交(P2)**：GAP-03 迁移跨引擎可移植性｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
-- **016 收尾**：`git commit` 精确清单提交未完成（用户 11:27 中断）；工作区另有大量与 016 无关的既有改动（agent/tools、data/tool_*），提交时务必隔离。
+- **016 / 016b 已提交** `7be0d21`（11 文件，精确清单）；工作区另有上百个与本批无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等），**仍未提交、勿 `git add -A`**。
