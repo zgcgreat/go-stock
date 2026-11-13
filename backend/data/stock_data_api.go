@@ -3340,6 +3340,22 @@ func (receiver StockDataApi) GetTradingRecordById(id uint) (*TradingRecord, erro
 	return &record, nil
 }
 
+// GetTradingRecordByIdForUser 仅返回属于当前用户的交易日志（Web 隔离变体）。
+// 替代 018 §1.2 #17：桌面 GetTradingRecordById(id) 不带 userID，Web 暴露会泄漏他人交易记录。
+func (receiver StockDataApi) GetTradingRecordByIdForUser(id uint, userID uint) (*TradingRecord, error) {
+	var record TradingRecord
+	q := ApplyUserFilter(db.Dao.Model(&TradingRecord{}), userID).Where("id = ?", id)
+	err := q.First(&record).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		logger.SugaredLogger.Errorf("获取交易日志失败: %s", err.Error())
+		return nil, err
+	}
+	return &record, nil
+}
+
 // UpdateTradingRecord 更新交易日志
 func (receiver StockDataApi) UpdateTradingRecord(record TradingRecord) error {
 	if record.ID == 0 {

@@ -317,6 +317,7 @@ func (ws *WebServer) initRouter() {
 			protected.DELETE("/groups/:id", handlers.RemoveGroup)
 			protected.PUT("/groups/:id/sort", handlers.UpdateGroupSort)
 			protected.GET("/groups/:id/stocks", handlers.GetGroupStockList)
+			protected.POST("/groups/initialize-sort", handlers.InitializeGroupSortHandler)
 			protected.POST("/groups/:id/stocks", handlers.AddStockGroup)
 			protected.DELETE("/groups/:id/stocks", handlers.RemoveStockGroup)
 
@@ -394,6 +395,8 @@ func (ws *WebServer) initRouter() {
 
 			// 股票信息
 			protected.GET("/stocks/all-info/list", handlers.GetAllStockInfoList)
+			protected.GET("/stocks/all-info/:id", handlers.GetAllStockInfoByIdHandler)
+			protected.GET("/stocks/trading-record/:id", handlers.GetTradingRecordByIdHandler)
 			protected.GET("/stocks/all", handlers.GetAllStocks)
 			protected.GET("/stocks/markets", handlers.GetAllMarkets)
 			protected.GET("/stocks/industries", handlers.GetAllIndustries)
@@ -603,6 +606,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/user-profile/feedback-stats", handlers.GetAgentFeedbackStats)
 			protected.GET("/user-profile/feedback-list", handlers.ListAgentFeedbackPaged)
 			protected.POST("/user-profile/feedback", handlers.SubmitAgentFeedbackHandler)
+			protected.POST("/user-profile/feedback/clear", handlers.ClearAgentFeedbackHandler)
+			protected.DELETE("/user-profile/feedback/:id", handlers.DeleteAgentFeedbackHandler)
 			protected.GET("/user-profile/learn-ai-config", handlers.GetProfileLearnAiConfigIdHandler)
 			protected.POST("/user-profile/learn-ai-config", handlers.SetProfileLearnAiConfigIdHandler)
 			protected.GET("/agent/backtest/template-detail", handlers.GetPromptTemplateBacktestDetailHandler)
@@ -611,6 +616,7 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/agent/prompt-backtest/tasks", handlers.GetPromptBacktestTaskListHandler)
 			protected.GET("/agent/prompt-backtest/tasks/:id", handlers.GetPromptBacktestTaskDetailHandler)
 			protected.GET("/agent/prompt-backtest/picks", handlers.GetPromptBacktestPicksHandler)
+			protected.GET("/agent/prompt-backtest/stats", handlers.GetPromptTemplateBacktestStatsHandler)
 			protected.GET("/agent/backtest", handlers.ListRecommendBacktestHandler)
 			protected.GET("/agent/backtest/by-prompt", handlers.ListRecommendBacktestByPromptHandler)
 			protected.GET("/agent/backtest/by-template", handlers.ListRecommendBacktestByTemplateHandler)

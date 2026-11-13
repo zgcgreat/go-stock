@@ -123,6 +123,23 @@ func (receiver StockGroupApi) InitializeGroupSort() bool {
 	return true
 }
 
+// InitializeGroupSortForUser 仅重排当前用户的分组排序（Web 隔离变体）。
+// 替代 018 §1.2 #9：桌面 InitializeGroupSort() 无 userID，会重置所有用户的分组排序。
+func (receiver StockGroupApi) InitializeGroupSortForUser(userID uint) bool {
+	var groups []Group
+	err := ApplyUserFilter(receiver.dao.Model(&Group{}), userID).Order("created_at ASC").Find(&groups).Error
+	if err != nil {
+		return false
+	}
+	for i, group := range groups {
+		newSort := i + 1
+		if err := ApplyUserFilter(receiver.dao.Model(&Group{}), userID).Where("id = ?", group.ID).Update("sort", newSort).Error; err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // GetGroupStockByGroupId 分组内的股票归属。
 // 014 批次 F04：userID>0 时只返回本用户的归属记录，
 // 否则可用别人的 groupId 探测到其分组内的自选股（BLIND-10）。

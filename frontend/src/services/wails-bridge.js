@@ -672,7 +672,10 @@ export function InitializeGroupSort() {
   if (isWailsMode()) {
     return window.go.main.App.InitializeGroupSort();
   }
-  return Promise.resolve(true);
+  // [019] 真接线：Web 分支原先固定返回 true，实际未落库（018 §1.2 #9 刻意不接，本批补隔离变体）。
+  return apiService.client.post('/groups/initialize-sort', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('InitializeGroupSort', false, err));
 }
 
 export function GetGroupStockList(groupId) {
@@ -1300,6 +1303,21 @@ export function GetAgentFeedbackStats() {
 export function ListAgentFeedback(page, pageSize) {
   if (isWailsMode()) return window.go.main.App.ListAgentFeedback(page, pageSize);
   return apiService.client.get('/user-profile/feedback-list', { params: { page: page || 1, pageSize: pageSize || 20 }, headers: getAuthHeaders() }).then(r => r.data);
+}
+
+// [019] 用户隔离变体：仅清空/删除当前用户反馈（替代跨用户全表 ClearFeedback/DeleteFeedback，018 §1.2 #1/#2）。
+export function ClearAgentFeedback() {
+  if (isWailsMode()) return window.go.main.App.ClearAgentFeedback();
+  return apiService.client.post('/user-profile/feedback/clear', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('ClearAgentFeedback', false, err));
+}
+
+export function DeleteAgentFeedback(arg1) {
+  if (isWailsMode()) return window.go.main.App.DeleteAgentFeedback(arg1);
+  return apiService.client.delete(`/user-profile/feedback/${arg1}`, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('DeleteAgentFeedback', false, err));
 }
 
 export function GetUserProfileEnabled() {
@@ -2082,7 +2100,10 @@ export function GetStockChangeHistory(arg1) {
 
 export function GetAllStockInfoById(arg1) {
   if (isWailsMode()) return window.go.main.App.GetAllStockInfoById(arg1);
-  return Promise.resolve(null);
+  // [019] 真接线：全局主数据只读（AllStockInfo 无 user_id），替代固定返回 null。
+  return apiService.client.get(`/stocks/all-info/${arg1}`, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetAllStockInfoById', null, err));
 }
 
 export function GetAllStockInfoList(arg1) {
@@ -2793,7 +2814,10 @@ export function GetTimezone() {
 
 export function GetTradingRecordById(arg1) {
   if (isWailsMode()) return window.go.main.App.GetTradingRecordById(arg1);
-  return Promise.resolve(null);
+  // [019] 真接线：用户隔离读取（替代固定返回 null，018 §1.2 #17）。
+  return apiService.client.get(`/stocks/trading-record/${arg1}`, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTradingRecordById', null, err));
 }
 
 export function GetUplimitHot(date, limit = 20) {
@@ -3604,6 +3628,14 @@ export function GetPromptTemplateBacktestDetail(templateId, periodDays) {
       console.warn('GetPromptTemplateBacktestDetail web fallback failed:', err.message);
       return null;
     });
+}
+
+// [019] 用户隔离变体：仅统计当前用户回测数据（替代无过滤 TemplateBacktestStats，018 §1.2 #7）。
+export function GetPromptTemplateBacktestStats(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetPromptTemplateBacktestStats(arg1);
+  return apiService.client.get('/agent/prompt-backtest/stats', { params: { periodDays: arg1 || 0 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetPromptTemplateBacktestStats', [], err));
 }
 
 // [B-merge 桥接] GetRecommendBacktestStats: Web 端点已接入（/api/v1）。

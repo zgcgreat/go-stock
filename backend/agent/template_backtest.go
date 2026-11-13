@@ -352,6 +352,24 @@ func (a *RecommendBacktestApi) TemplateBacktestStats(periodDays int) ([]*Templat
 	return computeTemplateStats(rows, false), nil
 }
 
+// TemplateBacktestStatsForUser 返回当前用户有回测数据的模板统计（按评分降序）。
+// 替代 018 §1.2 #7：桌面 TemplateBacktestStats(periodDays) 查 AiRecommendBacktest 无 user_id 过滤，
+// Web 暴露会泄漏他人回测数据。userID=0 时退化为全局（兼容桌面语义）。
+func (a *RecommendBacktestApi) TemplateBacktestStatsForUser(periodDays int, userID uint) ([]*TemplateStat, error) {
+	var rows []models.AiRecommendBacktest
+	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays)
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []*TemplateStat{}, nil
+	}
+	return computeTemplateStats(rows, false), nil
+}
+
 // TemplateBacktestDetail 返回单个模板的回测统计（含净值曲线）；无数据时 Total=0。
 // periodDays<=0 表示不限持有期（净值曲线取样本最多的周期）。
 func (a *RecommendBacktestApi) TemplateBacktestDetail(templateId, periodDays int) (*TemplateStat, error) {

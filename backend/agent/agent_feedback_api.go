@@ -188,3 +188,22 @@ func (a *AgentFeedbackApi) DeleteFeedback(id uint) error {
 func (a *AgentFeedbackApi) ClearFeedback() error {
 	return db.Dao.Where("1 = 1").Delete(&models.AgentFeedback{}).Error
 }
+
+// ClearFeedbackForUser 仅清空当前用户的反馈（Web 隔离变体，替代跨用户全表 ClearFeedback）。
+// 替代 018 §1.2 #1：桌面 ClearFeedback 是 Where("1=1").Delete() 全表删除，Web 暴露会清空所有人反馈。
+func (a *AgentFeedbackApi) ClearFeedbackForUser(userID uint) error {
+	if userID == 0 {
+		// 桌面端语义：仍按全表处理（与 ClearFeedback 等价），避免行为差异。
+		return a.ClearFeedback()
+	}
+	return db.Dao.Model(&models.AgentFeedback{}).Where("user_id = ?", userID).Delete(&models.AgentFeedback{}).Error
+}
+
+// DeleteFeedbackForUser 仅删除属于当前用户的单条反馈（Web 隔离变体，替代越权 DeleteFeedback(id)）。
+// 替代 018 §1.2 #2：桌面 DeleteFeedback(id) 不校验 user_id，任意登录用户可删他人反馈。
+func (a *AgentFeedbackApi) DeleteFeedbackForUser(id, userID uint) error {
+	if userID == 0 {
+		return a.DeleteFeedback(id)
+	}
+	return db.Dao.Model(&models.AgentFeedback{}).Where("user_id = ?", userID).Where("id = ?", id).Delete(&models.AgentFeedback{}).Error
+}
