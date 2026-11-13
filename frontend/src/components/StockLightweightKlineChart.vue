@@ -31,6 +31,7 @@ import {
   eastMoneyDayToUnixSeconds, eastMoneyKlineFieldToUnixSeconds, chartTimeToUtcMs,
   formatTickTime, sortKey, toChartTime, mergeKlineRows, mergeRefreshWithLatest,
   extractYmdDatePart, barSecondsForMinuteKlt,
+  formatYmdCompactShanghai, formatYmdHmsCompactShanghai,
 } from './kline/time'
 
 import {
@@ -3589,9 +3590,13 @@ function clearPoll() {
   }
 }
 
+/** 对齐上游「加载更早历史」分页/竞态守卫口径；Web 分叉无快捷指数与自选 fallback，恒取 props，故不引入上游那组 TDZ 敏感的 refs */
+function effectiveCode() { return props.code }
+function effectiveName() { return props.stockName }
+
 function setupPoll() {
   clearPoll()
-  if (props.realtimeIntervalMs > 0 && props.code) {
+  if (props.realtimeIntervalMs > 0 && effectiveCode()) {
     pollTimer = setInterval(refreshLatestPoll, props.realtimeIntervalMs)
   }
 }
@@ -3762,14 +3767,14 @@ async function loadOlderHistory() {
     loadingHistory.value ||
     !hasMoreOlder.value ||
     !mergedRawRows.length ||
-    !props.code ||
+    !effectiveCode() ||
     !chart ||
     !candleSeries
   ) {
     return
   }
   const kltSnap = activeKlt.value
-  const codeSnap = props.code
+  const codeSnap = effectiveCode()
   const oldest = mergedRawRows[0]
   const end = formatEastMoneyEndFromOldest(oldest.day, kltSnap)
   if (!end) {
@@ -3783,13 +3788,13 @@ async function loadOlderHistory() {
   try {
     const result = await GetStockKLinePageWithFallback(
       codeSnap,
-      props.stockName || '',
+      effectiveName() || '',
       kltSnap,
       HISTORY_PAGE_SIZE,
       end,
       adjustSnap,
     )
-    if (kltSnap !== activeKlt.value || codeSnap !== props.code || adjustSnap !== adjustFlagForRequest.value) return
+    if (kltSnap !== activeKlt.value || codeSnap !== effectiveCode() || adjustSnap !== adjustFlagForRequest.value) return
     const src = result?.source || ''
     if (src) activeDataSource.value = src
     const raw = result?.data
@@ -3831,20 +3836,20 @@ async function loadOlderHistory() {
 }
 
 async function refreshLatestPoll() {
-  if (!props.code || !candleSeries) return
+  if (!effectiveCode() || !candleSeries) return
   const kltSnap = activeKlt.value
-  const codeSnap = props.code
+  const codeSnap = effectiveCode()
   const adjustSnap = DAILY_LIKE_KLT.has(kltSnap) ? activeAdjust.value : ''
   try {
     const meta = INTERVALS.find((x) => x.klt === kltSnap) || INTERVALS[0]
     const result = await GetStockKLineWithFallback(
       codeSnap,
-      props.stockName || '',
+      effectiveName() || '',
       meta.klt,
       meta.limit,
       adjustSnap,
     )
-    if (codeSnap !== props.code || activeKlt.value !== kltSnap || adjustSnap !== adjustFlagForRequest.value) return
+    if (codeSnap !== effectiveCode() || activeKlt.value !== kltSnap || adjustSnap !== adjustFlagForRequest.value) return
     const src = result?.source || ''
     if (src) activeDataSource.value = src
     const raw = result?.data

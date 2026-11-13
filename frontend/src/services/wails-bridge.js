@@ -2999,57 +2999,50 @@ export function DeleteCustomStrategy(arg1) {
     .catch(err => err.message || '删除失败');
 }
 
-// ========== 筹码分布相关 ==========
+// ========== 筹码分布 / 通达信 F10（[017] 013 §3 F7 处置） ==========
+//
+// 这 7 个函数在 Web 分支原本请求 server.go 未注册的路由，且后端 data 层也无对应实现，
+// 再用 .catch(() => []) 把 404 静默吞掉 —— 故障完全不可观测。按 012 P0-B 范式改为
+// 明确 no-op + console.warn；补齐真实实现登记到 013 批次（不在 017 范围）。
+// 桌面 Wails 分支原样保留，不影响桌面端。
+function unsupportedWebApi(name, fallback) {
+  console.warn('[Web 未接线] ' + name + '：该能力在 Web 端尚未实现（登记 013 批次）')
+  return Promise.resolve(fallback)
+}
 
 export function GetChipDistribution(arg1, arg2, arg3, arg4) {
   if (isWailsMode()) return window.go.main.App.GetChipDistribution(arg1, arg2, arg3, arg4);
-  return apiService.client.get(`/stocks/${arg1}/chip-distribution`, { params: { klt: arg2, limit: arg3, priceRange: arg4 }, headers: getAuthHeaders() })
-    .then(res => res.data?.data || {})
-    .catch(() => ({}));
+  return unsupportedWebApi('GetChipDistribution', {});
 }
-
-// ========== 通达信数据相关 ==========
 
 export function GetTdxCallAuction(arg1, arg2, arg3) {
   if (isWailsMode()) return window.go.main.App.GetTdxCallAuction(arg1, arg2, arg3);
-  return apiService.client.get(`/stocks/${arg1}/tdx/call-auction`, { params: { arg2, arg3 }, headers: getAuthHeaders() })
-    .then(res => res.data?.data || [])
-    .catch(() => []);
+  return unsupportedWebApi('GetTdxCallAuction', []);
 }
 
 export function GetTdxCompanyCategoryContent(arg1, arg2) {
   if (isWailsMode()) return window.go.main.App.GetTdxCompanyCategoryContent(arg1, arg2);
-  return apiService.client.get(`/stocks/${arg1}/tdx/category-content`, { params: { category: arg2 }, headers: getAuthHeaders() })
-    .then(res => res.data?.data || '')
-    .catch(() => '');
+  return unsupportedWebApi('GetTdxCompanyCategoryContent', '');
 }
 
 export function GetTdxCompanyCategoryList(arg1) {
   if (isWailsMode()) return window.go.main.App.GetTdxCompanyCategoryList(arg1);
-  return apiService.client.get(`/stocks/${arg1}/tdx/categories`, { headers: getAuthHeaders() })
-    .then(res => res.data?.data || [])
-    .catch(() => []);
+  return unsupportedWebApi('GetTdxCompanyCategoryList', []);
 }
 
 export function GetTdxCompanyInfo(arg1) {
   if (isWailsMode()) return window.go.main.App.GetTdxCompanyInfo(arg1);
-  return apiService.client.get(`/stocks/${arg1}/tdx/company-info`, { headers: getAuthHeaders() })
-    .then(res => res.data?.data || {})
-    .catch(() => ({}));
+  return unsupportedWebApi('GetTdxCompanyInfo', {});
 }
 
 export function GetTdxFinanceInfo(arg1) {
   if (isWailsMode()) return window.go.main.App.GetTdxFinanceInfo(arg1);
-  return apiService.client.get(`/stocks/${arg1}/tdx/finance-info`, { headers: getAuthHeaders() })
-    .then(res => res.data?.data || {})
-    .catch(() => ({}));
+  return unsupportedWebApi('GetTdxFinanceInfo', {});
 }
 
 export function GetTdxXDXRInfo(arg1) {
   if (isWailsMode()) return window.go.main.App.GetTdxXDXRInfo(arg1);
-  return apiService.client.get(`/stocks/${arg1}/tdx/xdxr-info`, { headers: getAuthHeaders() })
-    .then(res => res.data?.data || [])
-    .catch(() => []);
+  return unsupportedWebApi('GetTdxXDXRInfo', []);
 }
 
 // ========== 桌面端托盘功能（Web 端 no-op） ==========
@@ -3708,6 +3701,74 @@ export function GetMarketSignalScanHits() {
     .then(extractApiData)
     .then(res => (res && Array.isArray(res.hits) ? res : empty))
     .catch(() => empty);
+}
+
+// [017] MASS 全市场预警扫描（上游 3aa0c20）：进度/命中经 SSE 事件
+// massZoneScanProgress / massZoneScanHit 推送，与 010 的 market-scan 同款三层接线。
+// 写操作端点仅 globalAdmin；status 为 protected 只读。桌面根包在 010 批次未绑定
+// 这些 App 方法，故 Wails 分支用可选链安全降级，避免 Web 移植影响桌面构建。
+export function StartMassZoneScan(req) {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StartMassZoneScan;
+    return fn ? fn(req) : Promise.reject(new Error('当前桌面端未启用 MASS 预警扫描'));
+  }
+  return apiService.client.post('/signals/mass/zone-scan/start', req || {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '')
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '启动 MASS 扫描失败'); });
+}
+
+export function StopMassZoneScan() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StopMassZoneScan;
+    return fn ? fn() : Promise.resolve('');
+  }
+  return apiService.client.post('/signals/mass/zone-scan/stop', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '');
+}
+
+export function GetMassZoneScanStatus() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.GetMassZoneScanStatus;
+    return fn ? fn() : Promise.resolve({ running: false });
+  }
+  return apiService.client.get('/signals/mass/zone-scan/status', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => ({ running: false }));
+}
+
+// [017] MASS 反转策略全市场回测：进度/入场事件/统计结果经 SSE 事件
+// massBacktestProgress / massBacktestEvent / massBacktestResult 推送。
+export function StartMassBacktest(req) {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StartMassBacktest;
+    return fn ? fn(req) : Promise.reject(new Error('当前桌面端未启用 MASS 策略回测'));
+  }
+  return apiService.client.post('/signals/mass/backtest/start', req || {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '')
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '启动 MASS 回测失败'); });
+}
+
+export function StopMassBacktest() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StopMassBacktest;
+    return fn ? fn() : Promise.resolve('');
+  }
+  return apiService.client.post('/signals/mass/backtest/stop', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '');
+}
+
+export function GetMassBacktestStatus() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.GetMassBacktestStatus;
+    return fn ? fn() : Promise.resolve({ running: false });
+  }
+  return apiService.client.get('/signals/mass/backtest/status', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => ({ running: false }));
 }
 
 // [010] GetStocksRealtimeQuotes 批量取标的最新价/昨收/涨跌幅（查不到的代码不出现在结果里）。

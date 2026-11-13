@@ -5,7 +5,7 @@
 ## 项目 / 构建 / 仓库
 - go-stock：AI 股票分析工具，桌面 Wails + Web 二次开发。Go + Wails + Vue 3.5.33 + NaiveUI + Vite｜GORM/SQLite｜OpenAI 兼容接口。
 - 目录：`backend/data/`(数据/行情/AI) `backend/agent/`(Agent/CronTask) `backend/models/` `internal/handlers/`(Gin) `internal/webserver/server.go`(路由+Migrate) `frontend/src/services/wails-bridge.js`(Web API 桥)。
-- 上游 `github.com/ArvinLovegood/go-stock` (origin/dev)；分支 `dev-web` 走**功能块移植**（不 merge）。同步前沿 `4dcfd76`(012)；011=d18a0eb；010=5ac36f5；009=022c1e3。
+- 上游 `github.com/ArvinLovegood/go-stock` (origin/dev)；分支 `dev-web` 走**功能块移植**（不 merge）。同步前沿 **`dbdf8e7`(017, 2026-11-13)**；012=`4dcfd76`；011=d18a0eb；010=5ac36f5；009=022c1e3。017 的 5 提交：`3aa0c20`/`3bcf7bb`/`fdef448`/`fd4db49`/`dbdf8e7`。
 - **Web 编译**：`go build -o go-stock-web.exe ./web/`（入口 `web/main.go`，**不是** ./cmd/web/）；根包需 Wails toolchain。
 - **DB = SQLite 单文件，无 MySQL**：`web/main.go`(`GO_STOCK_DB_PATH`) → `db.Init` → `backend/apppath.resolve()`：`GO_STOCK_ROOT_DIR` > cwd `data/stock.db` > exe 同级 `data/stock.db`。本机：桌面 `D:\Softwares\go-stock\data\stock.db`｜Web `E:\LLM\go-stock\data\stock.db`｜容器 `/app/data/stock.db`。
 - 历史改造：Web 化(04-05)｜用户隔离(04-26，11 表加 user_id)｜MdPreview 统一(06-04)｜Agent Chat 配置隔离(06-06)｜上游 9 提交(06-20)｜Web AI 菜单对齐(06-21)。
@@ -77,3 +77,15 @@
 - **014 — 组件级大改**：K线 5 原语 + 11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
 - **014 二轮移交(P2)**：GAP-03 迁移跨引擎可移植性｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
 - **016 / 016b 已提交** `7be0d21`（11 文件，精确清单）；工作区另有上百个与本批无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等），**仍未提交、勿 `git add -A`**。
+
+## 017：上游 5 提交同步 + 全量对齐（2026-11-13 已落地）
+- 产物：`.devflow/017-upstream-web-sync-2026-11-13/alignment-matrix-017.md`（逐功能/逐页面四态矩阵）+ `audit-A/B/C/D-*.md` + 11 份 DevFlow 产物。**逐页面结论：上游 19 路由 / Web 29 路由 / 21 Tab 全部对齐，本轮 0 新增路由 0 新增菜单**；新功能全在已有组件内部页签。
+- MASS 全链路：`backend/data/mass_{zone_scanner,backtest}.go`（整取 1123 行）→ `internal/handlers/signals_mass_handler.go`（callbacks 接 `broadcastScanEvent` SSE，**不用 runtime.EventsEmit**）→ `server.go` 6 路由（4 写 `globalAdmin` / 2 读 `protected`）→ `wails-bridge.js` 6 同名导出 → `Mass*Panel.vue` + `useEdgeTriggerDrag.ts` + `SignalMonitorPanel`/`FloatingAgentAssistant` 拖拽。另补 `market_signal_scanner.go` Boards/个股过滤（保留 016 ring buffer）、板块细分 UI + 导出 Excel。
+- K线：3 个 `*_kline_api.go` 分页修复（保留 sina 海外兜底）；**修复既有 `formatYmd*` 悬空引用**（`kline/time.ts` 补 2 导出 + chart import）。Agent `agent.go`/`agent_api.go` 11 hunks + 12/12 单测；`aiRecommendStocksList.vue` 8 轮历史缓存（`scopedKey`）。7 条 404 改 `unsupportedWebApi()` no-op + warn。
+- ⚠️ **实测纠偏**：MASS **不依赖**新版 gotdx，整取后 `go build ./web/` 直接通过 → **go.mod 零改动**。审计说「须先升 gotdx」不成立。`fdef448` 无前端改动、`fd4db49` 只改 2 vue。
+- ⚠️ **新增文件可整取**（L-13）：判据 = Web 侧不存在（无两代分叉）+ 无 Wails runtime 依赖 + 调用符号本地齐全。012b「禁止整取」只适用于**同名已存在文件**。
+- ⚠️ **DevFlow 工具坑**（L-15）：`devflow init --mode strict` **不清空**历史 `gates/outputs/approvals` → 新批次会命中旧批次同名产物**假 PASS**。每批入场必须备份 `state.json` 后清零，`phase --status` 复核「0 通过 / 合规 ⛔」。
+- ⚠️ **文本守卫两轮审查**（L-16）：① 注释里描述旧写法（如 `.catch(() => [])`）会造成假 FAIL → 剔除注释行再判定；② 只查「字符串落在哪个文本块」/「变量名是否出现」会被「改前缀但位置不变」「只破坏第一处」绕过 → 按语义结构判定（端点注册行前缀、cleanup 关键语句）+ 负向破坏用 replace-all。本批守卫修 2 轮才达 53/53 PASS + 负向 5/5。
+- ⚠️ **上游新增功能不一定新增页面**（L-17）：只按路由数/文件级 diff 会误判「全部对齐」，必须查组件内部页签与交互。
+- 验证：go build 0 / vite build 0 / Agent 单测 12/12 / dist 主 chunk `index-7jU09_pj.js` / 守卫 53/53 / 负向 5/5 / AC 13/13 / playwright 0 pageerror（MASS 页签 status 200）/ 回归 9 项全绿。既有 403 噪声 `PUT /signals/scan-interval`（globalAdmin，signalMonitor 无条件调用）非本批引入，登记 013。
+- **017 未同步项**（矩阵 §7）：25 项 013 端点缺口、16 假 stub、014 组件级大改、监控定时 8 项、快讯链路 3 项、go.mod 12 项升级、MASS SSE 全局广播边界与跨重启持久化（方案 B）、11 个 research 子页入口。

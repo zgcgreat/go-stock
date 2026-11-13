@@ -192,6 +192,11 @@ func (ws *WebServer) initRouter() {
 				globalAdmin.PUT("/signals/scan-interval", handlers.SetSignalScanIntervalHandler)
 				globalAdmin.POST("/signals/market-scan/start", handlers.StartMarketSignalScanHandler)
 				globalAdmin.POST("/signals/market-scan/stop", handlers.StopMarketSignalScanHandler)
+				// 017 批次：MASS 全市场预警扫描 / 策略回测（进程内全局单例，写操作仅管理员）
+				globalAdmin.POST("/signals/mass/zone-scan/start", handlers.StartMassZoneScanHandler)
+				globalAdmin.POST("/signals/mass/zone-scan/stop", handlers.StopMassZoneScanHandler)
+				globalAdmin.POST("/signals/mass/backtest/start", handlers.StartMassBacktestHandler)
+				globalAdmin.POST("/signals/mass/backtest/stop", handlers.StopMassBacktestHandler)
 				globalAdmin.POST("/signals/notify", handlers.NotifySignalHandler)
 				globalAdmin.POST("/contracts/proxy", handlers.SetContractProxyHandler)
 				globalAdmin.POST("/plaza/sync", handlers.SyncPlazaData)
@@ -205,6 +210,9 @@ func (ws *WebServer) initRouter() {
 
 			// 010 同步：全市场信号扫描（进度/命中经 SSE 推送）+ 批量实时行情
 			protected.GET("/signals/market-scan/status", handlers.GetMarketSignalScanStatusHandler)
+			// 017 批次：MASS 扫描/回测进度快照（只读，protected）
+			protected.GET("/signals/mass/zone-scan/status", handlers.GetMassZoneScanStatusHandler)
+			protected.GET("/signals/mass/backtest/status", handlers.GetMassBacktestStatusHandler)
 			// 016 方案 C：命中结果进程内回放（切换页签/刷新后重建列表），只读故放 protected
 			protected.GET("/signals/market-scan/hits", handlers.GetMarketSignalScanHitsHandler)
 			protected.GET("/stocks/realtime-quotes", handlers.GetStocksRealtimeQuotesHandler)

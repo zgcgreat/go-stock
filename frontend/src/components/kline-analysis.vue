@@ -81,8 +81,21 @@ function buildPinyinIndex() {
 }
 
 const searchQuery = ref('')
-const selectedCode = ref('000001.SH')
-const selectedName = ref('上证指数')
+// [017] 默认标的：优先还原「最近访问」第一条；列表为空/代码无法识别/存储异常时回退上证指数。
+// Web 适配：本地已有 scopedKey 命名空间（u:<userId>:），必须用同一前缀读取，避免串用户。
+const defaultSelection = (() => {
+  try {
+    const list = JSON.parse(localStorage.getItem(scopedKey('kline-recent-stocks')) || '[]')
+    const first = Array.isArray(list) && list.length ? list[0] : null
+    if (first) {
+      const emCode = toEastMoneyCode(first.code)
+      if (emCode) return { code: emCode, name: first.name || emCode }
+    }
+  } catch (e) { /* 解析失败走默认值 */ }
+  return { code: '000001.SH', name: '上证指数' }
+})()
+const selectedCode = ref(defaultSelection.code)
+const selectedName = ref(defaultSelection.name)
 const stockList = ref([])
 const options = ref([])
 const darkTheme = ref(false)
