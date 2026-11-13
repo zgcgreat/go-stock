@@ -89,3 +89,6 @@
 - ⚠️ **上游新增功能不一定新增页面**（L-17）：只按路由数/文件级 diff 会误判「全部对齐」，必须查组件内部页签与交互。
 - 验证：go build 0 / vite build 0 / Agent 单测 12/12 / dist 主 chunk `index-7jU09_pj.js` / 守卫 53/53 / 负向 5/5 / AC 13/13 / playwright 0 pageerror（MASS 页签 status 200）/ 回归 9 项全绿。既有 403 噪声 `PUT /signals/scan-interval`（globalAdmin，signalMonitor 无条件调用）非本批引入，登记 013。
 - **017 未同步项**（矩阵 §7）：25 项 013 端点缺口、16 假 stub、014 组件级大改、监控定时 8 项、快讯链路 3 项、go.mod 12 项升级、MASS SSE 全局广播边界与跨重启持久化（方案 B）、11 个 research 子页入口。
+- ⚠️ **L-20｜`gates --ac` 不带目录参数会统计到旧批次**：缺省扫 `.devflow` 根目录 → `100% (8/8)` 是**分母造假式假 PASS**；必须显式传 `.devflow/017-upstream-web-sync-2026-11-13` 才是 `13/13`。凡带路径参数的 DevFlow 度量命令都要传本批 req-id 目录并核对分母（L-15 同族）。
+- ⚠️ **归档自身也要被审查**：08-archive 初稿声称「LESSONS 已晋升」「已提交」，实测 `.devflow/memory/LESSONS.md` 仍停在 L-12、`git log` 无 017 提交。已补写 L-13~L-17 / L-20（L-18/L-19 去重并入）、修正 G8 自检措辞，并在归档后完成提交。
+- **017 已提交** `3bd8028`（42 文件，精确清单：22 个源码 + 16 份 017 流程/审计文档 + LESSONS/state/MEMORY）；提交前复跑 `go build ./web/` 退出码 0、Agent 单测通过、守卫 53/53、模板 11/11 PASS、AC 13/13。工作区仍有 84 项与本批无关的既有改动/未跟踪文件，**未纳入、勿 `git add -A`**。
