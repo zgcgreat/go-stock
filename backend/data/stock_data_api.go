@@ -1964,7 +1964,35 @@ func saveHKStockInfo(d map[string]any) {
 	}
 }
 
+// normalizeTencentKLineCode 将任意常见格式（600000 / 600000.SH / SH600000 / sh600000）
+// 统一为腾讯前复权K线接口所需的「sh|sz|bj + 6位代码」格式。
+func normalizeTencentKLineCode(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, ".", "")
+	if len(s) > 2 {
+		switch s[:2] {
+		case "sh", "sz", "bj":
+			s = s[2:]
+		}
+	}
+	digits := RemoveAllNonDigitChar(s)
+	if len(digits) < 6 {
+		return digits
+	}
+	code := digits[len(digits)-6:]
+	switch {
+	case strings.HasPrefix(code, "6"):
+		return "sh" + code
+	case strings.HasPrefix(code, "8"), strings.HasPrefix(code, "4"), strings.HasPrefix(code, "920"):
+		return "bj" + code
+	default:
+		return "sz" + code
+	}
+}
+
 func (receiver StockDataApi) GetCommonKLineData(stockCode string, kLineType string, days int64) *[]KLineData {
+	// 腾讯前复权K线接口要求代码带市场前缀（sh/sz/bj），否则 data 会返回错误结构导致解析 panic。
+	stockCode = normalizeTencentKLineCode(stockCode)
 
 	url := fmt.Sprintf("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,%s,,,%d,qfq", stockCode, kLineType, days)
 	//logger.SugaredLogger.Infof("url:%s", url)
@@ -1984,31 +2012,35 @@ func (receiver StockDataApi) GetCommonKLineData(stockCode string, kLineType stri
 	if code != 0 {
 		return K
 	}
-	if res["data"] != nil && code == 0 {
-		data := res["data"].(map[string]interface{})[stockCode].(map[string]interface{})
-		if data != nil {
-			var day []any
-			if data["qfqday"] != nil {
-				day = data["qfqday"].([]any)
-			}
-			if data["day"] != nil {
-				day = data["day"].([]any)
-			}
-			for _, v := range day {
-				if v != nil {
-					vv := v.([]any)
-					KLine := &KLineData{
-						Day:    convertor.ToString(vv[0]),
-						Open:   convertor.ToString(vv[1]),
-						Close:  convertor.ToString(vv[2]),
-						High:   convertor.ToString(vv[3]),
-						Low:    convertor.ToString(vv[4]),
-						Volume: convertor.ToString(vv[5]),
-					}
-					*K = append(*K, *KLine)
-				}
-			}
+	dataMap, ok := res["data"].(map[string]interface{})
+	if !ok {
+		return K
+	}
+	data, ok := dataMap[stockCode].(map[string]interface{})
+	if !ok {
+		return K
+	}
+	var day []any
+	if qfq, ok := data["qfqday"].([]any); ok {
+		day = qfq
+	}
+	if d, ok := data["day"].([]any); ok {
+		day = d
+	}
+	for _, v := range day {
+		vv, ok := v.([]any)
+		if !ok || len(vv) < 6 {
+			continue
 		}
+		KLine := &KLineData{
+			Day:    convertor.ToString(vv[0]),
+			Open:   convertor.ToString(vv[1]),
+			Close:  convertor.ToString(vv[2]),
+			High:   convertor.ToString(vv[3]),
+			Low:    convertor.ToString(vv[4]),
+			Volume: convertor.ToString(vv[5]),
+		}
+		*K = append(*K, *KLine)
 	}
 	return K
 }

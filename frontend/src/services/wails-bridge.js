@@ -617,7 +617,10 @@ export function SetTradingPrice(code, entryPrice, takeProfitPrice, stopLossPrice
   if (isWailsMode()) {
     return window.go.main.App.SetTradingPrice(code, entryPrice, takeProfitPrice, stopLossPrice, costPrice);
   }
-  return Promise.resolve('设置成功');
+  // [018] 真接线：Web 分支原先固定返回「设置成功」，实际未落库（013 §3.6 假 stub）。
+  return apiService.client.post('/stocks/trading-price', { stockCode: code, entryPrice, takeProfitPrice, stopLossPrice, costPrice }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('SetTradingPrice', '', err));
 }
 
 export function AddGroup(group) {
@@ -1322,7 +1325,15 @@ export function AbortSummaryStockNews() {
 
 export function AddPrompt(arg1) {
   if (isWailsMode()) return window.go.main.App.AddPrompt(arg1);
-  return Promise.resolve('添加成功');
+  // [018] 复用 data.PromptTemplateApi.AddPrompt(template, userID)；userID 由后端认证上下文注入，不采信 body。
+  return apiService.client.post('/prompts/legacy-add', {
+    ID: arg1?.ID ?? arg1?.id ?? 0,
+    name: arg1?.name || '',
+    content: arg1?.content || '',
+    type: arg1?.type || '',
+  }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('AddPrompt', '', err));
 }
 
 export function AddPromptTemplate(arg1) {
@@ -1597,7 +1608,10 @@ export function DeleteTradingRecord(arg1) {
 
 export function DelPrompt(arg1) {
   if (isWailsMode()) return window.go.main.App.DelPrompt(arg1);
-  return Promise.resolve('删除成功');
+  // [018] 复用 data.PromptTemplateApi.DelPrompt(id, userID)；userID 由后端认证上下文注入。
+  return apiService.client.post('/prompts/legacy-del', { id: Number(arg1?.id ?? arg1) || 0 }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('DelPrompt', '', err));
 }
 
 export function EMDictCode(arg1) {
@@ -2727,12 +2741,18 @@ export function GetAllSkills() {
 
 export function GetLatestTradingDay() {
   if (isWailsMode()) return window.go.main.App.GetLatestTradingDay();
-  return Promise.resolve('');
+  // [018] 移植 app_common.go 的最近交易日逻辑，交易日判定复用 data.IsTradingDay（含节假日缓存）。
+  return apiService.client.get('/market/latest-trading-day', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetLatestTradingDay', '', err));
 }
 
 export function IsTradingDay(date) {
   if (isWailsMode()) return window.go.main.App.IsTradingDay(date);
-  return Promise.resolve(false);
+  // [018] Web 分支原硬编码 false，与同域 IsTradingTime 早已解桩形成「半套功能」。
+  return apiService.client.get('/market/is-trading-day', { params: { date: date || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('IsTradingDay', false, err));
 }
 
 export function GetSkillByID(arg1) {
@@ -2760,7 +2780,10 @@ export function GetSkillList(arg1) {
 
 export function GetStockCommonKLine(arg1, arg2, arg3) {
   if (isWailsMode()) return window.go.main.App.GetStockCommonKLine(arg1, arg2, arg3);
-  return Promise.resolve([]);
+  // [018] 上游 stockName 参数未使用，仅按 code + days 调 GetCommonKLineData(code, "day", days)。
+  return apiService.client.get('/stocks/common-kline', { params: { stockCode: arg1, days: arg3 || 365 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetStockCommonKLine', [], err));
 }
 
 export function GetTimezone() {
@@ -4393,4 +4416,172 @@ export function GetExchangeAnnouncements(source, catalog, page) {
     params: { source: source || 'all', catalog: catalog || '', page: page || 1 },
     headers: getAuthHeaders(),
   }).then(extractApiData).catch(() => []);
+}
+
+
+// ===========================================================================
+// 018 批次 · 历史欠账端点接线（设计 .devflow/018-legacy-api-wiring-2026-11-13/00-design.md）
+// 每个导出都做真实 HTTP 调用；失败统一告警并返回安全默认值（不静默吞错、不抛断 UI）。
+// 刻意未接线的 17 项（跨用户全表删除 / 无 user_id 过滤 / 异步任务归属）见设计 §1.2。
+// ===========================================================================
+
+function wiringFail(name, fallback, err) {
+  console.warn('[018 接线] ' + name + ' 调用失败：' + (err?.response?.data?.message || err?.message || '未知错误'))
+  return fallback
+}
+
+// ---- A 类 · 公共行情数据（不按 userID 过滤） ----
+
+export function GetAllIndustryPlates() {
+  if (isWailsMode()) return window.go.main.App.GetAllIndustryPlates();
+  return apiService.client.get('/market/industry-plates', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetAllIndustryPlates', [], err));
+}
+
+export function IndustryDetail(arg1) {
+  if (isWailsMode()) return window.go.main.App.IndustryDetail(arg1);
+  return apiService.client.get('/market/industry-detail', { params: { code: arg1 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('IndustryDetail', null, err));
+}
+
+export function IndustryKLine(arg1) {
+  if (isWailsMode()) return window.go.main.App.IndustryKLine(arg1);
+  return apiService.client.get('/market/industry-kline', { params: { code: arg1 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('IndustryKLine', null, err));
+}
+
+export function IndustryRealHead(arg1) {
+  if (isWailsMode()) return window.go.main.App.IndustryRealHead(arg1);
+  return apiService.client.get('/market/industry-real-head', { params: { code: arg1 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('IndustryRealHead', null, err));
+}
+
+export function GetLhbSeatDetail(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetLhbSeatDetail(arg1, arg2);
+  return apiService.client.get('/market/lhb-seat-detail', { params: { stockCode: arg1 || '', date: arg2 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetLhbSeatDetail', null, err));
+}
+
+export function GetFuturesMemberRank(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetFuturesMemberRank(arg1, arg2);
+  return apiService.client.get('/market/futures-member-rank', { params: { variety: arg1 || '', tradeDate: arg2 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetFuturesMemberRank', [], err));
+}
+
+export function GetKeyDeptPolicyNews(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetKeyDeptPolicyNews(arg1);
+  return apiService.client.get('/news/policy/key-dept', { params: { limit: arg1 || 20 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetKeyDeptPolicyNews', [], err));
+}
+
+export function GetBinanceLongShortRatio(arg1, arg2, arg3, arg4) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceLongShortRatio(arg1, arg2, arg3, arg4);
+  return apiService.client.get('/contracts/binance/long-short-ratio', {
+    params: { symbol: arg1 || '', period: arg2 || '1d', ratioType: arg3 || 'account', limit: arg4 || 30 },
+    headers: getAuthHeaders(),
+  })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceLongShortRatio', [], err));
+}
+
+export function GetBinanceOpenInterestHist(arg1, arg2, arg3) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceOpenInterestHist(arg1, arg2, arg3);
+  return apiService.client.get('/contracts/binance/open-interest-hist', {
+    params: { symbol: arg1 || '', period: arg2 || '1d', limit: arg3 || 30 },
+    headers: getAuthHeaders(),
+  })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceOpenInterestHist', [], err));
+}
+
+export function GetHistoryTdxMinuteTimeData(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetHistoryTdxMinuteTimeData(arg1, arg2);
+  return apiService.client.get('/tdx/history-minute', { params: { stockCode: arg1 || '', tradeDate: arg2 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetHistoryTdxMinuteTimeData', null, err));
+}
+
+export function GetHistoryTdxTransactionData(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetHistoryTdxTransactionData(arg1, arg2);
+  return apiService.client.get('/tdx/history-transactions', { params: { stockCode: arg1 || '', tradeDate: arg2 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetHistoryTdxTransactionData', [], err));
+}
+
+export function GetTdxSymbolBelongBoard(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetTdxSymbolBelongBoard(arg1);
+  return apiService.client.get('/tdx/symbol-boards', { params: { stockCode: arg1 || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxSymbolBelongBoard', [], err));
+}
+
+export function GetTdxTransactionData(arg1, arg2, arg3) {
+  if (isWailsMode()) return window.go.main.App.GetTdxTransactionData(arg1, arg2, arg3);
+  return apiService.client.get('/tdx/transactions-page', {
+    params: { stockCode: arg1 || '', start: arg2 || 0, count: arg3 || 100 },
+    headers: getAuthHeaders(),
+  })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxTransactionData', [], err));
+}
+
+export function RefreshAllTdxTransactionData(arg1) {
+  if (isWailsMode()) return window.go.main.App.RefreshAllTdxTransactionData(arg1);
+  return apiService.client.post('/tdx/refresh-all-transactions', { stockCode: arg1 || '' }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('RefreshAllTdxTransactionData', [], err));
+}
+
+export function RefreshHistoryTdxTransactionData(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.RefreshHistoryTdxTransactionData(arg1, arg2);
+  return apiService.client.post('/tdx/refresh-history-transactions', { stockCode: arg1 || '', tradeDate: arg2 || '' }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('RefreshHistoryTdxTransactionData', [], err));
+}
+
+// ---- B 类 · 用户私有数据（userID 一律由后端认证上下文注入） ----
+
+export function GetLatestDailyReview() {
+  if (isWailsMode()) return window.go.main.App.GetLatestDailyReview();
+  return apiService.client.get('/agent/latest-daily-review', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetLatestDailyReview', null, err));
+}
+
+export function GetLatestMorningStrategy() {
+  if (isWailsMode()) return window.go.main.App.GetLatestMorningStrategy();
+  return apiService.client.get('/agent/latest-morning-strategy', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetLatestMorningStrategy', null, err));
+}
+
+export function GetUserProfileSnapshot() {
+  if (isWailsMode()) return window.go.main.App.GetUserProfileSnapshot();
+  return apiService.client.get('/agent/user-profile-snapshot', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetUserProfileSnapshot', null, err));
+}
+
+// ---- C 类 · 现有能力复用 / 确定性移植 ----
+
+// 上游语义是时间序列 GetConceptFundFlowList(code, limit)，与现有 ...ByDate(code,date) 不同。
+export function GetConceptFundFlowList(arg1, arg2) {
+  if (isWailsMode()) return window.go.main.App.GetConceptFundFlowList(arg1, arg2);
+  return apiService.client.get('/market/concept-fund-flow/series', { params: { code: arg1 || '', limit: arg2 || 30 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetConceptFundFlowList', [], err));
+}
+
+export function GetConceptFundFlowTopList(arg1) {
+  if (isWailsMode()) return window.go.main.App.GetConceptFundFlowTopList(arg1);
+  return apiService.client.get('/market/concept-fund-flow/top-series', { params: { topN: arg1 || 20 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetConceptFundFlowTopList', [], err));
 }

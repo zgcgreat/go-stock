@@ -217,6 +217,38 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/signals/market-scan/hits", handlers.GetMarketSignalScanHitsHandler)
 			protected.GET("/stocks/realtime-quotes", handlers.GetStocksRealtimeQuotesHandler)
 
+			// 018 批次：历史欠账端点三层接线（设计 .devflow/018-legacy-api-wiring-2026-11-13/00-design.md）
+			// 统一挂 protected：读公共行情需登录（避免未认证打外网），写操作在 handler 内按 getUserID(c) 归属。
+			// A 类 · 公共行情数据（不按 userID 过滤）
+			protected.GET("/market/industry-plates", handlers.GetAllIndustryPlatesHandler)
+			protected.GET("/market/industry-detail", handlers.GetIndustryDetailHandler)
+			protected.GET("/market/industry-kline", handlers.GetIndustryKLineHandler)
+			protected.GET("/market/industry-real-head", handlers.GetIndustryRealHeadHandler)
+			protected.GET("/market/lhb-seat-detail", handlers.GetLhbSeatDetailHandler)
+			protected.GET("/market/futures-member-rank", handlers.GetFuturesMemberRankHandler)
+			protected.GET("/news/policy/key-dept", handlers.GetKeyDeptPolicyNewsHandler)
+			protected.GET("/contracts/binance/long-short-ratio", handlers.GetBinanceLongShortRatioHandler)
+			protected.GET("/contracts/binance/open-interest-hist", handlers.GetBinanceOpenInterestHistHandler)
+			protected.GET("/tdx/history-minute", handlers.GetHistoryTdxMinuteTimeDataHandler)
+			protected.GET("/tdx/history-transactions", handlers.GetHistoryTdxTransactionDataHandler)
+			protected.GET("/tdx/symbol-boards", handlers.GetTdxSymbolBelongBoardHandler)
+			protected.GET("/tdx/transactions-page", handlers.GetTdxTransactionDataHandler)
+			protected.POST("/tdx/refresh-all-transactions", handlers.RefreshAllTdxTransactionDataHandler)
+			protected.POST("/tdx/refresh-history-transactions", handlers.RefreshHistoryTdxTransactionDataHandler)
+			// B 类 · 用户私有数据（handler 内一律 getUserID(c)，禁止固定传 0）
+			protected.GET("/agent/latest-daily-review", handlers.GetLatestDailyReviewHandler)
+			protected.GET("/agent/latest-morning-strategy", handlers.GetLatestMorningStrategyHandler)
+			protected.GET("/agent/user-profile-snapshot", handlers.GetUserProfileSnapshotHandler)
+			protected.POST("/stocks/trading-price", handlers.SetTradingPriceHandler)
+			protected.POST("/prompts/legacy-add", handlers.AddPromptLegacyHandler)
+			protected.POST("/prompts/legacy-del", handlers.DelPromptLegacyHandler)
+			// C 类 · 现有能力复用 / 确定性移植
+			protected.GET("/market/concept-fund-flow/series", handlers.GetConceptFundFlowSeriesHandler)
+			protected.GET("/market/concept-fund-flow/top-series", handlers.GetConceptFundFlowTopSeriesHandler)
+			protected.GET("/stocks/common-kline", handlers.GetStockCommonKLineHandler)
+			protected.GET("/market/latest-trading-day", handlers.GetLatestTradingDayHandler)
+			protected.GET("/market/is-trading-day", handlers.IsTradingDayHandler)
+
 			// 004 批3：SSE 事件总线（signalMonitorTick 节拍的 Web 载体）
 			protected.GET("/events/stream", handlers.EventsStreamHandler)
 
