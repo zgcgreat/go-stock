@@ -610,7 +610,15 @@ export function SetStockAICron(cron, code) {
   if (isWailsMode()) {
     return window.go.main.App.SetStockAICron(cron, code);
   }
-  return Promise.resolve('设置成功');
+  // [021] Web 端原先硬编码返回「设置成功」（假成功）：实际什么也没做。
+  // 现改为真实落库：写关注股 cron + upsert stock_analysis 定时任务 + 调度器同步。
+  // userID 由后端认证上下文注入，不采信 body。
+  return apiService.client.post('/stocks/ai-cron', {
+    code: code || '',
+    cron: cron || '',
+  }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('SetStockAICron', '', err));
 }
 
 export function SetTradingPrice(code, entryPrice, takeProfitPrice, stopLossPrice, costPrice) {
@@ -1655,7 +1663,11 @@ export function ExecuteCronTaskNow(arg1) {
 
 export function ExportConfig() {
   if (isWailsMode()) return window.go.main.App.ExportConfig();
-  return Promise.resolve('');
+  // [021] Web 端原先返回空字符串（导出无反应）；桌面端返回含明文密钥的 JSON，
+  // Web 端必须脱敏 —— 后端只返回 <字段>Configured 布尔位，不含任何密钥明文。
+  return apiService.client.get('/config/export', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('ExportConfig', '', err));
 }
 
 export function FetchAiModels(arg1, arg2) {

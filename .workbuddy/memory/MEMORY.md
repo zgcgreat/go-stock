@@ -73,6 +73,11 @@
 
 ## 待办欠账
 - ~~**009/014 — Web K线图 5 原语未接线**~~ → **020 已清零**（见下文 020 节）。
+- **019 剩 11 项 → 021 已收敛**：2 项接线（ExportConfig / SetStockAICron），9 项**有据不接**（上游无 UI 消费方，见 021 节）。
+- **021 新发现的 2 个真实遗留（需独立批次）**：① Web 用户**私有** AI 配置在定时任务路径不可解析
+  （`NewDeepSeekOpenAi` 只查全局池 `GetSettingConfig()`，014 F09 既有边界）；
+  ② 存量库 `ai_config.user_id` 为 **NULL** → SQLite 下 `user_id = 0` 不匹配 → `GetSettingConfig()` 整批查不到
+  → 所有走 `NewDeepSeekOpenAi` 的定时任务都拿不到配置。需决策：数据迁移(NULL→0) 还是改查询口径。
 - **013 — 24 项端点级三层接线欠账**（012b 划走 7 项后剩余）+ 16 业务型假 stub；模板 `.devflow/012-.../alignment-matrix.md` §7.2。013 新增 3 项需确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014 — 组件级大改**（K线 5 原语已由 020 完成）：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
 - **014 二轮移交(P2)**：GAP-03 迁移跨引擎可移植性｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
@@ -106,3 +111,30 @@
 - **实机验证（浦发银行 600000 日K / 8083 / playwright Chrome）**：vite exit 0（主 chunk `index-CdqIAHb4.js`）、e2e 7/7 步、pageerror 0、**5/5 原语均实拍到绘制**（九转 1-9 数字 / 顶底背离标签+虚线 / 红 B 标注 / 绿「预」红「确」箭头 / 测量框+统计框「-5.25% K线 64 根」）、按钮状态断言 on→primary true、off→false。
 - **边界**：本地计算（基于已加载 `mergedRawRows`），切换不发网络请求；开关状态**不持久化**（刷新复位）；预警音受浏览器自动播放策略限制。
 - 产物：`.devflow/020-kline-5-primitives-2026-11-13/00-design.md` + `08-archive.md`。
+
+## 021：ExportConfig 脱敏 + SetStockAICron 个股 AI 定时（2026-11-14 已落地）
+- **范围**：019 §1.2「刻意不接线 11 项」的再评估 → **接 2 项 + 有据不接 9 项**。
+- ⚠️ **L-25｜端点「缺失」≠ 功能「缺失」**：上游那 9 项（KB 图谱×4 + 删除型×5）**只存在于 Wails 自动绑定**
+  `frontend/wailsjs/go/main/App.{d.ts,js}`，**无任何手写 UI 消费**（上游也无「知识图谱」UI）→ 接线零价值且白增攻击面。
+  有 UI 入口的只有 2 项，且 Web 端都是**假实现**（ExportConfig 返空串 / SetStockAICron 返硬编码「设置成功」）。
+  **判定顺序必须是「先查消费方 → 再查能力」**；**假成功比缺失更危险**。
+- **ExportConfig** → `GET /api/v1/config/export`：`GetSettingConfigByUserID(userID)` → `ToPublicSettingConfig`（014 已建的脱敏投影）
+  → JSON 文本。**绝不照搬桌面端**（桌面 Marshal 整个 SettingConfig 含明文密钥）。
+- **SetStockAICron** → `POST /api/v1/stocks/ai-cron`：复用 Web 已有的 `stock_analysis` 任务类型
+  （白名单已含、执行器 `executeStockAnalysis` 已带 `task.UserID` 隔离），
+  把「关注股 cron」落成一条 CronTask（唯一键 user_id+task_type+target），经
+  `handlers.CronSchedulerHooks`（函数指针，server.go 注入，**无循环依赖**）同步调度器；重启后 `initCronTasks` 自动恢复。
+  新增 `data.GetStockBasicNameByCode`（股票名兜底）。
+- ⚠️ **L-26｜参数里的外部 ID 必须与「运行时可解析范围」一致**：`NewDeepSeekOpenAi` 用 `GetSettingConfig()`
+  **只加载 `user_id=0` 的全局 AI 配置**；`GetSettingConfigByUserID` 给无配置用户复制的是 **ID=0 的空壳**（无真实主键）。
+  → 全局优先 + 跳过 ID=0；都取不到则**明确报错拒绝建任务**（不创建注定失败的任务）。
+- ⚠️ **L-27｜失败路径不留半成品**：必须**先校验后落库**（AI 配置校验失败时**不写** `FollowedStock.cron`），
+  否则出现「界面显示已设、实际无任务」。守卫要锁**顺序**（比较两调用点先后），不是只断言「都调用了」。
+- **验证**：守卫 63/63（首轮 5 处 FAIL 是**守卫自身定义错误**——那 5 个符号本来就有既有假 stub，
+  真不变量是「不得发真实请求」，已改断言；gofmt 重排后又失效一次（字面匹配失效 + **假 PASS**：
+  `UserID:` 第二处在 CronTaskQuery 而非任务创建 → 改为「任务字面量内绑定 userID」+「全文件禁止 UserID: 0」两条更强不变量）、
+  负向 5/5 真实 FAIL、实机两阶段 37/37
+  （Phase A dev 库无可用 AI 配置 → 业务报错且**不落任何库**；Phase B 独立临时库 `GO_STOCK_DB_PATH` +
+  种入全局 AI 配置 → 完整链路/幂等/非法 cron 拒绝/关闭停用/跨用户隔离/401）、
+  **调度器真实注册**由服务端日志证实（添加 entryID=9 → 更新 entryID=10 → 移除 → 另一用户 entryID=11）。
+- 产物：`.devflow/021-ai-cron-export-config-2026-11-14/00-design.md` + `08-archive.md`。

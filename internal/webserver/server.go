@@ -240,6 +240,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/agent/latest-morning-strategy", handlers.GetLatestMorningStrategyHandler)
 			protected.GET("/agent/user-profile-snapshot", handlers.GetUserProfileSnapshotHandler)
 			protected.POST("/stocks/trading-price", handlers.SetTradingPriceHandler)
+			// 021：个股 AI 分析定时（落成 stock_analysis 定时任务 + 调度器同步）
+			protected.POST("/stocks/ai-cron", handlers.SetStockAICronHandler)
 			protected.POST("/prompts/legacy-add", handlers.AddPromptLegacyHandler)
 			protected.POST("/prompts/legacy-del", handlers.DelPromptLegacyHandler)
 			// C 类 · 现有能力复用 / 确定性移植
@@ -302,6 +304,8 @@ func (ws *WebServer) initRouter() {
 			// 应用配置（对应 Wails 的 GetConfig / UpdateConfig）
 			protected.GET("/config", handlers.GetAppConfig)
 			protected.POST("/config", handlers.UpdateAppConfig)
+			// 021：配置导出（Web 分支强制脱敏，绝不返回明文密钥）
+			protected.GET("/config/export", handlers.ExportConfigHandler)
 
 			protected.POST("/stocks/follow", handlers.FollowStock)
 			protected.DELETE("/stocks/unfollow", handlers.UnfollowStock)

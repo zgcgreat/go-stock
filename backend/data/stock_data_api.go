@@ -2667,6 +2667,39 @@ func (receiver StockDataApi) BatchDeleteAllStockInfo(ids []uint) error {
 	return db.Dao.Model(&models.AllStockInfo{}).Where("id IN ?", ids).Delete(&models.AllStockInfo{}).Error
 }
 
+// GetStockBasicNameByCode 按交易代码查询股票基础名称。
+//
+// 用途：补全 AI 定时任务参数里的股票名（关注股里未保存时用基础信息表兜底）。
+// 支持前缀格式（sh600000）与后缀格式（600000.SH）；查不到返回空串。
+func GetStockBasicNameByCode(code string) string {
+	symbol := stockCodeSymbol(code)
+	if symbol == "" {
+		return ""
+	}
+	var basic StockBasic
+	if err := db.Dao.Model(&StockBasic{}).Where("symbol = ?", symbol).First(&basic).Error; err != nil {
+		return ""
+	}
+	return basic.Name
+}
+
+// stockCodeSymbol 提取纯交易代码（去掉市场前缀 / 后缀 / 美股 gb_ 前缀）。
+func stockCodeSymbol(code string) string {
+	s := strings.ToLower(strings.TrimSpace(code))
+	if s == "" {
+		return ""
+	}
+	if i := strings.Index(s, "."); i > 0 {
+		return s[:i]
+	}
+	for _, p := range []string{"sh", "sz", "bj", "hk"} {
+		if strings.HasPrefix(s, p) && len(s) > len(p) {
+			return s[len(p):]
+		}
+	}
+	return strings.TrimPrefix(s, "gb_")
+}
+
 // GetAllMarkets 获取所有交易所列表
 func (receiver StockDataApi) GetAllMarkets() ([]string, error) {
 	var markets []string
