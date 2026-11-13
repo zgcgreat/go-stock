@@ -19,7 +19,7 @@ import {
   zigzagValues, satsValues, alligatorValues, aoValues, hullMaValues, adValues,
   trixValues, rocValues, fractalValues, chopValues, elderRayValues, chaikinOscValues,
   vwapBandsValues, massIndexValues, ulcerIndexValues, coppockValues, temaValues, smiValues, smcValues,
-  trixSlopeValues,
+  trixSlopeValues, tdSequentialValues, divergenceValues, buySellPointsValues, temaTurnPointsValues,
 } from './kline/calc'
 import { makeToggle } from './kline/indicators/toggle'
 import { parseNumStr, formatPrice2, formatVolumeCn, formatAmountCn, formatPctField, formatSigned2 } from './kline/format'
@@ -27,6 +27,14 @@ import { createVolumeProfilePrimitive, POC_COLOR } from './kline/volumeProfilePr
 import { createWavePrimitive } from './kline/wavePrimitive'
 import { createMassZonePrimitive, massAdaptiveThresholds } from './kline/massZonePrimitive'
 import { createDrawingHost, DRAWING_TOOLS } from './kline/drawingManagerHost'
+import { createMeasurePrimitive } from './kline/measurePrimitive'
+import { createTDSequentialPrimitive } from './kline/tdSequentialPrimitive'
+import { createDivergencePrimitive } from './kline/divergencePrimitive'
+import { createBuySellPrimitive } from './kline/buySellPrimitive'
+import { createTemaTurnPrimitive } from './kline/temaTurnPrimitive'
+import {
+  alertAudioState, primeAlertAudio, playBuySellAlertTone, playTemaConfirmAlertTone, claimAlertToneOnce,
+} from './kline/alertSound'
 import {
   eastMoneyDayToUnixSeconds, eastMoneyKlineFieldToUnixSeconds, chartTimeToUtcMs,
   formatTickTime, sortKey, toChartTime, mergeKlineRows, mergeRefreshWithLatest,
@@ -38,7 +46,7 @@ import {
   CLR_RISE, CLR_FALL, DAILY_LIKE_KLT, CN_TZ,
   HISTORY_PAGE_SIZE, BARS_BEFORE_LOAD_MORE, DEFAULT_VISIBLE_BARS,
   DEFAULT_RIGHT_LOGICAL_GAP, SHOW_CHIP_TOOLBAR_BUTTON, INTERVALS,
-  ADJUST_OPTIONS, DEFAULT_ADJUST,
+  ADJUST_OPTIONS, DEFAULT_ADJUST, BUY_SELL_SCORE_OPTIONS,
 } from './kline/constants'
 
 const props = defineProps({
@@ -120,6 +128,48 @@ const showTEMA = ref(false)
 const showSMI = ref(false)
 const showSignalRatio = ref(false)
 const showSMC = ref(false)
+/** ===== K线 5 原语（Measure/TDSequential/Divergence/BuySell/TemaTurn）接线（020） ===== */
+/** 测量工具（主图画框，计算涨跌幅/价差/成交量） */
+const showMeasure = ref(false)
+const measureP1 = ref(null)
+const measureShapes = ref([])
+let measurePrimitive = null
+let measureKeydownHandler = null
+/** 神奇九转 TD Sequential 数字标记（primitive） */
+const showTDSequential = ref(false)
+/** 自动背离（主图连线 primitive + 指标源选择） */
+const showDivergence = ref(false)
+/** 背离检测的指标源：'rsi' | 'macd' | 'kdj'（默认 RSI） */
+const divergenceSource = ref('rsi')
+/** 买卖点预测（主图箭头标注，多指标共振） */
+const showBuySell = ref(false)
+/** 出现新的买卖点时播放提示音（默认开） */
+const buySellAlertSound = ref(true)
+/** 买卖点共振阈值：2=灵敏 3=标准 4=严格（14 路等权制） */
+const buySellMinScore = ref(6)
+const buySellScoreLabel = computed(
+  () => BUY_SELL_SCORE_OPTIONS.find(o => o.value === buySellMinScore.value)?.label || '标准',
+)
+/** TEMA 斜率转折（独立买卖点标注） */
+const showTemaTurn = ref(false)
+/** 出现新的「T确」时播放提示音（默认开） */
+const temaTurnAlertSound = ref(true)
+
+// ===== 5 原语实例变量与缓存 =====
+let tdSequentialPrimitive = null
+const tdSequentialCache = { version: -1, counts: null }
+const tdSequentialBarsCache = { version: -1, data: null }
+let divergencePrimitive = null
+const divergenceCache = { version: -1, source: '', data: null }
+const divergenceBarsCache = { version: -1, data: null }
+let buySellPrimitive = null
+const buySellCache = { version: -1, score: -1, klt: '', data: null }
+const buySellBarsCache = { version: -1, data: null }
+const buySellAlertState = { ready: false, ctx: '', buy: null, sell: null }
+let temaTurnPrimitive = null
+const temaTurnCache = { version: -1, klt: '', data: null }
+const temaTurnAlertState = { ready: false, ctx: '', buy: null, sell: null }
+
 const showChip = ref(false)
 const chipBins = ref(80)
 const chipCanvasRef = ref(null)
@@ -546,6 +596,7 @@ function extractOHLCV(rows) {
   const lows = []
   const vols = []
   const amplitudes = []
+  const days = []
   for (const r of sorted) {
     const t = toChartTime(r.day)
     if (t === null) continue
@@ -563,8 +614,9 @@ function extractOHLCV(rows) {
     vols.push(Number.isFinite(v) ? v : 0)
     const rawAmp = parseNumStr(r.amplitude)
     amplitudes.push(Number.isFinite(rawAmp) ? rawAmp : (o > 0 ? (h - l) / o * 100 : NaN))
+    days.push(extractYmdDatePart(String(r.day || '').replace(/\//g, '-')))
   }
-  return { times, opens, closes, highs, lows, vols, amplitudes }
+  return { times, opens, closes, highs, lows, vols, amplitudes, days }
 }
 
 function avgAmplitude(amplitudes, period) {
@@ -1671,6 +1723,394 @@ function syncMassZonePrimitive() {
   }
 }
 
+// =====================================================================
+// ===== K线 5 原语接线（020）：sync / get / ensure 函数体 =====
+// 数据层（calc.ts / alertSound.ts）与上游逐行一致；此处仅做图表内接线。
+// =====================================================================
+
+// ===== 神奇九转 TD Sequential =====
+function getTDSequentialBars() {
+  if (tdSequentialBarsCache.version !== mergedRawRowsVersion.value) {
+    tdSequentialBarsCache.data = extractOHLCV(mergedRawRows)
+    tdSequentialBarsCache.version = mergedRawRowsVersion.value
+  }
+  return tdSequentialBarsCache.data
+}
+
+function getTDSequentialCounts() {
+  if (tdSequentialCache.version !== mergedRawRowsVersion.value) {
+    const { closes } = extractOHLCV(mergedRawRows)
+    tdSequentialCache.counts = tdSequentialValues(closes)
+    tdSequentialCache.version = mergedRawRowsVersion.value
+  }
+  return tdSequentialCache.counts
+}
+
+function ensureTDSequentialPrimitive() {
+  if (tdSequentialPrimitive || !candleSeries) return
+  tdSequentialPrimitive = createTDSequentialPrimitive(candleSeries, getTDSequentialBars, getTDSequentialCounts)
+}
+
+function syncTDSequentialPrimitive() {
+  if (showTDSequential.value) {
+    ensureTDSequentialPrimitive()
+    tdSequentialPrimitive?.requestRedraw()
+  } else if (tdSequentialPrimitive) {
+    if (candleSeries) {
+      try { candleSeries.detachPrimitive(tdSequentialPrimitive) } catch { /* ignore */ }
+    }
+    tdSequentialPrimitive = null
+  }
+}
+
+// ===== 自动背离 Divergence =====
+function getDivergenceBars() {
+  if (divergenceBarsCache.version !== mergedRawRowsVersion.value) {
+    divergenceBarsCache.data = extractOHLCV(mergedRawRows)
+    divergenceBarsCache.version = mergedRawRowsVersion.value
+  }
+  return divergenceBarsCache.data
+}
+
+function getDivergenceData() {
+  const src = divergenceSource.value
+  if (divergenceCache.version === mergedRawRowsVersion.value && divergenceCache.source === src) {
+    return divergenceCache.data
+  }
+  const { closes, highs, lows } = extractOHLCV(mergedRawRows)
+  let indicator = null
+  if (src === 'macd') {
+    indicator = macdBundle(closes).dif
+  } else if (src === 'kdj') {
+    indicator = kdjBundle(highs, lows, closes).K
+  } else {
+    indicator = rsiBundle(closes)
+  }
+  if (!indicator) return null
+  divergenceCache.data = divergenceValues(closes, indicator)
+  divergenceCache.version = mergedRawRowsVersion.value
+  divergenceCache.source = src
+  return divergenceCache.data
+}
+
+function ensureDivergencePrimitive() {
+  if (divergencePrimitive || !candleSeries) return
+  divergencePrimitive = createDivergencePrimitive(candleSeries, getDivergenceBars, getDivergenceData)
+}
+
+function syncDivergencePrimitive() {
+  if (showDivergence.value) {
+    ensureDivergencePrimitive()
+    divergencePrimitive?.requestRedraw()
+  } else if (divergencePrimitive) {
+    if (candleSeries) {
+      try { candleSeries.detachPrimitive(divergencePrimitive) } catch { /* ignore */ }
+    }
+    divergencePrimitive = null
+  }
+}
+
+// ===== 买卖点预测 BuySell =====
+function getBuySellBars() {
+  if (buySellBarsCache.version !== mergedRawRowsVersion.value) {
+    buySellBarsCache.data = extractOHLCV(mergedRawRows)
+    buySellBarsCache.version = mergedRawRowsVersion.value
+  }
+  return buySellBarsCache.data
+}
+
+function getBuySellData() {
+  const opt = BUY_SELL_SCORE_OPTIONS.find(o => o.value === buySellMinScore.value) || BUY_SELL_SCORE_OPTIONS[1]
+  const klt = activeKlt.value
+  if (
+    buySellCache.version === mergedRawRowsVersion.value
+    && buySellCache.score === opt.minScore
+    && buySellCache.klt === klt
+  ) {
+    return buySellCache.data
+  }
+  const { highs, lows, closes, vols, days } = getBuySellBars()
+  buySellCache.data = buySellPointsValues(highs, lows, closes, vols, {
+    minScore: opt.minScore,
+    minGroups: opt.minGroups,
+    dayKeys: days,
+    intraday: !DAILY_LIKE_KLT.has(klt),
+  })
+  buySellCache.version = mergedRawRowsVersion.value
+  buySellCache.score = opt.minScore
+  buySellCache.klt = klt
+  return buySellCache.data
+}
+
+function ensureBuySellPrimitive() {
+  if (buySellPrimitive || !candleSeries) return
+  buySellPrimitive = createBuySellPrimitive(candleSeries, getBuySellBars, getBuySellData)
+}
+
+function primeAlertAudioOnGesture() {
+  primeAlertAudio()
+}
+
+function warnIfAudioNotReady(name) {
+  setTimeout(() => {
+    const st = alertAudioState()
+    if (st === 'running') return
+    message.warning(
+      `${name}试听无声：音频未就绪（${st}）。请先点击窗口内任意位置再试听；`
+      + '若仍无声，请检查系统音量与「音量合成器」中本应用的音量。',
+    )
+  }, 300)
+}
+
+function checkBuySellAlert(data) {
+  if (!data || typeof data !== 'object') return
+  const { times } = getBuySellBars()
+  const latestTime = (arr) => {
+    for (let k = arr.length - 1; k >= 0; k--) {
+      const t = times[arr[k].i]
+      if (typeof t === 'number') return t
+    }
+    return null
+  }
+  const buyTime = latestTime(data.buys)
+  const sellTime = latestTime(data.sells)
+  const ctx = `${effectiveCode()}|${activeKlt.value}|${buySellMinScore.value}`
+  if (!buySellAlertState.ready || buySellAlertState.ctx !== ctx) {
+    buySellAlertState.ready = true
+    buySellAlertState.ctx = ctx
+    buySellAlertState.buy = buyTime
+    buySellAlertState.sell = sellTime
+    return
+  }
+  const newerThan = (t, base) => t != null && (base == null || t > base)
+  const hasNewBuy = newerThan(buyTime, buySellAlertState.buy)
+  const hasNewSell = newerThan(sellTime, buySellAlertState.sell)
+  if (hasNewBuy) buySellAlertState.buy = buyTime
+  if (hasNewSell) buySellAlertState.sell = sellTime
+  if (!hasNewBuy && !hasNewSell) return
+  if (!buySellAlertSound.value) return
+  const claimedBuy = hasNewBuy && claimAlertToneOnce(`${ctx}|bs|buy|${buyTime}`)
+  const claimedSell = hasNewSell && claimAlertToneOnce(`${ctx}|bs|sell|${sellTime}`)
+  if (!claimedBuy && !claimedSell) return
+  playBuySellAlertTone(claimedBuy && claimedSell ? 'both' : claimedBuy ? 'buy' : 'sell')
+}
+
+function syncBuySellPrimitive() {
+  if (showBuySell.value) {
+    ensureBuySellPrimitive()
+    buySellPrimitive?.requestRedraw()
+    checkBuySellAlert(getBuySellData())
+    return
+  }
+  if (buySellPrimitive) {
+    if (candleSeries) {
+      try { candleSeries.detachPrimitive(buySellPrimitive) } catch { /* ignore */ }
+    }
+    buySellPrimitive = null
+  }
+  buySellAlertState.ready = false
+}
+
+// ===== TEMA 斜率转折 TemaTurn =====
+function getTemaTurnData() {
+  const klt = activeKlt.value
+  if (
+    temaTurnCache.version === mergedRawRowsVersion.value
+    && temaTurnCache.klt === klt
+  ) {
+    return temaTurnCache.data
+  }
+  const { highs, lows, closes } = getBuySellBars()
+  temaTurnCache.data = temaTurnPointsValues(highs, lows, closes, {
+    intraday: !DAILY_LIKE_KLT.has(klt),
+  })
+  temaTurnCache.version = mergedRawRowsVersion.value
+  temaTurnCache.klt = klt
+  return temaTurnCache.data
+}
+
+function ensureTemaTurnPrimitive() {
+  if (temaTurnPrimitive || !candleSeries) return
+  temaTurnPrimitive = createTemaTurnPrimitive(candleSeries, getBuySellBars, getTemaTurnData)
+}
+
+function checkTemaTurnAlert(data) {
+  if (!data || typeof data !== 'object') return
+  const { times } = getBuySellBars()
+  const latestConfTime = (arr) => {
+    for (let k = arr.length - 1; k >= 0; k--) {
+      if (arr[k].kind !== 'conf') continue
+      const t = times[arr[k].i]
+      if (typeof t === 'number') return t
+    }
+    return null
+  }
+  const buyTime = latestConfTime(data.buys)
+  const sellTime = latestConfTime(data.sells)
+  const ctx = `${effectiveCode()}|${activeKlt.value}`
+  if (!temaTurnAlertState.ready || temaTurnAlertState.ctx !== ctx) {
+    temaTurnAlertState.ready = true
+    temaTurnAlertState.ctx = ctx
+    temaTurnAlertState.buy = buyTime
+    temaTurnAlertState.sell = sellTime
+    return
+  }
+  const newerThan = (t, base) => t != null && (base == null || t > base)
+  const hasNewBuy = newerThan(buyTime, temaTurnAlertState.buy)
+  const hasNewSell = newerThan(sellTime, temaTurnAlertState.sell)
+  if (hasNewBuy) temaTurnAlertState.buy = buyTime
+  if (hasNewSell) temaTurnAlertState.sell = sellTime
+  if (!hasNewBuy && !hasNewSell) return
+  if (!temaTurnAlertSound.value) return
+  const claimedBuy = hasNewBuy && claimAlertToneOnce(`${ctx}|tema|buy|${buyTime}`)
+  const claimedSell = hasNewSell && claimAlertToneOnce(`${ctx}|tema|sell|${sellTime}`)
+  if (!claimedBuy && !claimedSell) return
+  playTemaConfirmAlertTone(claimedBuy ? 'buy' : 'sell')
+}
+
+function syncTemaTurnPrimitive() {
+  if (showTemaTurn.value) {
+    ensureTemaTurnPrimitive()
+    temaTurnPrimitive?.requestRedraw()
+    checkTemaTurnAlert(getTemaTurnData())
+    return
+  }
+  if (temaTurnPrimitive) {
+    if (candleSeries) {
+      try { candleSeries.detachPrimitive(temaTurnPrimitive) } catch { /* ignore */ }
+    }
+    temaTurnPrimitive = null
+  }
+  temaTurnAlertState.ready = false
+}
+
+// ===== 测量工具 Measure（Web 无 wave 工具，已删除上游的 wave 互斥分支） =====
+function toggleMeasure() {
+  showMeasure.value = !showMeasure.value
+  if (!showMeasure.value) {
+    clearAllMeasure()
+    detachMeasureKeydown()
+  } else {
+    ensureMeasurePrimitive()
+    attachMeasureKeydown()
+  }
+}
+
+function ensureMeasurePrimitive() {
+  if (measurePrimitive || !candleSeries) return
+  measurePrimitive = createMeasurePrimitive(candleSeries)
+  if (measureShapes.value.length > 0) {
+    measurePrimitive.setShapes(measureShapes.value)
+  }
+}
+
+function clearMeasure() {
+  measureP1.value = null
+  if (measurePrimitive) measurePrimitive.clearCurrent()
+}
+
+function clearAllMeasure() {
+  measureP1.value = null
+  measureShapes.value = []
+  if (measurePrimitive) measurePrimitive.clearAll()
+}
+
+function undoLastMeasureShape() {
+  if (measureShapes.value.length === 0) return
+  measureShapes.value.pop()
+  if (measurePrimitive) measurePrimitive.removeLastShape()
+}
+
+function handleMeasureClick(param) {
+  if (!param.point) return
+  if (param.paneIndex != null && param.paneIndex !== 0) return
+  if (param.time === undefined) return
+  const bar = param.seriesData?.get(candleSeries)
+  const price = bar?.close == null ? NaN : Number(bar.close)
+  if (!Number.isFinite(price)) return
+  ensureMeasurePrimitive()
+  if (!measurePrimitive) return
+
+  if (!measureP1.value) {
+    measureP1.value = { time: param.time, price }
+    measurePrimitive.setP1({ time: param.time, price })
+    measurePrimitive.setStats(null)
+  } else {
+    const finalP2 = { time: param.time, price }
+    const stats = computeMeasureStats(measureP1.value, finalP2)
+    const shape = { p1: measureP1.value, p2: finalP2, stats }
+    measureShapes.value.push(shape)
+    measurePrimitive.addShape(shape)
+    measureP1.value = null
+    measurePrimitive.clearCurrent()
+  }
+}
+
+function updateMeasurePreview(param) {
+  if (!showMeasure.value || !measureP1.value) return
+  if (!measurePrimitive) return
+  if (!param || !param.point || param.time === undefined) {
+    measurePrimitive.setP2(null)
+    return
+  }
+  const bar = param.seriesData?.get(candleSeries)
+  const price = bar?.close == null ? NaN : Number(bar.close)
+  if (!Number.isFinite(price)) return
+  const previewP2 = { time: param.time, price }
+  measurePrimitive.setP2(previewP2)
+  measurePrimitive.setStats(computeMeasureStats(measureP1.value, previewP2))
+}
+
+function computeMeasureStats(p1, p2) {
+  if (!p1 || !p2) return null
+  const price1 = Number(p1.price)
+  const price2 = Number(p2.price)
+  if (!Number.isFinite(price1) || !Number.isFinite(price2) || price1 === 0) return null
+  const diff = price2 - price1
+  const pct = (diff / price1) * 100
+  const lo = Math.min(p1.time, p2.time)
+  const hi = Math.max(p1.time, p2.time)
+  let barCount = 0
+  let volSum = 0
+  for (const r of mergedRawRows) {
+    const ct = toChartTime(r.day)
+    if (ct == null) continue
+    if (ct >= lo && ct <= hi) {
+      barCount++
+      const v = parseNumStr(r.volume)
+      if (Number.isFinite(v)) volSum += v
+    }
+  }
+  return { diff, pct, barCount, volSum }
+}
+
+function attachMeasureKeydown() {
+  if (measureKeydownHandler) return
+  measureKeydownHandler = (e) => {
+    if (!showMeasure.value) return
+    if (e.key === 'Escape') {
+      if (measureP1.value) {
+        clearMeasure()
+      } else if (measureShapes.value.length > 0) {
+        undoLastMeasureShape()
+      } else {
+        toggleMeasure()
+      }
+    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault()
+      undoLastMeasureShape()
+    }
+  }
+  window.addEventListener('keydown', measureKeydownHandler, true)
+}
+
+function detachMeasureKeydown() {
+  if (measureKeydownHandler) {
+    window.removeEventListener('keydown', measureKeydownHandler, true)
+    measureKeydownHandler = null
+  }
+}
+
 function syncIndicators() {
   if (!chart || !candleSeries) return
 
@@ -1678,6 +2118,14 @@ function syncIndicators() {
   syncVolumeProfilePrimitive()
   // Mass Index 反转窗口为 primitive（主图竖带），随 Mass 开关同步
   syncMassZonePrimitive()
+  // 神奇九转 TD Sequential 数字标记（primitive）
+  syncTDSequentialPrimitive()
+  // 自动背离（主图连线 primitive）
+  syncDivergencePrimitive()
+  // 买卖点预测（主图箭头标注）
+  syncBuySellPrimitive()
+  // TEMA 斜率转折（主图标注）
+  syncTemaTurnPrimitive()
 
   const { times, opens, closes, highs, lows, vols } = extractOHLCV(mergedRawRows)
   if (!times.length) {
@@ -3906,6 +4354,10 @@ function ensureChart() {
       if (showChip.value) updateChipFromHover()
       return
     }
+    if (showMeasure.value) {
+      updateMeasurePreview(param)
+      return
+    }
     refreshLongPriceLineCursorFromCrosshair(param)
     if (param.time === undefined) {
       hoverRawRow.value = null
@@ -3927,6 +4379,11 @@ function ensureChart() {
     if (!candleSeries || !param.point) return
     if (param.paneIndex != null && param.paneIndex !== 0) return
     if (param.hoveredSeries && param.hoveredSeries !== candleSeries) return
+    // 测量工具优先消费点击（020）
+    if (showMeasure.value) {
+      handleMeasureClick(param)
+      return
+    }
     const y = param.point.y
     const raw = candleSeries.coordinateToPrice(y)
     const price = raw == null ? NaN : Number(raw)
@@ -4054,6 +4511,48 @@ const toggleZigZag = makeToggle(showZigZag, syncIndicators)
 const toggleSATS = makeToggle(showSATS, syncIndicators)
 /** VPVR 走 primitive attach/detach，与主图指标增删解耦，故单独一个回调 */
 const toggleVolumeProfile = makeToggle(showVolumeProfile, syncVolumeProfilePrimitive)
+// ===== K线 5 原语工具栏（020） =====
+const toggleTDSequential = makeToggle(showTDSequential, syncTDSequentialPrimitive)
+const toggleDivergence = makeToggle(showDivergence, syncDivergencePrimitive)
+/** 切换背离指标源（RSI/MACD/KDJ），重新检测+重绘 */
+function setDivergenceSource(src) {
+  if (divergenceSource.value === src) return
+  divergenceSource.value = src
+  syncDivergencePrimitive()
+}
+const toggleBuySell = makeToggle(showBuySell, () => {
+  // 在点击手势内预热音频上下文，规避浏览器自动播放策略对后续轮询响铃的拦截
+  primeAlertAudio()
+  syncBuySellPrimitive()
+})
+/** 切换买卖点提示音；开启时试听一声以便确认音量/设备正常 */
+function toggleBuySellAlertSound() {
+  buySellAlertSound.value = !buySellAlertSound.value
+  if (buySellAlertSound.value) {
+    primeAlertAudio()
+    playBuySellAlertTone('buy')
+    warnIfAudioNotReady('买卖点提示音')
+  }
+}
+/** 循环切换买卖点共振阈值：灵敏 → 标准 → 严格 */
+function cycleBuySellScore() {
+  const i = BUY_SELL_SCORE_OPTIONS.findIndex(o => o.value === buySellMinScore.value)
+  buySellMinScore.value = BUY_SELL_SCORE_OPTIONS[(i + 1) % BUY_SELL_SCORE_OPTIONS.length].value
+  syncBuySellPrimitive()
+}
+const toggleTemaTurn = makeToggle(showTemaTurn, () => {
+  primeAlertAudio()
+  syncTemaTurnPrimitive()
+})
+/** 切换「T确」提示音；开启时试听一声以便确认音量/设备正常 */
+function toggleTemaTurnAlertSound() {
+  temaTurnAlertSound.value = !temaTurnAlertSound.value
+  if (temaTurnAlertSound.value) {
+    primeAlertAudio()
+    playTemaConfirmAlertTone('buy')
+    warnIfAudioNotReady('T确提示音')
+  }
+}
 const toggleAvgAmp = makeToggle(showAvgAmp, syncIndicators)
 const toggleAlligator = makeToggle(showAlligator, syncIndicators)
 const toggleAO = makeToggle(showAO, syncIndicators)
@@ -4349,6 +4848,43 @@ watch(showLongPosition, (newVal) => {
                   </template>
                   <span style="display: block; white-space: pre-line; text-align: left">{{ indicatorTips.volumeProfile }}</span>
                 </NTooltip>
+                <!-- K线 5 原语接线（020） -->
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showMeasure ? 'primary' : 'default'" :secondary="!showMeasure" @click="toggleMeasure" title="画框测量涨跌幅（ESC 清除，Ctrl+Z 撤销）">测量</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">测量工具：在主图拖拽画框，显示涨跌幅/价差/K线数/成交量。ESC 清当前或撤销，Ctrl+Z 撤销上一框。</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showTDSequential ? 'primary' : 'default'" :secondary="!showTDSequential" @click="toggleTDSequential" title="神奇九转 TD Sequential 数字标记">九转</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">神奇九转：在 K 线上标注 1-9 countdown 数字，第 9 根出现反转信号。</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showDivergence ? 'primary' : 'default'" :secondary="!showDivergence" @click="toggleDivergence" title="自动背离（RSI/MACD/KDJ）">背离</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">自动背离：检测价格与指标的顶/底背离，主图连线标注。</span>
+                </NTooltip>
+                <NButton size="tiny" :type="divergenceSource === 'rsi' ? 'primary' : 'default'" :secondary="divergenceSource !== 'rsi'" :disabled="!showDivergence" @click="setDivergenceSource('rsi')">R</NButton>
+                <NButton size="tiny" :type="divergenceSource === 'macd' ? 'primary' : 'default'" :secondary="divergenceSource !== 'macd'" :disabled="!showDivergence" @click="setDivergenceSource('macd')">M</NButton>
+                <NButton size="tiny" :type="divergenceSource === 'kdj' ? 'primary' : 'default'" :secondary="divergenceSource !== 'kdj'" :disabled="!showDivergence" @click="setDivergenceSource('kdj')">K</NButton>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showBuySell ? 'primary' : 'default'" :secondary="!showBuySell" @click="toggleBuySell" title="买卖点预测（多指标共振）">买卖点</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">买卖点预测：多指标共振箭头标注买/卖点，可设共振阈值与提示音。</span>
+                </NTooltip>
+                <NButton size="tiny" :type="showBuySell ? 'primary' : 'default'" :secondary="!showBuySell" :disabled="!showBuySell" @click="cycleBuySellScore" :title="`共振阈值：${buySellScoreLabel}`">{{ buySellScoreLabel }}</NButton>
+                <NButton size="tiny" :type="buySellAlertSound ? 'primary' : 'default'" :secondary="!buySellAlertSound" :disabled="!showBuySell" @click="toggleBuySellAlertSound" title="买卖点提示音">音</NButton>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showTemaTurn ? 'primary' : 'default'" :secondary="!showTemaTurn" @click="toggleTemaTurn" title="TEMA 斜率转折">TEMA转折</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">TEMA 斜率转折：独立买卖点标注（预警/确认双阶段）。</span>
+                </NTooltip>
+                <NButton size="tiny" :type="temaTurnAlertSound ? 'primary' : 'default'" :secondary="!temaTurnAlertSound" :disabled="!showTemaTurn" @click="toggleTemaTurnAlertSound" title="T确提示音">音</NButton>
                 <NTooltip :delay="500" placement="right-start">
                   <template #trigger>
                     <NButton size="tiny" :type="showAlligator ? 'primary' : 'default'" :secondary="!showAlligator" @click="toggleAlligator">Gator</NButton>

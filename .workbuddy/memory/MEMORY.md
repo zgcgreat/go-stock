@@ -72,9 +72,9 @@
 - 关联：`BroadcastEvent` 缓冲 8、满即丢、断线不回放、无 `Last-Event-ID`；016 的 hits 回放只在挂载时触发，不覆盖「运行中 SSE 断流」。非 016 回归，是 010 上游既有设计。
 
 ## 待办欠账
-- **009/014 — Web K线图 5 原语未接线**（012 复核 0/5）：Measure / TDSequential / Divergence / BuySell / TemaTurn。**禁止整取上游图表组件**。
+- ~~**009/014 — Web K线图 5 原语未接线**~~ → **020 已清零**（见下文 020 节）。
 - **013 — 24 项端点级三层接线欠账**（012b 划走 7 项后剩余）+ 16 业务型假 stub；模板 `.devflow/012-.../alignment-matrix.md` §7.2。013 新增 3 项需确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
-- **014 — 组件级大改**：K线 5 原语 + 11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
+- **014 — 组件级大改**（K线 5 原语已由 020 完成）：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
 - **014 二轮移交(P2)**：GAP-03 迁移跨引擎可移植性｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
 - **016 / 016b 已提交** `7be0d21`（11 文件，精确清单）；工作区另有上百个与本批无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等），**仍未提交、勿 `git add -A`**。
 
@@ -95,3 +95,14 @@
 - **017 已提交** `3bd8028`（42 文件，精确清单：22 个源码 + 16 份 017 流程/审计文档 + LESSONS/state/MEMORY）；提交前复跑 `go build ./web/` 退出码 0、Agent 单测通过、守卫 53/53、模板 11/11 PASS、AC 13/13。工作区仍有 84 项与本批无关的既有改动/未跟踪文件，**未纳入、勿 `git add -A`**。
 - **018 已提交** `d915caf`（6 文件 / +820−30）：`legacy_api_wiring_handler.go`(新) / `server.go`(26 protected 路由) / `wails-bridge.js`(20 新导出+6 stub 真接线) / `stock_data_api.go`(`GetCommonKLineData` panic 修复) / `00-design.md` / `08-archive.md`。验证：go build 0、守卫 26/26 三层齐全、负向 5/5、vite 主 chunk `index-CvACu69c.js`、8081 实机 6/6 code:0。工作区其余无关改动未纳入。
 - **019 已提交**（9 文件）：收敛 017 §7 剩 17 项刻意不接线。安全子集 6 项带用户隔离变体接线——数据层 4 变体（`GetTradingRecordByIdForUser`/`InitializeGroupSortForUser`/`ClearFeedbackForUser`/`DeleteFeedbackForUser`/`TemplateBacktestStatsForUser`，注：`userID==0` 退化为桌面语义）/ handler `isolation_api_wiring_handler.go`(新) / `server.go` 6 protected 路由 / `wails-bridge.js` 3 解桩+3 新导出。仍刻意不接线 11 项（KB 图谱×4 / 删除型×5 / `SetStockAICron` / `ExportConfig`）。验证：go build 0、守卫 39/39、负向 5/5、vite 主 chunk `index-C4ybrtUK.js`、8082 实机 6/6 code:0、无 token 401。工作区其余无关改动未纳入。
+
+## 020：K线 5 原语接线（2026-11-13→14 已落地）
+- **性质**：017 §7 #3「Web K线图 5 原语未接线」清零。**唯一源码改动文件** `frontend/src/components/StockLightweightKlineChart.vue`（+539/−3），纯前端，不碰后端/DB/路由/bridge/桌面根包/`wailsjs/`。
+- ⚠️ **「禁止整取上游图表组件」的正解 = 选择性接线**：深度研究后发现 5 个 primitive 模块（`components/kline/{measure,tdSequential,divergence,buySell,temaTurn}Primitive.js`）**已存在**，`calc.ts` 4 个 values 函数与 `alertSound.ts` 与上游**逐行一致**，`BUY_SELL_SCORE_OPTIONS` 已在 `constants.ts:30` 导出，Web 图表已有 `syncIndicators()` primitive 同步骨架 → 只差图表内接线，**无需搬运任何上游文件**。
+- **落地**：imports + 5 组 refs/实例/缓存 + `syncIndicators()` 增 4 调用 + 5 组 sync 函数体 + 本地 `extractOHLCV` 补 `days`（买卖点需 `dayKeys`）+ 工具栏开关（测量/九转/背离+R/M/K 源/买卖点+阈值+音/TEMA转折+音）+ Measure 点击注入 `chartClickHandler`/`crosshairMoveHandler`。
+- **Web↔上游适配**：① Web **无 wave 工具** → 删 Measure 的 wave 互斥分支；② 上游 `PERSISTED_INDICATOR_*` 持久化**刻意不引入**（沿用 Web 现状，缩小回归面）。
+- ⚠️ **L-23｜按钮同名碰撞 = 能力不可达**：图表已有「TEMA」指标按钮，新增原语按钮同名 → `getByText('TEMA', exact)` 命中错目标，TEMA 转折**从未被切换**（开关在、数据也在，就是不触发）。改名「TEMA转折」后修复。**新增工具栏按钮必须先查重名**（铁律 1 的 UI 侧变体）。
+- ⚠️ **L-24｜移植 calc 函数要连带核对 import 清单**：图表原 import 只含 `macdBundle/kdjBundle/rsiBundle`，4 个 `*Values` 未导入 → e2e 首轮抓到 `ReferenceError: buySellPointsValues is not defined`。**移植函数体 ≠ 函数可用**，import 清单要单独核对。
+- **实机验证（浦发银行 600000 日K / 8083 / playwright Chrome）**：vite exit 0（主 chunk `index-CdqIAHb4.js`）、e2e 7/7 步、pageerror 0、**5/5 原语均实拍到绘制**（九转 1-9 数字 / 顶底背离标签+虚线 / 红 B 标注 / 绿「预」红「确」箭头 / 测量框+统计框「-5.25% K线 64 根」）、按钮状态断言 on→primary true、off→false。
+- **边界**：本地计算（基于已加载 `mergedRawRows`），切换不发网络请求；开关状态**不持久化**（刷新复位）；预警音受浏览器自动播放策略限制。
+- 产物：`.devflow/020-kline-5-primitives-2026-11-13/00-design.md` + `08-archive.md`。

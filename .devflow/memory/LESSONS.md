@@ -121,3 +121,20 @@ GAP-01 根因是 `db.Dao.Model(&follow).Updates()` 在**无主键模型**上被 
 收尾复核时 `devflow gates --ac` 输出 `100% (8/8)`，而 017 的 `01-analysis.md` 明确有 13 条 AC。
 原因：该命令缺省取 `.devflow` 根目录，命中的是旧批次残留的 8 条；显式传入 `.devflow/017-upstream-web-sync-2026-11-13` 才是 `100% (13/13)`。
 **规则**：DevFlow 任何带路径参数的度量命令都必须显式传本批 req-id 目录；看到「覆盖率 100%」先核对**分母是否等于本批 AC 数**，否则是「分母造假式假 PASS」（L-15 同族）。
+
+### L-21 端点缺口不能按同名函数 grep 判定
+018 复核 017「25 端点缺口」时，按同名 `func <Sym>(` 检索会**漏判方法名不同的等价实现**，导致把「已在库」误判为「缺后端能力」。
+**规则**：判定端点缺口必须**对照上游方法体追到被调函数**（`app.go`/`app_common.go` 逐个打开），不能只比符号名；符号级集合差只用于「上游有、Web 无」的**方向性**筛查。
+
+### L-22 复用既有 data 函数做新端点，必须先实机打一遍外部接口
+018 复用 `GetCommonKLineData` 做新端点时，裸代码（`600000`）会让腾讯返回 `data` 为 **list**，而函数内 `res["data"].(map[string]interface{})` **panic** → 500。
+**规则**：外部行情 API 的返回结构会随**入参格式**变化（裸码 vs `sh600000` 前缀码）而改变形态；复用既有函数做新端点前，先实机打一遍接口确认返回形态，并做**入参归一化 + 逗号-ok 断言**。
+
+### L-23 工具栏按钮同名碰撞 = 能力不可达（L-1 的 UI 侧变体）
+020 接线 K线 5 原语时，图表**已有**「TEMA」指标按钮，新增的 TEMA 斜率转折按钮同名 → e2e 的 `getByText('TEMA', {exact:true})` 命中的是旧指标按钮，**TEMA 转折从未被真正切换**：按钮在、样式在、数据也在（数据层实测 3 买点），就是没产出。
+**规则**：新增工具栏/菜单/页签按钮前必须**先查重名**（`grep` 同名文本）；E2E 定位按钮要用**足够唯一的文本**（或 `data-testid`），否则「点击成功」不等于「点对了目标」。判据：开关生效必须同时验证**按钮状态翻转**（primary on/off）**与产出物**（截图/数据），二者缺一不可。
+
+### L-24 移植函数体 ≠ 函数可用：import 清单要单独核对
+020 移植 5 个原语的 sync 函数体时，图表从 `./kline/calc` 的 import 清单里只有 `macdBundle/kdjBundle/rsiBundle`，**缺** `tdSequentialValues/divergenceValues/buySellPointsValues/temaTurnPointsValues` → e2e 首轮直接 `ReferenceError: buySellPointsValues is not defined`。
+**规则**：跨文件移植函数体时，把该函数体引用的**全部外部符号**逐个列出来，与目标文件的 import 清单做集合差；不能因为「上游同文件已 import 过」就假定本地也 import 过（同源文件在两个分支上 import 清单可能不同）。
+
