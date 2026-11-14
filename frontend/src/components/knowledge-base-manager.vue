@@ -864,7 +864,7 @@ import {
 } from '@vicons/tabler'
 import {
   ListKnowledgeBases, CreateKnowledgeBase, DeleteKnowledgeBase,
-  UploadKBFiles, AddKBDocument, SearchKnowledgeBase,
+  UploadKBFiles, isWailsMode, AddKBDocument, SearchKnowledgeBase,
   ListKBDocuments, ListKBDocumentsPaged, DeleteKBDocument, PickKBFilePaths, ListAIServicesForKB,
   GetLongTermMemoryAiConfigId, SetLongTermMemoryAiConfigId,
   GetAllKBVectorizingStatuses, GetKBVectorizingStatus, GetKnowledgeBase,
@@ -1500,24 +1500,52 @@ const currentKBVectorizingState = computed(() => {
 async function handlePickFiles() {
   picking.value = true
   try {
-    const paths = await PickKBFilePaths()
-    if (paths && paths.length > 0) {
-      for (const p of paths) {
-        // 去重：避免重复添加同一文件
-        if (!uploadFileList.value.some(f => f.path === p)) {
-          uploadFileList.value.push({
-            path: p,
-            name: p.split(/[\\/]/).pop() || p
-          })
+    if (isWailsMode()) {
+      // 桌面端：原生文件对话框返回本地路径数组
+      const paths = await PickKBFilePaths()
+      if (paths && paths.length > 0) {
+        for (const p of paths) {
+          // 去重：避免重复添加同一文件
+          if (!uploadFileList.value.some(f => f.path === p)) {
+            uploadFileList.value.push({
+              path: p,
+              name: p.split(/[\\/]/).pop() || p
+            })
+          }
         }
       }
-      // 选择新文件时不清除上次向量化状态（用户可继续查看历史结果）
+    } else {
+      // Web 端：浏览器无原生文件对话框，用隐藏 <input type=file multiple> 收集 File 对象
+      await pickWebFiles()
     }
+    // 选择新文件时不清除上次向量化状态（用户可继续查看历史结果）
   } catch (e) {
     message.error(`选择文件失败: ${e}`)
   } finally {
     picking.value = false
   }
+}
+
+// Web 端文件选择：动态创建 input[type=file][multiple]，change 时把每个 File 以 {file, name} 入列。
+// 去重按 File 对象引用（f.file），避免重复添加同一文件。
+function pickWebFiles() {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.multiple = true
+    input.onchange = () => {
+      const fileList = Array.from(input.files || [])
+      for (const file of fileList) {
+        if (!uploadFileList.value.some(f => f.file === file)) {
+          uploadFileList.value.push({ file, name: file.name })
+        }
+      }
+      resolve()
+    }
+    // 用户取消选择（未选文件直接关闭）时也需 resolve，避免 picking 一直转圈
+    input.oncancel = () => resolve()
+    input.click()
+  })
 }
 
 function removeUploadFile(idx) {
@@ -1527,7 +1555,8 @@ function removeUploadFile(idx) {
 async function handleUploadFiles() {
   if (uploadFileList.value.length === 0) return
   const kbName = currentKB.value.name
-  const paths = uploadFileList.value.map(f => f.path)
+  // 桌面：f.path（本地路径字符串）；Web：f.file（File 对象）。bridge 按 isWailsMode() 解释 payload 含义。
+  const paths = uploadFileList.value.map(f => f.file || f.path)
   const fileCount = paths.length
   try {
     // 异步启动后台导入，立即返回

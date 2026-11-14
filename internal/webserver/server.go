@@ -586,6 +586,7 @@ func (ws *WebServer) initRouter() {
 			protected.POST("/knowledge-base/delete", handlers.DeleteKnowledgeBaseHandler)
 			protected.GET("/knowledge-base/info", handlers.GetKnowledgeBaseInfoHandler)
 			protected.POST("/knowledge-base/add-doc", handlers.AddKBDocumentHandler)
+			protected.POST("/knowledge-base/import-files", handlers.ImportKBFilesHandler)
 			protected.POST("/knowledge-base/search", handlers.SearchKnowledgeBaseHandler)
 			protected.GET("/knowledge-base/documents", handlers.ListKBDocumentsHandler)
 			protected.POST("/knowledge-base/delete-doc", handlers.DeleteKBDocumentHandler)

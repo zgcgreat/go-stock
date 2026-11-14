@@ -1219,12 +1219,25 @@ export function DeleteKnowledgeBase(name) {
     .then(r => kbData(r.data));
 }
 
-// 批量导入文件（桌面端 = 本地路径数组）
-// ⚠️ Web 端暂不支持：原生文件选择器（PickKBFilePaths）在浏览器不可用，
-// 需要 multipart 上传端点；本批未实现，已在 028 归档中登记为遗留项。
+// 批量导入文件。
+// - 桌面端：files = 本地路径数组，走 window.go.main.App.UploadKBFiles（原生文件对话框已选好路径）。
+// - Web 端：files = File 对象数组（来自浏览器 <input type=file multiple>），
+//   构造 multipart/form-data 上传到 /knowledge-base/import-files，由后端 ingestion 链入库。
+//   031 批次补齐（详见 .devflow/031-kb-file-import-2026-11-14/00-design.md）。
 export function UploadKBFiles(name, files) {
   if (isWailsMode()) return window.go.main.App.UploadKBFiles(name, files);
-  return Promise.resolve({ code: 1, message: 'Web端暂不支持文件批量导入，请使用「手动录入」添加文本' });
+  const form = new FormData();
+  form.append('kbName', name);
+  for (const f of (files || [])) {
+    form.append('files', f);
+  }
+  // ⚠️ 不要手写 Content-Type：让浏览器为 FormData 自动带 boundary。
+  // 显式置 undefined 覆盖 apiService 实例默认的 application/json（否则 multipart 无 boundary，后端解析失败）。
+  return apiService.client
+    .post('/knowledge-base/import-files', form, {
+      headers: { ...getAuthHeaders(), 'Content-Type': undefined },
+    })
+    .then((r) => kbData(r.data));
 }
 
 export function AddKBDocument(name, text, source) {

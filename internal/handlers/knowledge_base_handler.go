@@ -26,6 +26,8 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -170,6 +172,66 @@ func AddKBDocumentHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": docIDs})
+}
+
+// ImportKBFilesHandler Web 端知识库文件批量导入（multipart 上传）。
+//
+// ⚠️ 031 批次：补齐 Web 端「上传文件」tab 的真实上传链路。
+// 桌面端走 window.go.main.App.UploadKBFiles（本地路径数组），本 handler 仅服务浏览器端 multipart 上传。
+//
+// 流程：接收 kbName + files[] → 存到临时目录（仅用 base name 防路径穿越）→
+// 同步调用 agent.AddFilesToKBByUserID（处理完返回汇总）→ defer 清理临时目录。
+// 选同步而非 StartBatchImportByUserID 异步：避免「异步 goroutine 仍在读临时文件时目录被删」的竞态/泄漏。
+func ImportKBFilesHandler(c *gin.Context) {
+	userID := kbUserID(c)
+
+	kbName := strings.TrimSpace(c.PostForm("kbName"))
+	if kbName == "" {
+		kbFail(c, "知识库名称不能为空")
+		return
+	}
+
+	form, err := c.MultipartForm()
+	if err != nil {
+		kbFail(c, "解析上传文件失败: "+err.Error())
+		return
+	}
+	files := form.File["files"]
+	if len(files) == 0 {
+		kbFail(c, "未接收到文件")
+		return
+	}
+
+	// 临时目录存上传文件；同步 handler 内处理完即清理（goroutine 不会跨 handler 生命周期继续读文件）
+	tmpDir, err := os.MkdirTemp("", "kb-upload-*")
+	if err != nil {
+		kbFail(c, "创建临时目录失败: "+err.Error())
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	var paths []string
+	for _, fh := range files {
+		// 单文件 ≤10MB（对齐前端模板提示）；超限直接拒绝
+		if fh.Size > 10<<20 {
+			kbFail(c, "单文件超过 10MB 限制: "+fh.Filename)
+			return
+		}
+		// ⚠️ 只用 base name：防止 fh.Filename 含 ../ 路径穿越写到任意目录
+		dst := filepath.Join(tmpDir, filepath.Base(fh.Filename))
+		if err := c.SaveUploadedFile(fh, dst); err != nil {
+			kbFail(c, "保存文件失败: "+err.Error())
+			return
+		}
+		paths = append(paths, dst)
+	}
+
+	summary, err := agent.AddFilesToKBByUserID(userID, kbName, paths)
+	if err != nil {
+		kbFail(c, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": summary})
 }
 
 // SearchKnowledgeBaseHandler 检索知识库

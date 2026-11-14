@@ -899,6 +899,14 @@ func AddFilesToKBByUserID(userID uint, kbName string, filePaths []string) (*KBBa
 		return nil, fmt.Errorf("文件路径列表为空")
 	}
 
+	// 校验 KB 存在（对用户可见：私有在本人分片，共享在系统分片）
+	// ⚠️ 不能只查本人分片 —— 共享 KB（如 A股基础数据）只存在于 userID=0 分片。
+	// 与异步变体 StartBatchImportByUserID 保持一致：缺 KB 时返回顶层错误，
+	// 避免 handler 把"KB 不存在"误报成 code:0 的批量成功。
+	if !kbExistsForUser(userID, kbName) {
+		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
+	}
+
 	// 设置向量化状态（进行中）
 	// ⚠️ 状态归属分片 = KB 的归属分片（共享 KB → userID=0），不是请求者的 userID
 	ownerUserID := kbOwnerUserID(userID, kbName)
