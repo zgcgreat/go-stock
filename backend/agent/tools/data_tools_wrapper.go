@@ -192,7 +192,10 @@ func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON stri
 		}
 	}
 	// 缓存命中检查（写操作/未配置 TTL 的工具跳过）
-	if cached, ok := getCachedToolResult(t.name, argumentsInJSON); ok {
+	//
+	// 032 批次：必须传 agentUserID(ctx) —— 用户私有工具的缓存键含 userID 隔离段，
+	// 否则用户 B 会命中用户 A 的缓存条目（data 层隔离在缓存层被击穿）。
+	if cached, ok := getCachedToolResult(t.name, agentUserID(ctx), argumentsInJSON); ok {
 		logger.SugaredLogger.Infof("Tool %s cache hit, args=%s", t.name, argumentsInJSON)
 		return cached, nil
 	}
@@ -204,7 +207,7 @@ func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON stri
 		result, err = t.handler(argumentsInJSON)
 	}
 	if err == nil {
-		setCachedToolResult(t.name, argumentsInJSON, result)
+		setCachedToolResult(t.name, agentUserID(ctx), argumentsInJSON, result)
 	}
 	return result, err
 }
@@ -7695,7 +7698,7 @@ func GetAllDataTools() []tool.BaseTool {
 	))
 
 	// ==================== 信号记录/统计（本地库，只读） ====================
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetSignalRecords",
 		"查询买卖信号流水记录（本地库）：信号时间、代码、名称、买卖方向、信号族（buysell 买卖点共振 / tema / hull）、K线周期、信号价格、共振路数与命中说明。支持按关键字、时间区间、来源（crypto/stock）、方向（buy/sell）过滤，分页返回。",
 		map[string]*schema.ParameterInfo{
@@ -7735,7 +7738,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			query := &models.SignalRecordQuery{
 				Keyword:   strings.TrimSpace(gjson.Get(args, "keyword").String()),
 				StartTime: gjson.Get(args, "startTime").Int(),
@@ -7745,7 +7748,9 @@ func GetAllDataTools() []tool.BaseTool {
 				Page:      int(gjson.Get(args, "page").Int()),
 				PageSize:  int(gjson.Get(args, "pageSize").Int()),
 			}
-			pageData, err := data.NewSignalRecordService().GetSignalRecordPage(*query, 0)
+			// 032 批次：必须注入归属用户 —— 漏传时 UserID=0，
+			// ApplyUserFilter 跳过过滤 → 工具返回**全站**信号流水（含他人监控的标的与命中说明）。
+			pageData, err := data.NewSignalRecordService().GetSignalRecordPage(*query, agentUserID(ctx))
 			if err != nil {
 				return "查询信号记录失败：" + err.Error(), nil
 			}
@@ -7753,7 +7758,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetSignalStats",
 		"查询买卖信号的操作收益统计（本地库）：按「买点开仓、卖点平仓」逐笔配对，返回整体与分股票的已平仓笔数、盈利笔数、胜率、累计收益率与持仓中笔数。支持按时间区间与来源（crypto/stock）过滤。",
 		map[string]*schema.ParameterInfo{
@@ -7773,13 +7778,15 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			query := &models.SignalStatQuery{
 				StartTime: gjson.Get(args, "startTime").Int(),
 				EndTime:   gjson.Get(args, "endTime").Int(),
 				Source:    strings.TrimSpace(gjson.Get(args, "source").String()),
 			}
-			result, err := data.NewSignalRecordService().GetSignalStats(*query, 0)
+			// 032 批次：与 GetSignalRecords 同口径，必须注入归属用户，
+			// 否则统计的是全站混合池（他人信号的买卖点被配进本用户的胜率）。
+			result, err := data.NewSignalRecordService().GetSignalStats(*query, agentUserID(ctx))
 			if err != nil {
 				return "查询信号统计失败：" + err.Error(), nil
 			}

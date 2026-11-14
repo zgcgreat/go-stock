@@ -4,12 +4,24 @@ import "time"
 
 // SignalRecord 后台买卖点信号流水。
 //
-// 信号本身由前端 TypeScript 算法（kline/calc.ts）算出，Go 侧只负责落库与查询：
+// ⚠️ 表语义（032 批次实测澄清）：本表是「**用户监控实例流水**」，**不是市场事实表**。
+// 信号由前端 TypeScript 算法（kline/calc.ts）算出，Go 侧只负责落库与查询：
 // 买卖点/TEMA 转折算法只保留一份 TS 实现，移植到 Go 会造成永久双份维护，
 // 并与图上箭头逐根漂移。
 //
-// 唯一索引 (code,klt,family,kind,bar_time) 保证同一根 K 线的同向信号只落一条：
-// 前端重复上报（重启后重新扫描、同一 tick 重跑）不会产生重复流水。
+// 算法输入只依赖 K 线本身，但**入选判定是 per-user 的**，所以同一条客观行情在不同用户下
+// 会得到不同的信号集合：
+//   - minScore（共振路数门槛，signalMonitor.ts:827→834→853 → calc.ts:2040,2042）按用户命名空间
+//     隔离存储（localStorage key 带 `u:<userId>:` 前缀），A 用 4 路、B 用 7 路时，
+//     同一根 K 线 A 有信号、B 无；
+//   - families / klt（信号族与周期）同为 per-user 配置；
+//   - 监控起点（前端内存 baselines）决定「只上报比上次基线更新的信号」——用户何时开始看，
+//     直接决定他能看到多少历史流水。
+// 因此「信号事实共享 + 用户可见性关联表」的拆分模型**建不起来**（共享后只能选「都看到」或
+// 「都看不到」，两者都不对），027 遗留的该项经实测**降级为口径澄清，不改表结构**。
+//
+// 唯一索引 (user_id, code, klt, family, kind, bar_time) 保证同一根 K 线的同向信号在同一用户下
+// 只落一条：前端重复上报（重启后重新扫描、同一 tick 重跑）不会产生重复流水。
 // 004 批2：Web 多用户隔离——索引重建为 (user_id, code, klt, family, kind, bar_time)，
 // 由 data.MigrateSignalRecordSchema 在桌面/WEB 两侧启动时幂等重建（GORM AutoMigrate 不会
 // 重建已存在的同名索引，且 SaveSignalRecords 的 ON CONFLICT 冲突目标必须与索引完全一致）。
@@ -25,7 +37,12 @@ type SignalRecord struct {
 	Price     *float64  `json:"price"`                                               // 信号价格；TEMA 转折无价位
 	Score     *float64  `json:"score"`                                               // 买卖点共振路数(0-9)；TEMA 转折无
 	Detail    string    `json:"detail" gorm:"size:500"`                              // 命中说明
-	At        int64     `json:"at" gorm:"index"`                                     // 命中时刻（墙钟毫秒），用于排序与未读角标
+	// At 首次观测时刻（墙钟毫秒）：该流水被**本用户**首次扫描到的时间。
+	// ⚠️ 032 批次实测订正：它**既不用于排序也不用于未读角标**——
+	// 列表排序用 bar_time（data/signal_record_api.go 的 ORDER BY bar_time DESC/ASC），
+	// 未读角标是前端内存计数（SignalMonitorPanel.vue 的 state.newCount），与本字段无关。
+	// 唯一消费方是 AI 工具的 Markdown 时间列（data/tool_signal_record.go）。
+	At        int64     `json:"at" gorm:"index"`
 	// Envs 来源监控池环境标注：sim=OKX 模拟盘池、live=OKX 实盘池，逗号分隔（同一信号两池都命中）。
 	// 空 = 未标注（股票信号或旧版本数据），自动交易按两环境开关兜底处理。
 	Envs      string    `json:"envs" gorm:"size:16"`

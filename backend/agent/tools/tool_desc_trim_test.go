@@ -83,7 +83,7 @@ func TestBuildCacheKey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildCacheKey(tt.toolName, tt.argsJSON)
+			got := buildCacheKey(tt.toolName, 0, tt.argsJSON)
 			if got != tt.want {
 				t.Errorf("buildCacheKey() = %q, want %q", got, tt.want)
 			}
@@ -101,15 +101,15 @@ func TestSetAndGetCachedToolResult(t *testing.T) {
 	result := "测试缓存结果"
 
 	// 初始状态应未命中
-	if _, ok := getCachedToolResult(toolName, argsJSON); ok {
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
 		t.Fatal("expected cache miss before set")
 	}
 
 	// 写入缓存
-	setCachedToolResult(toolName, argsJSON, result)
+	setCachedToolResult(toolName, 0, argsJSON, result)
 
 	// 应命中
-	got, ok := getCachedToolResult(toolName, argsJSON)
+	got, ok := getCachedToolResult(toolName, 0, argsJSON)
 	if !ok {
 		t.Fatal("expected cache hit after set")
 	}
@@ -126,20 +126,20 @@ func TestSetCachedToolResultSkipInvalid(t *testing.T) {
 	argsJSON := `{"stockCode":"600519"}`
 
 	// 空结果不缓存
-	setCachedToolResult(toolName, argsJSON, "")
-	if _, ok := getCachedToolResult(toolName, argsJSON); ok {
+	setCachedToolResult(toolName, 0, argsJSON, "")
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
 		t.Error("empty result should not be cached")
 	}
 
 	// 错误消息不缓存
-	setCachedToolResult(toolName, argsJSON, "工具调用出错：连接超时")
-	if _, ok := getCachedToolResult(toolName, argsJSON); ok {
+	setCachedToolResult(toolName, 0, argsJSON, "工具调用出错：连接超时")
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
 		t.Error("error result should not be cached")
 	}
 
 	// 正常结果缓存
-	setCachedToolResult(toolName, argsJSON, "正常结果")
-	if _, ok := getCachedToolResult(toolName, argsJSON); !ok {
+	setCachedToolResult(toolName, 0, argsJSON, "正常结果")
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); !ok {
 		t.Error("normal result should be cached")
 	}
 }
@@ -152,8 +152,8 @@ func TestSetCachedToolResultSkipNoTTL(t *testing.T) {
 	argsJSON := `{}`
 	result := "2026-08-11 12:00:00"
 
-	setCachedToolResult(toolName, argsJSON, result)
-	if _, ok := getCachedToolResult(toolName, argsJSON); ok {
+	setCachedToolResult(toolName, 0, argsJSON, result)
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
 		t.Error("TTL=0 tool should not be cached")
 	}
 }
@@ -167,8 +167,8 @@ func TestSetCachedToolResultSkipTooLarge(t *testing.T) {
 	// 生成超过 64KB 的结果
 	largeResult := strings.Repeat("x", 65*1024)
 
-	setCachedToolResult(toolName, argsJSON, largeResult)
-	if _, ok := getCachedToolResult(toolName, argsJSON); ok {
+	setCachedToolResult(toolName, 0, argsJSON, largeResult)
+	if _, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
 		t.Error("result > 64KB should not be cached")
 	}
 }

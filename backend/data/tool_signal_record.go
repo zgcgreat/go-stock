@@ -32,7 +32,9 @@ func handleGetSignalRecords(o *OpenAi, funcArguments string, ctx *ToolContext) e
 		return nil
 	}
 
-	pageData, err := NewSignalRecordService().GetSignalRecordPage(*query, 0)
+	// 032 批次：必须注入归属用户 —— 漏传时 UserID=0，
+	// ApplyUserFilter 跳过过滤 → 工具返回**全站**信号流水（含他人监控的标的与命中说明）。
+	pageData, err := NewSignalRecordService().GetSignalRecordPage(*query, ctx.UserID)
 	if err != nil {
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 			ctx.CurrentCallID, ctx.FuncName, funcArguments, "查询信号记录失败："+err.Error())
@@ -115,7 +117,9 @@ func handleGetSignalStats(o *OpenAi, funcArguments string, ctx *ToolContext) err
 		Source:    strings.TrimSpace(args.Get("source").String()),
 	}
 
-	result, err := NewSignalRecordService().GetSignalStats(*query, 0)
+	// 032 批次：与 GetSignalRecords 同口径，必须注入归属用户，
+	// 否则统计的是全站混合池（他人信号的买卖点被配进本用户的胜率）。
+	result, err := NewSignalRecordService().GetSignalStats(*query, ctx.UserID)
 	if err != nil {
 		appendToolMessages(ctx.Messages, ctx.CurrentAIContent.String(), ctx.ReasoningContentText.String(),
 			ctx.CurrentCallID, ctx.FuncName, funcArguments, "查询信号统计失败："+err.Error())
