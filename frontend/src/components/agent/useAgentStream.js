@@ -13,6 +13,29 @@ import { parseTodosSnapshot, extractPlanChecklist, parseStepText } from './strea
 export const AGENT_EVENT = 'agent-message'
 
 /**
+ * 根据 AI 配置 id 解析模型展示名（下拉 label，含 [模型名]/[视觉] 后缀）
+ *
+ * 027 批次 F1：此前这段逻辑是 useAgentStream 的**内部局部函数**，
+ * 宿主组件 FloatingAgentAssistant.vue 的 watch(aiConfigId) 直接按名字调用它，
+ * 而局部函数既未导出也不在组件作用域内
+ * → 实机抛 `ReferenceError: modelLabelForConfig is not defined`（026 实机复现）。
+ *
+ * 现提为**模块级导出**，宿主组件与 composable 共用同一份实现（单一来源），
+ * 避免「复制一份到组件里」造成的再次分叉。
+ *
+ * @param {Array|{value: Array}} options AI 配置下拉选项（ref 或裸数组均可）
+ * @param {number|string|null} configId  当前选中的配置 id
+ * @returns {string} 展示文案；未命中返回空串
+ */
+export function resolveModelLabel(options, configId) {
+  const opts = options?.value ?? options ?? []
+  if (!opts?.length) return ''
+  const id = configId != null ? Number(configId) : Number(opts[0].value)
+  const found = opts.find(o => Number(o.value) === id)
+  return found?.label != null ? String(found.label) : ''
+}
+
+/**
  * 流式事件处理
  * @param {{
  *   sessions: ReturnType<typeof useAgentSessions>,   // 会话仓库（见 useAgentSessions.js）
@@ -54,14 +77,8 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     panelVisible
   } = config
 
-  // 根据 AI 配置 id 解析模型展示名（下拉 label，含 [模型名]/[视觉] 后缀）
-  function modelLabelForConfig(configId) {
-    const opts = aiConfigOptions.value
-    if (!opts?.length) return ''
-    const id = configId != null ? Number(configId) : Number(opts[0].value)
-    const found = opts.find(o => Number(o.value) === id)
-    return found?.label != null ? String(found.label) : ''
-  }
+  // 模型展示名解析统一走模块级 resolveModelLabel（027 批次 F1：单一来源，
+  // 避免「内部局部函数 + 组件各自复制一份」再次分叉）
 
   function formatCardDuration(ms) {
     if (ms == null || ms < 0) return ''
@@ -238,7 +255,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     if (images.length) userMsg.images = images
     messages.value.push(userMsg)
     const configId = overrideConfigId ?? aiConfigId.value ?? aiConfigOptions.value[0]?.value ?? 0
-    const modelName = modelLabelForConfig(configId)
+    const modelName = resolveModelLabel(aiConfigOptions, configId)
     messages.value.push({
       role: 'assistant',
       content: '',

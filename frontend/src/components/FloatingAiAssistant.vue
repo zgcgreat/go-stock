@@ -898,10 +898,21 @@ watch(aiConfigId, (newId) => {
 </script>
 
 <style scoped>
-/* 右侧边缘触发条 */
+/* 右侧边缘触发条
+ *
+ * 027 批次 F3：本条此前是 `top: 50%`，与 Agent 助手浮窗
+ * （FloatingAgentAssistant.vue，useEdgeTriggerDrag defaultTopRatio=0.5）
+ * 的触发条**完全重叠** —— 同为 fixed / top:50% / right:0 / z-index:9998，
+ * 且两者在同一 DOM 父级、z-index 相同，后渲染的 Agent 助手把本条完全盖住
+ * → 「AI 资讯摘要助手」（SummaryStockNews 通道）入口用户**不可达**。
+ *
+ * 现按 SignalMonitorPanel.vue 的既有做法错开三档（间隔 130px）：
+ *   AI 资讯助手 = 50% - 130px ｜ Agent 助手 = 50% ｜ 信号监控 = 50% + 130px
+ * 本组件是纯 CSS 定位（无位置持久化），改一处即对所有用户生效。
+ */
 .edge-trigger {
   position: fixed;
-  top: 50%;
+  top: calc(50% - 130px);
   right: 0;
   z-index: 9998;
   transform: translateY(-50%);

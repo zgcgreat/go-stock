@@ -68,6 +68,15 @@ func ApplyWebCompatibilityMigrations() error {
 		log.Printf("[INFO] %s", summary)
 	}
 
+	// 027 批次 F4：定时任务 params 里悬空的 aiConfigId 归一
+	//（实测 cron_tasks.id=1 引用 aiConfigId=173，该配置已不存在 → 任务每次触发必然失败）。
+	// 桌面 main.go 同步调用，保证共用同一 stock.db 的两侧数据状态一致。
+	if fixed, err := data.MigrateCronTaskDanglingAIConfigRefs(); err != nil {
+		log.Printf("[WARN] 定时任务悬空 AI 配置引用归一失败: %v", err)
+	} else if fixed > 0 {
+		log.Printf("[INFO] 定时任务悬空 AI 配置引用归一：修复 %d 条", fixed)
+	}
+
 	migrateFollowedFundLegacyFields()
 
 	if report.HasFatal() {

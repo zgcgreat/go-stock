@@ -346,6 +346,15 @@ func AutoMigrate() {
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
 	data.MigrateSharedConfigData()
 
+	// 027 批次 F4：定时任务 params 里悬空的 aiConfigId 归一
+	//（实测 cron_tasks.id=1 引用 aiConfigId=173，该配置已不存在 → 任务每次触发必然失败）。
+	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
+	if fixed, err := data.MigrateCronTaskDanglingAIConfigRefs(); err != nil {
+		logger.SugaredLogger.Errorf("定时任务悬空 AI 配置引用归一失败: %v", err)
+	} else if fixed > 0 {
+		logger.SugaredLogger.Infof("定时任务悬空 AI 配置引用归一：修复 %d 条", fixed)
+	}
+
 	// updateMultipleModel() —— 保持注释（026 批次 F5）。
 	// 该历史迁移只在「旧 settings 有 OpenAI 配置且 ai_config 表为空」时才需要；
 	// 现代安装流程已由 data.Settings / data.AIConfig 直接管理，无需再跑。

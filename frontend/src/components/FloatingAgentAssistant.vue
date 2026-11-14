@@ -567,7 +567,7 @@ import MessageGroup from './agent/MessageGroup.vue'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
 import { sanitizeMd } from './agent/format'
 import { useAgentSessions } from './agent/useAgentSessions'
-import { useAgentStream, AGENT_EVENT } from './agent/useAgentStream'
+import { useAgentStream, AGENT_EVENT, resolveModelLabel } from './agent/useAgentStream'
 import { scopedKey } from '../utils/auth.js'
 
 const STORAGE_KEY_MODEL_ID = 'go-stock-agent-last-model-id'
@@ -705,7 +705,11 @@ watch(agentMode, (val) => {
 
 watch(aiConfigId, (val) => {
   // 默认使用规划模式，不因模型切换而改变 agentMode
-  const label = modelLabelForConfig(val).toLowerCase()
+  // 027 批次 F1：原先此处调用 modelLabelForConfig(val)，但该函数是
+  // useAgentStream.js 的**内部局部函数**（未导出），组件作用域内不存在
+  // → 实机抛 ReferenceError: modelLabelForConfig is not defined。
+  // 现统一走模块级导出的 resolveModelLabel（单一来源）。
+  const label = resolveModelLabel(aiConfigOptions, val).toLowerCase()
   const labelCompact = label.replace(/[\s_-]/g, '')
   if (label.includes('deepseek-chat')) {
     thinkingMode.value = false
