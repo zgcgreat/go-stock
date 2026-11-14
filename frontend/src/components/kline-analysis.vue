@@ -6,6 +6,14 @@ import { NAutoComplete, NButton, NFlex, NText, NInputGroup, NModal, NCard } from
 import { useMessage } from 'naive-ui'
 import { nextTick, onBeforeMount, onMounted, onBeforeUnmount, ref } from 'vue'
 import { pinyin } from 'pinyin-pro'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const message = useMessage()
 
@@ -437,10 +445,12 @@ onMounted(async () => {
       addToRecent(data.ts_code, data.name || '')
     }
   }
-  EventsOn('klineSelectStock', stockChangeHandler)
+  onEvent('klineSelectStock', stockChangeHandler)
 })
 
 onBeforeUnmount(() => {
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
   window.removeEventListener('resize', updateChartHeight)
   window.removeEventListener('keydown', onGlobalKeydown)
   if (vipTimer) {

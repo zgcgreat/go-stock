@@ -4,18 +4,28 @@ import {EventsOn, EventsOff} from "../services/wails-bridge.js";
 import {useRoute} from 'vue-router'
 import FundFollow from "./FundFollow.vue";
 import FundRanking from "./FundRanking.vue";
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const nowTab = ref("基金自选")
 const route = useRoute()
 
 nowTab.value = route.query.name || '基金自选'
 
-EventsOn("changeFundTab", async (msg) => {
+onEvent("changeFundTab", async (msg) => {
   nowTab.value = msg.name
 })
 
 onBeforeUnmount(() => {
   EventsOff("changeFundTab")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 </script>
 

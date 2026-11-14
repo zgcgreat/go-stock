@@ -128,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref} from 'vue'
+import {computed, onMounted, onBeforeUnmount, ref} from 'vue'
 import {
   GetAllDeptPolicyNews,
   GetGovDepartments,
@@ -140,6 +140,14 @@ import {
 import {RefreshCircleSharp} from '@vicons/ionicons5'
 import {useMessage} from 'naive-ui'
 import {BrowserOpenURL, EventsOn} from '../../wailsjs/runtime/runtime'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const message = useMessage()
 const loading = ref(false)
@@ -382,12 +390,16 @@ function refresh() {
 }
 
 // 后台定时抓取完成后自动刷新（数据已入库，直接读库，非搜索模式）
-EventsOn("policyNewsUpdated", () => {
+onEvent("policyNewsUpdated", () => {
   if (!searchMode.value && !loading.value) {
     fetchNews()
   }
 })
 
+onBeforeUnmount(() => {
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
+})
 onMounted(() => {
   GetGovDepartments().then(res => {
     departments.value = res || []

@@ -326,6 +326,14 @@ import 'katex/dist/katex.min.css'
 import html2canvas from 'html2canvas'
 import { enhanceCodeBlocks, getCodeTheme } from '../utils/codeBlockEnhancer.js'
 import { scopedKey } from '../utils/auth.js'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const DEFAULT_VISIBLE_COUNT = 20
 const COLLAPSE_CHAR_LIMIT = 200
@@ -825,7 +833,7 @@ function startNewChat() {
 
 function ensureSummaryEvent() {
   if (hasSummaryEvent) return
-  EventsOn(AI_ASSISTANT_EVENT, onSummaryStockNews)
+  onEvent(AI_ASSISTANT_EVENT, onSummaryStockNews)
   hasSummaryEvent = true
 }
 
@@ -834,6 +842,8 @@ onBeforeUnmount(() => {
   EventsOff(AI_ASSISTANT_EVENT)
   EventsOff(PROMPT_TEMPLATES_CHANGED)
   hasSummaryEvent = false
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 
 function loadPromptTemplates() {
@@ -857,7 +867,7 @@ onBeforeMount(()=> {
   })
 } )
 onMounted(() => {
-  EventsOn(PROMPT_TEMPLATES_CHANGED, loadPromptTemplates)
+  onEvent(PROMPT_TEMPLATES_CHANGED, loadPromptTemplates)
   loadHistory()
   GetAiConfigs().then(res => {
     const list = Array.isArray(res) ? res : []

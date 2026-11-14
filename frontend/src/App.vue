@@ -48,6 +48,14 @@ import {useIsWebMode} from "./composables/useResponsive";
 import WebAppShell from "./components/layout/WebAppShell.vue";
 import {isTokenExpired} from "./router/router.js";
 import Auth from "./utils/auth.js";
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const router = useRouter()
 const isLoginPage = computed(() => router.currentRoute.value.name === 'login')
@@ -1016,14 +1024,14 @@ function toggleFullscreen(e) {
 // }
 // window.addEventListener('mousemove', dragstart)
 
-EventsOn("realtime_profit", (data) => {
+onEvent("realtime_profit", (data) => {
   realtimeProfit.value = data
 })
-EventsOn("telegraph", (data) => {
+onEvent("telegraph", (data) => {
   telegraph.value = data
 })
 
-EventsOn("loadingMsg", (data) => {
+onEvent("loadingMsg", (data) => {
   if(data==="done"){
     loadingMsg.value = "加载完成..."
     EventsEmit("loadingDone", "app")
@@ -1052,6 +1060,8 @@ onBeforeUnmount(() => {
   EventsOff("loadingMsg")
   EventsOff("telegraph")
   EventsOff("newsPush")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 
 window.onerror = function (msg, source, lineno, colno, error) {

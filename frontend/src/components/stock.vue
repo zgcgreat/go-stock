@@ -84,6 +84,14 @@ import MoneyTrend from "./moneyTrend.vue";
 import StockSparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -581,7 +589,7 @@ onBeforeMount(() => {
     }
   }).catch(err => { console.error("GetAiConfigs error:", err) })
 
-  EventsOn("loadingDone", (data) => {
+  onEvent("loadingDone", (data) => {
     message.loading("刷新股票基础数据...")
     GetStockList("").then(result => {
       stockList.value = result
@@ -594,24 +602,24 @@ onBeforeMount(() => {
     })
   })
 
-  EventsOn("refresh", (data) => {
+  onEvent("refresh", (data) => {
     message.success(data)
   })
 
-  EventsOn("showSearch", (data) => {
+  onEvent("showSearch", (data) => {
     addBTN.value = data === 1;
   })
 
-  EventsOn("stock_price", (data) => {
+  onEvent("stock_price", (data) => {
     updateData(data)
   })
 
-  EventsOn("refreshFollowList", (data) => {
+  onEvent("refreshFollowList", (data) => {
 
     WindowReload()
   })
 
-  EventsOn("newChatStream", async (msg) => {
+  onEvent("newChatStream", async (msg) => {
     if (msg === "DONE") {
       // 清除超时定时器
       if (aiAnalysisTimeout.value) {
@@ -656,7 +664,7 @@ onBeforeMount(() => {
     }
   })
 
-  EventsOn("changeTab", async (msg) => {
+  onEvent("changeTab", async (msg) => {
     currentGroupId.value = Number(msg.ID)
     nextTick(() => {
       updateTab(currentGroupId.value);
@@ -664,7 +672,7 @@ onBeforeMount(() => {
   })
 
 
-  EventsOn("updateVersion", async (msg) => {
+  onEvent("updateVersion", async (msg) => {
     const githubTimeStr = msg.published_at;
     const utcDate = new Date(githubTimeStr);
     const date = new Date(utcDate.getTime());
@@ -713,7 +721,7 @@ onBeforeMount(() => {
     })
   })
 
-  EventsOn("updateNeedAdmin", (msg) => {
+  onEvent("updateNeedAdmin", (msg) => {
     notify.warning({
       avatar: () =>
           h(NAvatar, {
@@ -743,7 +751,7 @@ onBeforeMount(() => {
     })
   })
 
-  EventsOn("warnMsg", async (msg) => {
+  onEvent("warnMsg", async (msg) => {
     notify.error({
       avatar: () =>
           h(NAvatar, {
@@ -902,6 +910,8 @@ onBeforeUnmount(() => {
   EventsOff("updateNeedAdmin")
   EventsOff("warnMsg")
   EventsOff("loadingDone")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 
   cleanupDraggableTabs()
 

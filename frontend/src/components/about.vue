@@ -6,6 +6,14 @@ import {CheckUpdate, GetConfig, GetVersionInfo, GetSponsorInfo, GetUserManual, O
 import {NAvatar, NButton, NTree, useNotification,NText} from "naive-ui";
 import { addMonths, format ,parse} from 'date-fns';
 import { zhCN } from 'date-fns/locale';
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 const updateLog = ref('');
 const versionInfo = ref('');
 const icon = ref('https://raw.githubusercontent.com/ArvinLovegood/go-stock/master/build/appicon.png');
@@ -143,9 +151,11 @@ onBeforeUnmount(() => {
   notify.destroyAll()
   EventsOff("updateVersion")
   EventsOff("updateNeedAdmin")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 
-EventsOn("updateVersion",async (msg) => {
+onEvent("updateVersion",async (msg) => {
   const githubTimeStr = msg.published_at;
   const utcDate = new Date(githubTimeStr);
   const date = new Date(utcDate.getTime());
@@ -197,7 +207,7 @@ EventsOn("updateVersion",async (msg) => {
   })
 })
 
-EventsOn("updateNeedAdmin", (msg) => {
+onEvent("updateNeedAdmin", (msg) => {
   notify.warning({
     avatar: () =>
         h(NAvatar, {

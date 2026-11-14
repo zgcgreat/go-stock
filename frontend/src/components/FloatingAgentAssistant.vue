@@ -568,6 +568,14 @@ import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from '
 import { sanitizeMd } from './agent/format'
 import { useAgentSessions } from './agent/useAgentSessions'
 import { useAgentStream, AGENT_EVENT, resolveModelLabel } from './agent/useAgentStream'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 import { scopedKey } from '../utils/auth.js'
 
 const STORAGE_KEY_MODEL_ID = 'go-stock-agent-last-model-id'
@@ -2172,9 +2180,9 @@ function loadAiConfigs() {
 }
 
 onMounted(() => {
-  EventsOn(AGENT_EVENT, onAgentMessage)
+  onEvent(AGENT_EVENT, onAgentMessage)
   // 设置页保存 AI 配置后广播 updateSettings，刷新配置列表（视觉理解开关等及时生效）
-  EventsOn('updateSettings', loadAiConfigs)
+  onEvent('updateSettings', loadAiConfigs)
   // 全局快捷键：Esc 收起面板 / Ctrl+K 新建会话（仅面板打开时生效，见 onGlobalKeydown）
   document.addEventListener('keydown', onGlobalKeydown)
   // 预加载技能列表，首次点击打开抽屉时无需等待（VIP 校验须在打开时实时获取，见 ensureVipInfo）
@@ -2207,6 +2215,8 @@ watch(agentMode, (v) => {
 onBeforeUnmount(() => {
   EventsOff(AGENT_EVENT)
   EventsOff('updateSettings')
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
   document.removeEventListener('keydown', onGlobalKeydown)
 })
 </script>

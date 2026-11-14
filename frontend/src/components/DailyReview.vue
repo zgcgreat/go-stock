@@ -12,6 +12,14 @@ import {
 import {MdPreview} from 'md-editor-v3'
 import {scopedKey} from '../utils/auth.js'
 import 'md-editor-v3/lib/preview.css'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const message = useMessage()
 
@@ -349,14 +357,16 @@ onMounted(() => {
   loadPromptTemplates()
   loadReport()
   loadHistory()
-  EventsOn("dailyReviewGenerated", onGenerated)
-  EventsOn("dailyReviewProgress", onProgress)
+  onEvent("dailyReviewGenerated", onGenerated)
+  onEvent("dailyReviewProgress", onProgress)
 })
 
 onUnmounted(() => {
   stopPoll()
   EventsOff("dailyReviewGenerated")
   EventsOff("dailyReviewProgress")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 </script>
 

@@ -200,6 +200,14 @@ import {models} from '../../wailsjs/go/models';
 import {EventsOff, EventsOn} from '../../wailsjs/runtime'
 import {stripToolMetaMarkers} from './agent/format.js';
 import 'tdesign-vue-next/es/style/index.css';
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const AGENT_CHAT_SESSION_ID = `agent-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -757,11 +765,13 @@ onBeforeUnmount(() => {
   // 否则定时器会持续持有组件闭包（内存泄漏）。
   stopFormatTimer();
   EventsOff("agent-message", handleAgentMessage)
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 
 onBeforeMount(() => {
   // 每次挂载前都重新注册事件监听
-  EventsOn("agent-message", handleAgentMessage)
+  onEvent("agent-message", handleAgentMessage)
   GetAiConfigs().then(res=>{
     console.log(res)
     selectOptions.value = res

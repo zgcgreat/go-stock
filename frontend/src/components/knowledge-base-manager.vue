@@ -881,6 +881,14 @@ import * as echarts from 'echarts'
 import 'md-editor-v3/lib/preview.css'
 
 // md-editor 主题：跟随应用暗色设置（与 skill-manager 一致）
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 const mdTheme = ref('light')
 
 const message = useMessage()
@@ -2116,7 +2124,7 @@ onMounted(() => {
     const anyActive = Object.values(vectorizingStatuses.value).some(s => s.isVectorizing)
     if (anyActive) startVectorizingPoll()
   })
-  EventsOn(KBQA_EVENT, handleKBQAStreamMessage)
+  onEvent(KBQA_EVENT, handleKBQAStreamMessage)
 })
 
 onUnmounted(() => {
@@ -2136,6 +2144,8 @@ onUnmounted(() => {
     graphChart = null
   }
   EventsOff(KBQA_EVENT)
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
 })
 </script>
 
