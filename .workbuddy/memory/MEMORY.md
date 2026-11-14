@@ -29,7 +29,7 @@
 - **迁移入口** `MigrateShared*Data()` 三函数：桌面 `main.go` 与 Web `internal/migrations/web_migrations.go` **两侧都调**。归一 6 表（`ai_config`/`daily_reviews`/`morning_strategies`/`custom_strategies`/`skills`/`mcp_servers`）；**`chat_memory` 刻意不归一**（私有对话，归 0 = 越权）。⚠️ 统计重复必须 `Unscoped()`。
 - ⚠️ **Agent 工具层 = 第二套鉴权面**：路由 `AdminRequired` ≠ 工具层拦住；`/api/v1/ai/agent-chat` 全体可访问 → 写类工具**必须** `NewDataToolWrapperWithCtx` + 门控（`data.IsUserAdmin` + `tools.mcpWriteGuard`，fail-closed，桌面 userID=0 放行）；角色判定唯一来源 `backend/data/user_role.go`（反向依赖会成环）。
 - ⚠️ **缓存键必须含 userID**（串味成越权）；**元信息反查必须同口径**（名称走全表映射 = 泄露，023 F10）。`skills`/`mcp_servers` 共享型（`GetEnabledSkills()` 不过滤）→ **按 user_id 过滤会让技能凭空消失**。
-- **已闭合结论（详见 025/026 归档）**：19 张带 `user_id` 表审计私有 12｜共享 4｜缺陷 3 已修｜`data.Settings` 不映射旧密钥列（只有 `models.OldSettings` 映射，**不是死模型**）｜`updateMultipleModel()` 读 settings/ai_config 必须 `user_id=0`｜`agent_feedback` 私有型不接桌面全表版｜OKX `signal_trade_record` 私有，TP/SL 全局单例归属靠 `okxTPSLOwnerUserID` 反查最近成功开仓流水，「单日额度」查询都带 user_id。
+- **已闭合结论（详见 025/026 归档）**：19 张带 `user_id` 表审计私有 12｜共享 4｜缺陷 3 已修｜`data.Settings` 不映射旧密钥列（只有 `models.OldSettings` 映射，**不是死模型**）｜`updateMultipleModel()` 读 settings/ai_config 必须 `user_id=0`｜`agent_feedback` 私有型不接桌面全表版｜OKX `signal_trade_record` 私有，TP/SL 归属靠 `okxTPSLOwnerUserID` 反查开仓流水，「单日额度」查询都带 user_id。
 
 ## 028 知识库（KB）隔离 + 图谱接线
 - **存储型隔离范式**（先例 014 用户画像）：`UserRootDir(0)=RootDir()`（桌面零影响）｜`UserRootDir(uid>0)=RootDir()/users/<uid>/`。KB 元信息/向量库/图谱文件/**内存状态 map** 四者全分片，状态 key 带 `u<uid>:` 前缀（否则同名 KB 跨用户串味）。
@@ -40,17 +40,17 @@
 
 ## 029 快讯链路（013 收口，详见 `.devflow/029-*/08-archive.md`）
 - **共同根因**：Web 缺桌面 `app.go` startup「后台 cron 抓取 + 事件推送」等价实现；三项欠账全在 Web 侧，桌面零 diff。
-- **统一节流** `data.ShouldFetchNews(source)`：**按 source 分键** 60s、进程级全局；4 个抓源入口共 10 处共用键。⚠️ 不能照抄桌面「一次放行三源」（Web 单源抓会误拦）。
-- **SSE 广播** `handlers.BroadcastNewsIncrement`：三事件名映射 `newTelegraph`/`newSinaNews`/`tradingViewNews` + **仅增量非空才推**；三源抓取函数返回的是「本次新入库增量」，载荷与 `GET /telegraph` 同构 → 前端零适配。
+- **统一节流** `data.ShouldFetchNews(source)`：**按 source 分键** 60s、进程级全局；4 个抓源入口共 10 处共用键。⚠️ 不能照抄桌面「一次放行三源」。
+- **SSE 广播** `handlers.BroadcastNewsIncrement`：三事件名 `newTelegraph`/`newSinaNews`/`tradingViewNews` + **仅增量非空才推**；载荷与 `GET /telegraph` 同构 → 前端零适配。
 - **数据定性**：`telegraph_list`（`models.Telegraph.TableName()` 覆写，**不是 `telegraphs`**）**无 user_id 共享型**，绝不加列 / 按用户广播。
-- **后台任务** `scheduler.runNewsFlashTask`：60s ticker + `isTradingTime()` 门控、启动抓一次；属**内置 goroutine**，不走 `SupportedCronTaskTypes` 白名单 / 执行器 switch。
-- ⚠️ **Web `EventsOff` no-op → 必须存 `EventsOn` 返回的 cleanup**（精确到单个 handler）；029 只修 `market.vue`(5 订阅，补漏 `tradingViewNews`) / `Home.vue`。**不要改 bridge 按名字批量解绑**（同名多订阅方会误杀，L-63）。
+- **后台任务** `scheduler.runNewsFlashTask`：60s ticker + `isTradingTime()` 门控；属**内置 goroutine**，不走 `SupportedCronTaskTypes` 白名单 / 执行器 switch。
+- ⚠️ **Web `EventsOff` no-op → 必须存 `EventsOn` 返回的 cleanup**（精确到单个 handler）；029 只修 `market.vue`/`Home.vue`，030 收口其余。**不要改 bridge 按名字批量解绑**（同名多订阅方会误杀，L-63）。
 
 ## 关键文件索引
-- 029：`backend/data/news_fetch_throttle.go`(节流)｜`internal/handlers/news_event.go`(广播)｜`internal/webserver/scheduler.go`(`runNewsFlashTask`)。028：`backend/agent/knowledge_base_store.go`(分片注册表/`resolveKBShardFor`/`kbOwnerUserID`)｜`internal/handlers/knowledge_base_handler.go`(19 handler + 图谱 4 项，`kbUserID(c)` 取不到身份 → 0 fail-safe)。
+- 029：`backend/data/news_fetch_throttle.go`｜`internal/handlers/news_event.go`｜`internal/webserver/scheduler.go`(`runNewsFlashTask`)。028：`backend/agent/knowledge_base_store.go`(`resolveKBShardFor`/`kbOwnerUserID`)｜`internal/handlers/knowledge_base_handler.go`(19 handler + 图谱 4 项，`kbUserID(c)` → 0 fail-safe)。
 - `backend/data/user_filter.go`：`ApplyUserFilter`（全仓唯一过滤助手）+ `ToPublic*` + `ApplySensitiveWritePolicy`；`user_isolation_migration.go`：补列 + 复合唯一索引（缺列=Fatal）。
-- `backend/data/ai_config_sharing.go`｜`prompt_template_api.go`｜`user_role.go`｜`cron_task_ref_migration.go`（悬空 aiConfigId 归到**该用户首个可解析配置 ID**，**不归 0**）；`internal/handlers/mcp_redact.go`｜`cron_task_guard.go`｜`admin_guard.go`｜`frontend/src/utils/auth.js`(`u:<userId>:`)。
-- ⚠️ `data.FollowedStock` 无主键 → 必须显式 `Where(...)` 且不丢 error。⚠️ `backend/services/settings_service.go` + `config_service.go` 已 027 删除（零调用 + 全表 DELETE 地雷），但**整包仍活跃**。
+- `backend/data/ai_config_sharing.go`｜`prompt_template_api.go`｜`user_role.go`｜`cron_task_ref_migration.go`（悬空 aiConfigId 归到**该用户首个可解析配置 ID**，**不归 0**）；`mcp_redact.go`｜`cron_task_guard.go`｜`admin_guard.go`｜`utils/auth.js`(`u:<userId>:`)。
+- ⚠️ `data.FollowedStock` 无主键 → 显式 `Where(...)` 且不丢 error。⚠️ `backend/services/settings_service.go` + `config_service.go` 已 027 删除（零调用 + 全表 DELETE 地雷），但**整包仍活跃**。
 
 ## 前端 dist / 实机验证 / 定时任务（每批必用）
 - Web serve **`frontend/dist` 磁盘目录**：**改源码必须重建**。绕删除保护：`node node_modules/vite/bin/vite.js build --outDir <临时> --emptyOutDir false` → `mv dist dist-old-X && cp -r 临时 dist`（`dist-old-*/` 已忽略，`GO_STOCK_STATIC_DIR` 可覆盖）。重启后 JWT 随机变 → 需重新登录。
@@ -66,13 +66,16 @@
 - ⚠️ **同名近似文件极多**：`FloatingAiAssistant.vue`(旧) vs `FloatingAgentAssistant.vue`(新)｜`backend/services/settings_service.go` vs `backend/data/settings_api.go` → **改前按路径精确定位**。
 
 ## DevFlow 陷阱索引
-- 全文见 `.devflow/memory/LESSONS.md`（git 跟踪可 grep），**L-53~L-64**（027~029）。最新四条：**元数据空结果→断言恒真**｜**UI 断言要落到改动边界**｜**别按事件名批量解绑**｜**守卫别依赖未提交态**。
-- 每批必查三条：**提取失败→空串→断言恒真**（带提取非空自检 G00）｜**弱断言/裸子串误命中**（落到具体函数体、剥注释后判定）｜**空破坏=假绿**（校验内容真变了、行为级断言须证明路径被走过）。
+- 全文见 `.devflow/memory/LESSONS.md`（git 跟踪可 grep），**L-53~L-67**（027~030）。最新三条：**L-65 守卫基线不得依赖未跟踪的本地运行时目录（L-64 同源）**｜**L-66 用「代码形状」判越界会被同族范式制造假 FAIL**｜**L-67 UI 断言要匹配组件挂载时机（常驻 vs 路由）**。
+- 每批必查三条：**提取失败→空串→断言恒真**（带提取非空自检 G00）｜**弱断言/裸子串误命中**（落到具体函数体、剥注释后判定）｜**空破坏=假绿**（校验内容真变了、行为级断言须证明路径被走过）｜**clone 到干净机器守卫还跑得起来吗**（L-65）。
 - **工具链**：`devflow init --mode strict` 不清空历史 gates/outputs → 新批次假 PASS（入场备份 `state.json` 后清零）；`gates --ac` 不带目录参数会统计旧批次 → 分母造假；本机 Python shim 与 `os.path` 有确定性互作 → 脚本一律**字符串拼路径**。
 
 ## 待办欠账
-- 已关闭批次 **021~029**；**013** ✅ 029 收口（快讯链路 3 项）；5 项 `AddAllStockInfo` 等前端零消费方 → 桌面专用，不接。
-- **029 遗留**：实测全站 `EventsOn` **22 文件 / 43 处**，仅 7 文件已有 cleanup（`market`/`Home`/`MassBacktestPanel`/`MarketSignalScanPanel`/`MassZoneScanPanel`/`MorningStrategy`/`researchIndex`）；其余 **13 文件 / 30 处**仍依赖 no-op `EventsOff`（`stock.vue` 10、`App.vue` 4 最集中，另有 `DailyReview`/两个浮窗/`about`/`signalMonitor.ts`/`PolicyNewsList`/`PromptBacktest`/`agent-chat`/`fund`/`kline-analysis`/`knowledge-base-manager`）→ **单列批次逐个补 cleanup**（不要按名字批量解绑，L-63）｜`GET /telegraph/refresh` 带写副作用（未改 POST）。
+- 已关闭批次 **021~030**；**013** ✅ 029 收口（快讯链路 3 项）；5 项 `AddAllStockInfo` 等前端零消费方 → 桌面专用，不接。
+- **030** ✅ 订阅泄漏收口：12 文件 / 27 处补 `eventCleanups` + `onEvent` helper，既有 `EventsOff` 一条不少（双端并存）；`GET /telegraph/refresh` 带写副作用（未改 POST）。详见 `.devflow/030-*/08-archive.md`。`signalMonitor.ts` 幂等单例与 `App.vue` 的桌面-only `newsPush` **已定性非泄漏**，不修。
+- ⚠️ **`wailsjs/runtime` 导入 ≠ 另一套运行时**：`vite.config.js:27-32` 把各深度的 `wailsjs/runtime[/runtime]` 全 alias 到 `utils/wails-bridge.js` → 单行 `export * from '../services/wails-bridge.js'`，Web 端所有组件拿到同一个返回 cleanup 的 `EventsOn`。
+- ⚠️ **同名事件多订阅方**（L-63 实证）：`agent-message` = `agent-chat.vue` + 常驻浮窗(`AGENT_EVENT`)｜`updateVersion`/`updateNeedAdmin` = `stock.vue` + `about.vue` → 禁止按名字批量解绑，cleanup 精确到单个 handler。
+- ⚠️ `stock.vue` 两个 `onBeforeUnmount`（`775` 仅 unwatch｜`877` 清 10 个 `EventsOff`），10 个订阅在 `onBeforeMount:541` → cleanup 必须进 **877**。`agent-chat.vue` 的 `EventsOff` 第二参是 handler（与桌面签名不符）→ 刻意不纠正、只叠加 cleanup。
 - **028 遗留**：Web 文件批量导入未接（需 multipart 端点 + 浏览器选择改造，bridge 占位已引导「手动录入」）｜桌面 `CreateKnowledgeBase` 丢 embedding 配置（刻意未修）｜`qa_history` 只做存储隔离、跨会话继承语义未动。
 - **027 遗留（须单列批次）**：`prompt_templates` 的 `is_public`/`user_id=0` 语义重构｜`signal_record` 拆「信号事实 vs 用户可见性」｜`chat_memory` 71 行 NULL 归属认领（**需产品决策**）｜`ai_config` 4 对「同 key 不同名」｜`ai-assistant-web/` 独立服务仍用不过滤的 `GetPromptTemplateByID`。
 - **014 欠账**：组件级大改（11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、飞书机器人、自定义 Header、历史数据清理/监控定时）；二轮 P2：GAP-03 跨引擎迁移｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
