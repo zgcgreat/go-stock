@@ -114,6 +114,10 @@ ai-doc
 /data/settings_backup_*.json
 logs/
 /data/*.db*
+# 028 批次：文件型存储运行时目录（KB 向量库 / 图谱 / 用户画像等，按 userID 分片）
+# /memory/ = RootDir(userID=0，桌面/共享分片)；/users/ = 各 Web 用户私有分片
+/memory/
+/users/
 dist/
 dist-old-*/
 # Vite 临时构建目录（safe-delete fail-closed 无法移走，直接忽略）

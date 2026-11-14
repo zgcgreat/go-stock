@@ -27,7 +27,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,6 +69,10 @@ type KnowledgeBaseInfo struct {
 	// EmbeddingModel 该 KB 使用的向量模型名。
 	// 为空时按优先级解析：env > AIConfig.EmbeddingModel > defaultEmbeddingModel
 	EmbeddingModel string `json:"embeddingModel,omitempty"`
+	// IsShared 该 KB 是否为系统内置共享知识库（028 批次）。
+	// true → 所有用户列表可见，但**只读**（不可删除、不可改 embedding 配置）。
+	// 前端据此禁用删除按钮；后端写路径独立做 fail-closed 校验。
+	IsShared bool `json:"isShared,omitempty"`
 }
 
 // KBDocumentIndex 文档索引条目（仅记录元数据，不存储内容）
@@ -102,14 +105,10 @@ type KnowledgeBaseSearchResult struct {
 	Metadata   map[string]string `json:"metadata"`
 }
 
-// kbMetaStore KB 元信息持久化（进程内单例 + JSON 文件）
-var (
-	kbMetaOnce sync.Once
-	kbMetaMu   sync.RWMutex
-	kbMetaPath string
-	// kbMetaInMemory 内存中的 KB 元信息缓存（启动时从 JSON 加载）
-	kbMetaInMemory map[string]*KnowledgeBaseInfo
-)
+// ⚠️ 028 批次：原「进程内单例 + 单一 JSON 文件」的 KB 元信息存储已重构为
+// 按用户分片（见 knowledge_base_store.go 的 kbMetaStore / kbStoreForUserID）。
+// 原全局变量 kbMetaOnce / kbMetaMu / kbMetaPath / kbMetaInMemory 已删除 ——
+// 保留它们会让「读路径按用户、写路径仍写全局」的分叉口径再次发生（022~025 教训）。
 
 // KBVectorizingStatus 知识库向量化进度状态（内存态，不持久化）
 type KBVectorizingStatus struct {
@@ -125,7 +124,10 @@ type KBVectorizingStatus struct {
 	Error          string               `json:"error,omitempty"`      // 整体失败原因
 }
 
-// 向量化状态跟踪（内存 map，key=KB 名称）
+// 向量化状态跟踪（内存 map，key=kbStatusKey(userID, kbName)）
+//
+// ⚠️ 028 批次：key 必须带 userID 前缀。裸 KB 名做 key 会导致
+// 不同用户的同名私有 KB 的向量化进度互相覆盖/串味。
 var (
 	kbVectorizingMu sync.RWMutex
 	// kbVectorizingStatuses 保留每个 KB 最近一次向量化状态（含进行中与已完成）。
@@ -138,7 +140,7 @@ var (
 )
 
 // setKBVectorizing 设置 KB 的向量化状态（进行中）
-func setKBVectorizing(kbName string, totalFiles int) *KBVectorizingStatus {
+func setKBVectorizing(userID uint, kbName string, totalFiles int) *KBVectorizingStatus {
 	kbVectorizingMu.Lock()
 	defer kbVectorizingMu.Unlock()
 	st := &KBVectorizingStatus{
@@ -146,15 +148,15 @@ func setKBVectorizing(kbName string, totalFiles int) *KBVectorizingStatus {
 		TotalFiles:    totalFiles,
 		StartedAt:     time.Now(),
 	}
-	kbVectorizingStatuses[kbName] = st
+	kbVectorizingStatuses[kbStatusKey(userID, kbName)] = st
 	return st
 }
 
 // updateKBVectorizingProgress 更新进度（goroutine 内逐文件调用）
-func updateKBVectorizingProgress(kbName string, processed, success, failed, chunks int) {
+func updateKBVectorizingProgress(userID uint, kbName string, processed, success, failed, chunks int) {
 	kbVectorizingMu.Lock()
 	defer kbVectorizingMu.Unlock()
-	if st, ok := kbVectorizingStatuses[kbName]; ok {
+	if st, ok := kbVectorizingStatuses[kbStatusKey(userID, kbName)]; ok {
 		st.ProcessedFiles = processed
 		st.SuccessCount = success
 		st.FailedCount = failed
@@ -163,14 +165,15 @@ func updateKBVectorizingProgress(kbName string, processed, success, failed, chun
 }
 
 // finishKBVectorizing 标记向量化完成，填充结果
-func finishKBVectorizing(kbName string, results []KBFileImportResult, errMsg string) {
+func finishKBVectorizing(userID uint, kbName string, results []KBFileImportResult, errMsg string) {
 	kbVectorizingMu.Lock()
 	defer kbVectorizingMu.Unlock()
-	st, ok := kbVectorizingStatuses[kbName]
+	key := kbStatusKey(userID, kbName)
+	st, ok := kbVectorizingStatuses[key]
 	if !ok {
 		// 状态不存在时也创建一份已完成记录，便于前端读取结果
 		st = &KBVectorizingStatus{StartedAt: time.Now()}
-		kbVectorizingStatuses[kbName] = st
+		kbVectorizingStatuses[key] = st
 	}
 	st.IsVectorizing = false
 	now := time.Now()
@@ -193,11 +196,23 @@ func finishKBVectorizing(kbName string, results []KBFileImportResult, errMsg str
 	st.ProcessedFiles = len(results)
 }
 
-// GetKBVectorizingStatus 读取指定 KB 的向量化状态（可能 nil）
-func GetKBVectorizingStatus(kbName string) *KBVectorizingStatus {
+// GetKBVectorizingStatusByUserID 读取指定用户可见的 KB 的向量化状态（可能 nil）
+//
+// 隔离口径：KB 不可见 → 返回 nil（不泄露他人 KB 的进度）；
+// 共享 KB 的状态落在共享分片（userID=0），私有 KB 落在本人分片。
+func GetKBVectorizingStatusByUserID(userID uint, kbName string) *KBVectorizingStatus {
+	kbName = strings.TrimSpace(kbName)
+	if kbName == "" {
+		return nil
+	}
+	if !kbExistsForUser(userID, kbName) {
+		return nil
+	}
+	owner := kbOwnerUserID(userID, kbName)
+
 	kbVectorizingMu.RLock()
 	defer kbVectorizingMu.RUnlock()
-	if st, ok := kbVectorizingStatuses[kbName]; ok {
+	if st, ok := kbVectorizingStatuses[kbStatusKey(owner, kbName)]; ok {
 		// 返回副本，避免外部修改
 		cp := *st
 		if st.Results != nil {
@@ -208,91 +223,112 @@ func GetKBVectorizingStatus(kbName string) *KBVectorizingStatus {
 	return nil
 }
 
-// GetAllKBVectorizingStatuses 读取所有 KB 的向量化状态
-func GetAllKBVectorizingStatuses() map[string]*KBVectorizingStatus {
-	kbVectorizingMu.RLock()
-	defer kbVectorizingMu.RUnlock()
-	out := make(map[string]*KBVectorizingStatus, len(kbVectorizingStatuses))
-	for k, v := range kbVectorizingStatuses {
-		cp := *v
-		if v.Results != nil {
-			cp.Results = append([]KBFileImportResult(nil), v.Results...)
+// GetKBVectorizingStatus 读取指定 KB 的向量化状态（可能 nil）
+//
+// 桌面端入口（userID=0）；Web 端必须用 GetKBVectorizingStatusByUserID。
+func GetKBVectorizingStatus(kbName string) *KBVectorizingStatus {
+	return GetKBVectorizingStatusByUserID(0, kbName)
+}
+
+// GetAllKBVectorizingStatusesByUserID 读取该用户**可见**的所有 KB 的向量化状态
+//
+// 返回 map 的 key 是 KB 名（不含 userID 前缀），与桌面端保持一致的前端契约。
+func GetAllKBVectorizingStatusesByUserID(userID uint) map[string]*KBVectorizingStatus {
+	out := make(map[string]*KBVectorizingStatus)
+	for _, info := range ListKnowledgeBasesByUserID(userID) {
+		if info == nil || info.Name == "" {
+			continue
 		}
-		out[k] = &cp
+		owner := kbOwnerUserID(userID, info.Name)
+		kbVectorizingMu.RLock()
+		st, ok := kbVectorizingStatuses[kbStatusKey(owner, info.Name)]
+		if ok {
+			cp := *st
+			if st.Results != nil {
+				cp.Results = append([]KBFileImportResult(nil), st.Results...)
+			}
+			out[info.Name] = &cp
+		}
+		kbVectorizingMu.RUnlock()
 	}
 	return out
 }
 
+// GetAllKBVectorizingStatuses 读取所有 KB 的向量化状态（桌面端入口）
+func GetAllKBVectorizingStatuses() map[string]*KBVectorizingStatus {
+	return GetAllKBVectorizingStatusesByUserID(0)
+}
+
 // initKBMeta 懒加载 KB 元信息存储（读取 JSON 文件到内存）
 // 幂等，多次调用只初始化一次。
+//
+// 028 批次：改为按用户分片。userID=0 分片即改造前的全局单例（桌面端 / 共享型），
+// 路径与行为完全不变；userID>0 走 UserRootDir(userID) 下的独立目录。
+// 详见 knowledge_base_store.go。
 func initKBMeta() {
-	kbMetaOnce.Do(func() {
-		rootDir := deepAgentRootDir()
-		kbMetaPath = filepath.Join(rootDir, memoryDirName, vectorStoreDirName, kbMetaFileName)
-		kbMetaInMemory = make(map[string]*KnowledgeBaseInfo)
-
-		// 确保目录存在
-		if err := os.MkdirAll(filepath.Dir(kbMetaPath), 0o755); err != nil {
-			logger.SugaredLogger.Warnf("initKBMeta: 创建元信息目录失败: %v (path=%s)", err, filepath.Dir(kbMetaPath))
-			return
-		}
-
-		// 读取已有元信息
-		data, err := os.ReadFile(kbMetaPath)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				logger.SugaredLogger.Warnf("initKBMeta: 读取元信息文件失败: %v (path=%s)", err, kbMetaPath)
-			}
-			return
-		}
-		if err := json.Unmarshal(data, &kbMetaInMemory); err != nil {
-			logger.SugaredLogger.Warnf("initKBMeta: 解析元信息 JSON 失败: %v (path=%s)", err, kbMetaPath)
-			kbMetaInMemory = make(map[string]*KnowledgeBaseInfo)
-		}
-	})
+	kbStoreForUserID(0).init(0)
 }
 
 // persistKBMeta 将内存中的 KB 元信息写入磁盘
 // 调用方需自行持有 kbMetaMu 写锁
 func persistKBMeta() error {
-	if kbMetaPath == "" {
-		return fmt.Errorf("KB 元信息路径未初始化")
-	}
-	data, err := json.MarshalIndent(kbMetaInMemory, "", "  ")
-	if err != nil {
-		return fmt.Errorf("序列化 KB 元信息失败: %w", err)
-	}
-	// 先写临时文件再原子替换，避免写入中断导致文件损坏
-	tmpPath := kbMetaPath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return fmt.Errorf("写入 KB 元信息临时文件失败: %w", err)
-	}
-	return os.Rename(tmpPath, kbMetaPath)
+	return kbStoreForUserID(0).persist()
 }
 
 // kbCollectionName 将用户可读的 KB 名转换为 chromem collection 名（加前缀避免冲突）
 func kbCollectionName(name string) string {
-	return kbNamePrefix + name
+	return kbCollectionNameForUser(0, name)
+}
+
+// kbCollectionNameForUser 生成指定用户分片下的 chromem collection 名
+//
+// 028 批次隔离口径：
+//   · userID=0 → "kb_" + name（桌面端 / 共享型，与改造前完全一致）
+//   · userID>0 → "kb_u<uid>_" + name（私有分片，collection 名互不冲突）
+//
+// ⚠️ 实际上 userID>0 走的是**独立目录下的独立 chromem.DB**，本就不存在 collection 撞名；
+// 这里额外加前缀是**纵深防御**：万一将来多个分片共享同一 DB，也不会串数据。
+func kbCollectionNameForUser(userID uint, name string) string {
+	if userID == 0 {
+		return kbNamePrefix + name
+	}
+	return fmt.Sprintf("%su%d_%s", kbNamePrefix, userID, name)
 }
 
 // getKBDB 获取共享的 chromem.DB 实例（与长期记忆共用）
 // 注意：必须先调用 initLongTermMemoryStore() 确保数据库已初始化。
 // 返回的 DB 可用于创建/获取/删除任意 collection。
+//
+// 028 批次：这是 userID=0（桌面端 / 共享型）的入口，行为与改造前完全一致。
+// Web 端请用 getKBDBForUserID。
 func getKBDB() *chromem.DB {
-	initLongTermMemoryStore()
-	return longTermMemoryDB
+	return getKBDBForUserID(0)
+}
+
+// getKBDBForUserID 获取指定用户的 chromem.DB 实例
+//
+// 028 批次隔离口径：
+//   · userID=0 → <RootDir>/memory/vector_store（桌面端 / 共享型，与改造前一致）
+//   · userID>0 → <RootDir>/users/<uid>/memory/vector_store（私有隔离）
+func getKBDBForUserID(userID uint) *chromem.DB {
+	return vectorStoreForUserID(userID).dbHandle(userID)
 }
 
 // getKBEmbedFunc 获取全局默认 embedding 函数（与长期记忆共用）。
 // 用于未指定 KB 级配置时的兜底。
 func getKBEmbedFunc() chromem.EmbeddingFunc {
-	initLongTermMemoryStore()
-	if longTermMemoryErr != nil {
+	return getKBEmbedFuncForUserID(0)
+}
+
+// getKBEmbedFuncForUserID 获取指定用户的默认 embedding 函数
+func getKBEmbedFuncForUserID(userID uint) chromem.EmbeddingFunc {
+	vectorStoreForUserID(userID).ensureInit(userID)
+	if vectorStoreForUserID(userID).errHandle() != nil {
 		return nil
 	}
 	embedFunc, _, err := buildEmbeddingFunc()
 	if err != nil {
-		logger.SugaredLogger.Warnf("getKBEmbedFunc: 构造 embedding 函数失败: %v", err)
+		logger.SugaredLogger.Warnf("getKBEmbedFuncForUserID: 构造 embedding 函数失败(user=%d): %v", userID, err)
 		return nil
 	}
 	return embedFunc
@@ -355,6 +391,35 @@ func resolveAIConfigName(aiConfigID uint) string {
 // 注意：embedding 配置在创建时绑定，后续不可修改（修改会导致新旧向量维度不一致，
 // chromem-go 的 GetOrCreateCollection 在 collection 已存在时也会忽略新传入的 embedFunc）。
 func CreateKnowledgeBase(name, description string, aiConfigID uint, embeddingModel string) (*KnowledgeBaseInfo, error) {
+	return CreateKnowledgeBaseByUserID(0, name, description, aiConfigID, embeddingModel)
+}
+
+// CreateKnowledgeBaseByUserID 在指定用户的分片内创建知识库
+//
+// 028 批次隔离口径：KB 落在 userID 自己的分片目录中；共享 KB（系统内置）
+// 不允许由用户创建 —— 物理只存一份，由系统后台维护。
+func CreateKnowledgeBaseByUserID(userID uint, name, description string, aiConfigID uint, embeddingModel string) (*KnowledgeBaseInfo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("知识库名称不能为空")
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`) {
+		return nil, fmt.Errorf("知识库名称不能包含特殊字符 / \\ : * ? \" < > |")
+	}
+	// ⚠️ 系统内置共享 KB 名由系统维护，用户不得创建（避免写出第二份副本）
+	if IsSystemSharedKBName(name) {
+		return nil, fmt.Errorf("知识库 %q 是系统内置保留名称，请换一个名称", name)
+	}
+	return createKnowledgeBaseInternal(userID, name, description, aiConfigID, embeddingModel)
+}
+
+// createKnowledgeBaseInternal 创建知识库的内部实现（不做「系统保留名」校验）
+//
+// 028 批次：区分两条入口 ——
+//   · CreateKnowledgeBaseByUserID：用户入口，**拒绝**创建系统内置保留名
+//   · createKnowledgeBaseInternal：系统入口（如 ensureStockBasicInfoKB），
+//     允许创建系统共享 KB，固定落在 userID=0 分片（物理只存一份）
+func createKnowledgeBaseInternal(userID uint, name, description string, aiConfigID uint, embeddingModel string) (*KnowledgeBaseInfo, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
@@ -363,10 +428,11 @@ func CreateKnowledgeBase(name, description string, aiConfigID uint, embeddingMod
 		return nil, fmt.Errorf("知识库名称不能包含特殊字符 / \\ : * ? \" < > |")
 	}
 
-	initKBMeta()
-	db := getKBDB()
+	st := kbStoreForUserID(userID)
+	st.init(userID)
+	db := getKBDBForUserID(userID)
 	if db == nil {
-		return nil, fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
+		return nil, fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(userID).errHandle())
 	}
 
 	embeddingModel = strings.TrimSpace(embeddingModel)
@@ -376,14 +442,14 @@ func CreateKnowledgeBase(name, description string, aiConfigID uint, embeddingMod
 		return nil, fmt.Errorf("embedding 配置无效: %w", err)
 	}
 
-	kbMetaMu.Lock()
-	defer kbMetaMu.Unlock()
+	st.mu.Lock()
+	defer st.mu.Unlock()
 
-	if _, exists := kbMetaInMemory[name]; exists {
+	if _, exists := st.inMemory[name]; exists {
 		return nil, fmt.Errorf("知识库 %q 已存在", name)
 	}
 
-	collName := kbCollectionName(name)
+	collName := kbCollectionNameForUser(userID, name)
 	// metadata 记录用户可读名与描述，便于直接从 collection 元信息反查
 	collMeta := map[string]string{
 		"kb_name":     name,
@@ -404,9 +470,9 @@ func CreateKnowledgeBase(name, description string, aiConfigID uint, embeddingMod
 		AIConfigName:   resolveAIConfigName(aiConfigID),
 		EmbeddingModel: embeddingModel,
 	}
-	kbMetaInMemory[name] = info
+	st.inMemory[name] = info
 
-	if err := persistKBMeta(); err != nil {
+	if err := st.persist(); err != nil {
 		logger.SugaredLogger.Warnf("CreateKnowledgeBase: 持久化元信息失败: %v", err)
 	}
 
@@ -417,32 +483,66 @@ func CreateKnowledgeBase(name, description string, aiConfigID uint, embeddingMod
 // ListKnowledgeBases 列出所有知识库元信息（按创建时间升序）
 // 返回的副本不含 Documents 索引（避免列表接口返回过大数据）；如需文档列表请用 ListDocumentsInKB。
 func ListKnowledgeBases() []*KnowledgeBaseInfo {
-	initKBMeta()
-	kbMetaMu.RLock()
-	defer kbMetaMu.RUnlock()
+	return ListKnowledgeBasesByUserID(0)
+}
 
-	result := make([]*KnowledgeBaseInfo, 0, len(kbMetaInMemory))
-	for _, info := range kbMetaInMemory {
+// ListKnowledgeBasesByUserID 列出对指定用户可见的知识库（按创建时间升序）
+//
+// 028 批次隔离口径：
+//   · **私有 KB**：仅列 userID 自己分片内的 KB
+//   · **共享 KB**（系统内置，如 "A股基础数据"）：列 userID=0 分片的，全部用户可见但只读
+//
+// 返回的副本不含 Documents 索引（避免列表接口返回过大数据）；如需文档列表请用 ListDocumentsInKB。
+func ListKnowledgeBasesByUserID(userID uint) []*KnowledgeBaseInfo {
+	result := make([]*KnowledgeBaseInfo, 0)
+
+	// ① 私有分片
+	result = append(result, listKBFromStore(kbStoreForUserID(userID), userID)...)
+
+	// ② 共享分片（系统内置共享 KB）—— 避免与私有分片重复
+	if userID != 0 {
+		for _, info := range listKBFromStore(kbStoreForUserID(0), 0) {
+			if IsSystemSharedKBName(info.Name) {
+				result = append(result, info)
+			}
+		}
+	}
+
+	// 按创建时间升序
+	sortKBByCreated(result)
+	return result
+}
+
+// listKBFromStore 从指定分片列出 KB 元信息（含实时文档数与 AI 服务名反查）
+func listKBFromStore(st *kbMetaStore, ownerUserID uint) []*KnowledgeBaseInfo {
+	if st == nil {
+		return nil
+	}
+	st.init(ownerUserID)
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+
+	result := make([]*KnowledgeBaseInfo, 0, len(st.inMemory))
+	for _, info := range st.inMemory {
 		// 复制一份再修改，避免污染缓存；列表接口不返回 Documents 索引
 		infoCopy := *info
 		infoCopy.Documents = nil
 		// 实时反查 AI 服务名（AIConfig.Name 可能被用户修改）
 		infoCopy.AIConfigName = resolveAIConfigName(info.AIConfigID)
+		// 共享 KB 标记（前端据此禁用删除/改配置）
+		infoCopy.IsShared = IsSystemSharedKBName(info.Name)
 		// 同步真实文档数（以 chromem collection 实际数为准）
 		// ⚠️ 必须传入正确的 embedFunc 而非 nil：chromem-go 的 GetCollection 在
 		// collection 刚从磁盘加载（c.embed==nil）时，会用传入的 embeddingFunc 初始化 c.embed；
 		// 若传 nil 则回退到 NewEmbeddingFuncDefault()（硬编码 OpenAI URL），污染 collection
 		// 导致后续 AddDocumentToKB 传入的正确 embedFunc 被忽略，embedding 请求误发到 OpenAI。
-		if db := getKBDB(); db != nil {
-			if coll := db.GetCollection(kbCollectionName(info.Name), getKBEmbedFuncFor(info)); coll != nil {
+		if db := getKBDBForUserID(ownerUserID); db != nil {
+			if coll := db.GetCollection(kbCollectionNameForUser(ownerUserID, info.Name), getKBEmbedFuncFor(info)); coll != nil {
 				infoCopy.DocumentCount = coll.Count()
 			}
 		}
 		result = append(result, &infoCopy)
 	}
-
-	// 按创建时间升序
-	sortKBByCreated(result)
 	return result
 }
 
@@ -458,56 +558,97 @@ func sortKBByCreated(items []*KnowledgeBaseInfo) {
 
 // GetKnowledgeBase 获取指定 KB 的元信息（不存在返回 nil）
 func GetKnowledgeBase(name string) *KnowledgeBaseInfo {
-	initKBMeta()
-	kbMetaMu.RLock()
-	defer kbMetaMu.RUnlock()
-	if info, ok := kbMetaInMemory[name]; ok {
-		infoCopy := *info
-		infoCopy.Documents = nil
-		infoCopy.AIConfigName = resolveAIConfigName(info.AIConfigID)
-		// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection。
-		// 详见 ListKnowledgeBases 中的说明。
-		if db := getKBDB(); db != nil {
-			if coll := db.GetCollection(kbCollectionName(name), getKBEmbedFuncFor(info)); coll != nil {
-				infoCopy.DocumentCount = coll.Count()
-			}
-		}
-		return &infoCopy
+	return GetKnowledgeBaseByUserID(0, name)
+}
+
+// GetKnowledgeBaseByUserID 获取指定用户可见的 KB 元信息（不存在返回 nil）
+//
+// 028 批次隔离口径：先查私有分片，再回落共享分片（仅系统内置共享 KB）。
+func GetKnowledgeBaseByUserID(userID uint, name string) *KnowledgeBaseInfo {
+	// ① 私有分片
+	if info := getKBFromStore(kbStoreForUserID(userID), userID, name); info != nil {
+		return info
+	}
+	// ② 共享分片回落（仅系统内置共享 KB）
+	if userID != 0 && IsSystemSharedKBName(name) {
+		return getKBFromStore(kbStoreForUserID(0), 0, name)
 	}
 	return nil
+}
+
+// getKBFromStore 从指定分片读取单个 KB 元信息（含实时文档数与 AI 服务名反查）
+func getKBFromStore(st *kbMetaStore, ownerUserID uint, name string) *KnowledgeBaseInfo {
+	if st == nil {
+		return nil
+	}
+	st.init(ownerUserID)
+	st.mu.RLock()
+	info, ok := st.inMemory[name]
+	st.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+
+	infoCopy := *info
+	infoCopy.Documents = nil
+	infoCopy.AIConfigName = resolveAIConfigName(info.AIConfigID)
+	infoCopy.IsShared = IsSystemSharedKBName(info.Name)
+	// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection。
+	// 详见 ListKnowledgeBasesByUserID 中的说明。
+	if db := getKBDBForUserID(ownerUserID); db != nil {
+		if coll := db.GetCollection(kbCollectionNameForUser(ownerUserID, name), getKBEmbedFuncFor(info)); coll != nil {
+			infoCopy.DocumentCount = coll.Count()
+		}
+	}
+	return &infoCopy
 }
 
 // DeleteKnowledgeBase 删除指定知识库（包括 collection 与元信息）。
 // 不存在则返回错误。
 func DeleteKnowledgeBase(name string) error {
+	return DeleteKnowledgeBaseByUserID(0, name)
+}
+
+// DeleteKnowledgeBaseByUserID 删除指定用户可见的知识库
+//
+// 028 批次隔离口径：
+//   · 共享 KB（系统内置）→ **拒绝删除**（物理只存一份，所有用户只读引用）
+//   · 私有 KB → 仅删除 userID 自己分片内的
+func DeleteKnowledgeBaseByUserID(userID uint, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return fmt.Errorf("知识库名称不能为空")
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
+	// ⚠️ 共享 KB 写保护：fail-closed，拒绝删除
+	if IsSystemSharedKBName(name) {
+		return fmt.Errorf("知识库 %q 是系统内置共享知识库，不可删除", name)
 	}
 
-	kbMetaMu.Lock()
-	defer kbMetaMu.Unlock()
+	st := kbStoreForUserID(userID)
+	st.init(userID)
+	db := getKBDBForUserID(userID)
+	if db == nil {
+		return fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(userID).errHandle())
+	}
 
-	if _, exists := kbMetaInMemory[name]; !exists {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	if _, exists := st.inMemory[name]; !exists {
 		return fmt.Errorf("知识库 %q 不存在", name)
 	}
 
-	if err := db.DeleteCollection(kbCollectionName(name)); err != nil {
+	if err := db.DeleteCollection(kbCollectionNameForUser(userID, name)); err != nil {
 		return fmt.Errorf("删除 collection 失败: %w", err)
 	}
 
-	delete(kbMetaInMemory, name)
-	if err := persistKBMeta(); err != nil {
-		logger.SugaredLogger.Warnf("DeleteKnowledgeBase: 持久化元信息失败: %v", err)
+	delete(st.inMemory, name)
+	if err := st.persist(); err != nil {
+		logger.SugaredLogger.Warnf("DeleteKnowledgeBaseByUserID: 持久化元信息失败: %v", err)
 	}
 
-	logger.SugaredLogger.Infof("知识库已删除: name=%q", name)
+	logger.SugaredLogger.Infof("知识库已删除: name=%q user=%d", name, userID)
 	return nil
 }
 
@@ -521,6 +662,10 @@ func DeleteKnowledgeBase(name string) error {
 //
 // 返回新增的文档 ID 列表（每个切片一个 ID）。
 func AddDocumentToKB(kbName, content, source string, extraMetadata map[string]string) ([]string, error) {
+	return AddDocumentToKBByUserID(0, kbName, content, source, extraMetadata)
+}
+
+func AddDocumentToKBByUserID(userID uint, kbName, content, source string, extraMetadata map[string]string) ([]string, error) {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
@@ -533,20 +678,27 @@ func AddDocumentToKB(kbName, content, source string, extraMetadata map[string]st
 		source = "inline"
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return nil, fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
+	// ⚠️ 共享 KB 写保护（fail-closed）：系统内置共享 KB 物理只存一份，
+	// 对所有用户只读。非归属用户写入会产生"第二份副本"并污染公共数据。
+	if ref, ok := resolveKBShardFor(userID, kbName); ok && ref.OwnerUserID != userID {
+		return nil, fmt.Errorf("知识库 %q 是系统内置共享知识库（只读），不可写入", kbName)
 	}
 
-	kbMetaMu.RLock()
-	kbInfo, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
+	st := kbStoreForUserID(userID)
+	st.init(userID)
+	db := getKBDBForUserID(userID)
+	if db == nil {
+		return nil, fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(userID).errHandle())
+	}
+
+	st.mu.RLock()
+	kbInfo, exists := st.inMemory[kbName]
+	st.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
 	}
 
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(kbInfo))
+	coll := db.GetCollection(kbCollectionNameForUser(userID, kbName), getKBEmbedFuncFor(kbInfo))
 	if coll == nil {
 		return nil, fmt.Errorf("获取 collection 失败: %q", kbName)
 	}
@@ -632,16 +784,16 @@ func AddDocumentToKB(kbName, content, source string, extraMetadata map[string]st
 	wg.Wait()
 
 	// 更新元信息：追加文档索引、刷新文档数与时间
-	kbMetaMu.Lock()
-	if info, ok := kbMetaInMemory[kbName]; ok {
+	st.mu.Lock()
+	if info, ok := st.inMemory[kbName]; ok {
 		info.Documents = append(info.Documents, docIndexes...)
 		info.UpdatedAt = now
 		info.DocumentCount = coll.Count()
 	}
-	if err := persistKBMeta(); err != nil {
-		logger.SugaredLogger.Warnf("AddDocumentToKB: 持久化元信息失败: %v", err)
+	if err := st.persist(); err != nil {
+		logger.SugaredLogger.Warnf("AddDocumentToKBByUserID: 持久化元信息失败: %v", err)
 	}
-	kbMetaMu.Unlock()
+	st.mu.Unlock()
 
 	logger.SugaredLogger.Infof("知识库文档入库完成: kb=%q source=%q chunks=%d 成功=%d 失败=%d",
 		kbName, source, total, len(docIDs), total-len(docIDs))
@@ -659,6 +811,10 @@ func AddDocumentToKB(kbName, content, source string, extraMetadata map[string]st
 //
 // 文件大小限制：10MB（避免一次入库超大文件导致内存暴涨）
 func AddFileToKB(kbName, filePath string) ([]string, error) {
+	return AddFileToKBByUserID(0, kbName, filePath)
+}
+
+func AddFileToKBByUserID(userID uint, kbName, filePath string) ([]string, error) {
 	kbName = strings.TrimSpace(kbName)
 	filePath = strings.TrimSpace(filePath)
 	if kbName == "" || filePath == "" {
@@ -697,7 +853,7 @@ func AddFileToKB(kbName, filePath string) ([]string, error) {
 	}
 
 	source := filepath.Base(filePath)
-	return AddDocumentToKB(kbName, content, source, map[string]string{
+	return AddDocumentToKBByUserID(userID, kbName, content, source, map[string]string{
 		"file_path": filePath,
 		"file_size": fmt.Sprintf("%d", info.Size()),
 	})
@@ -731,6 +887,10 @@ type KBBatchImportSummary struct {
 // 返回每个文件的导入结果 + 汇总统计。
 // 注意：本函数同步执行，若需后台处理请用 StartBatchImport（goroutine 包装）。
 func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, error) {
+	return AddFilesToKBByUserID(0, kbName, filePaths)
+}
+
+func AddFilesToKBByUserID(userID uint, kbName string, filePaths []string) (*KBBatchImportSummary, error) {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
@@ -740,7 +900,9 @@ func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, err
 	}
 
 	// 设置向量化状态（进行中）
-	setKBVectorizing(kbName, len(filePaths))
+	// ⚠️ 状态归属分片 = KB 的归属分片（共享 KB → userID=0），不是请求者的 userID
+	ownerUserID := kbOwnerUserID(userID, kbName)
+	setKBVectorizing(ownerUserID, kbName, len(filePaths))
 
 	summary := &KBBatchImportSummary{
 		TotalFiles: len(filePaths),
@@ -769,7 +931,7 @@ func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, err
 				FilePath: filePath,
 				FileName: filepath.Base(filePath),
 			}
-			docIDs, err := AddFileToKB(kbName, filePath)
+			docIDs, err := AddFileToKBByUserID(userID, kbName, filePath)
 			if err != nil {
 				result.Success = false
 				result.Error = err.Error()
@@ -790,7 +952,7 @@ func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, err
 			summary.TotalChunks += len(docIDs)
 			summary.Results = append(summary.Results, result)
 			processed++
-			updateKBVectorizingProgress(kbName, processed, summary.SuccessCount, summary.FailedCount, summary.TotalChunks)
+			updateKBVectorizingProgress(ownerUserID, kbName, processed, summary.SuccessCount, summary.FailedCount, summary.TotalChunks)
 			fileMu.Unlock()
 
 			logger.SugaredLogger.Infof("批量导入进度: kb=%q file=%s success=%v chunks=%d (%d/%d)",
@@ -800,7 +962,7 @@ func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, err
 	fileWg.Wait()
 
 	// 标记完成（保留结果供前端轮询读取）
-	finishKBVectorizing(kbName, summary.Results, "")
+	finishKBVectorizing(ownerUserID, kbName, summary.Results, "")
 
 	logger.SugaredLogger.Infof("批量导入完成: kb=%q total=%d success=%d failed=%d chunks=%d",
 		kbName, summary.TotalFiles, summary.SuccessCount, summary.FailedCount, summary.TotalChunks)
@@ -815,6 +977,10 @@ func AddFilesToKB(kbName string, filePaths []string) (*KBBatchImportSummary, err
 // 用于"导入后可关闭抽屉，后台继续处理"场景。
 // 若该 KB 已在向量化中则返回错误，避免并发写冲突。
 func StartBatchImport(kbName string, filePaths []string) error {
+	return StartBatchImportByUserID(0, kbName, filePaths)
+}
+
+func StartBatchImportByUserID(userID uint, kbName string, filePaths []string) error {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return fmt.Errorf("知识库名称不能为空")
@@ -822,32 +988,31 @@ func StartBatchImport(kbName string, filePaths []string) error {
 	if len(filePaths) == 0 {
 		return fmt.Errorf("文件路径列表为空")
 	}
-	// 校验 KB 存在
-	initKBMeta()
-	kbMetaMu.RLock()
-	_, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
-	if !exists {
+	// 校验 KB 存在（对用户可见：私有在本人分片，共享在系统分片）
+	// ⚠️ 不能只查本人分片 —— 共享 KB（如 A股基础数据）只存在于 userID=0 分片
+	if !kbExistsForUser(userID, kbName) {
 		return fmt.Errorf("知识库 %q 不存在", kbName)
 	}
+	// 状态归属分片 = KB 的归属分片（共享 KB → userID=0）
+	ownerUserID := kbOwnerUserID(userID, kbName)
 	// 防止并发：检查是否已在向量化
-	if st := GetKBVectorizingStatus(kbName); st != nil && st.IsVectorizing {
+	if st := GetKBVectorizingStatusByUserID(userID, kbName); st != nil && st.IsVectorizing {
 		return fmt.Errorf("知识库 %q 正在向量化中，请等待完成", kbName)
 	}
 
 	// 在 goroutine 启动前就设置进行中状态，确保 StartBatchImport 返回后前端轮询立即可见
-	setKBVectorizing(kbName, len(filePaths))
+	setKBVectorizing(ownerUserID, kbName, len(filePaths))
 
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logger.SugaredLogger.Errorf("StartBatchImport panic: kb=%q err=%v", kbName, r)
-				finishKBVectorizing(kbName, nil, fmt.Sprintf("内部错误: %v", r))
+				finishKBVectorizing(ownerUserID, kbName, nil, fmt.Sprintf("内部错误: %v", r))
 			}
 		}()
-		_, err := AddFilesToKB(kbName, filePaths)
+		_, err := AddFilesToKBByUserID(userID, kbName, filePaths)
 		if err != nil {
-			finishKBVectorizing(kbName, nil, err.Error())
+			finishKBVectorizing(ownerUserID, kbName, nil, err.Error())
 			logger.SugaredLogger.Warnf("StartBatchImport 失败: kb=%q err=%v", kbName, err)
 		}
 	}()
@@ -866,6 +1031,10 @@ func StartBatchImport(kbName string, filePaths []string) error {
 //
 // 返回按相似度降序排列的结果列表。KB 不存在或为空时返回空列表 + nil error。
 func SearchKnowledgeBase(ctx context.Context, kbName, query string, topK int) ([]KnowledgeBaseSearchResult, error) {
+	return SearchKnowledgeBaseByUserID(ctx, 0, kbName, query, topK)
+}
+
+func SearchKnowledgeBaseByUserID(ctx context.Context, userID uint, kbName, query string, topK int) ([]KnowledgeBaseSearchResult, error) {
 	kbName = strings.TrimSpace(kbName)
 	query = strings.TrimSpace(query)
 	if kbName == "" {
@@ -881,20 +1050,19 @@ func SearchKnowledgeBase(ctx context.Context, kbName, query string, topK int) ([
 		topK = kbMaxTopK
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return nil, fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
-	}
-
-	kbMetaMu.RLock()
-	kbInfo, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
-	if !exists {
+	// ⚠️ 口径统一：私有优先 → 共享回落（共享 KB 对所有用户可读）
+	ref, ok := resolveKBShardFor(userID, kbName)
+	if !ok {
 		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
 	}
+	ownerUserID := ref.OwnerUserID
+	db := getKBDBForUserID(ownerUserID)
+	if db == nil {
+		return nil, fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(ownerUserID).errHandle())
+	}
 
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(kbInfo))
+	kbInfo := ref.Info
+	coll := db.GetCollection(kbCollectionNameForUser(ownerUserID, kbName), getKBEmbedFuncFor(kbInfo))
 	if coll == nil {
 		return nil, fmt.Errorf("获取 collection 失败: %q", kbName)
 	}
@@ -937,6 +1105,14 @@ func SearchKnowledgeBaseHybrid(ctx context.Context, kbName, query string, topK i
 	return SearchKnowledgeBase(ctx, kbName, query, topK)
 }
 
+// searchKnowledgeBaseHybridByUserID 在指定用户分片内做混合检索
+//
+// 028 批次：跨 KB 统一检索时，共享 KB 需落到 userID=0 分片检索，
+// 故内部需要能指定「归属分片」的检索入口。
+func searchKnowledgeBaseHybridByUserID(ctx context.Context, ownerUserID uint, kbName, query string, topK int) ([]KnowledgeBaseSearchResult, error) {
+	return SearchKnowledgeBaseByUserID(ctx, ownerUserID, kbName, query, topK)
+}
+
 // ListDocumentsInKB 列出指定 KB 中的所有文档切片（基于 KB 元信息中的文档索引）。
 //
 // 注意：返回的是 KB 元信息中维护的文档索引（按入库顺序）。
@@ -946,27 +1122,31 @@ func SearchKnowledgeBaseHybrid(ctx context.Context, kbName, query string, topK i
 // 每条结果包含内容预览（前 200 字），需读取 chromem document。
 // 若 chromem 中文档已被删除但索引未同步，对应条目的 ContentPreview 会为空。
 func ListDocumentsInKB(kbName string) ([]KnowledgeBaseDocument, error) {
+	return ListDocumentsInKBByUserID(0, kbName)
+}
+
+func ListDocumentsInKBByUserID(userID uint, kbName string) ([]KnowledgeBaseDocument, error) {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return nil, fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
-	}
-
-	kbMetaMu.RLock()
-	info, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
-	if !exists || info == nil {
+	// ⚠️ 口径统一：私有优先 → 共享回落（共享 KB 对所有用户可读）
+	ref, ok := resolveKBShardFor(userID, kbName)
+	if !ok {
 		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
+	}
+	ownerUserID := ref.OwnerUserID
+	st := ref.Store
+	info := ref.Info
+	db := getKBDBForUserID(ownerUserID)
+	if db == nil {
+		return nil, fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(ownerUserID).errHandle())
 	}
 
 	// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection
 	// （即使本函数不调用 embedding，污染会影响后续 AddDocumentToKB 等写操作）。
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(info))
+	coll := db.GetCollection(kbCollectionNameForUser(ownerUserID, kbName), getKBEmbedFuncFor(info))
 	if coll == nil {
 		return nil, fmt.Errorf("获取 collection 失败: %q", kbName)
 	}
@@ -974,10 +1154,10 @@ func ListDocumentsInKB(kbName string) ([]KnowledgeBaseDocument, error) {
 	ctx := context.Background()
 
 	// 复制索引快照（避免在读取过程中被并发修改）
-	kbMetaMu.RLock()
+	st.mu.RLock()
 	indexes := make([]KBDocumentIndex, len(info.Documents))
 	copy(indexes, info.Documents)
-	kbMetaMu.RUnlock()
+	st.mu.RUnlock()
 
 	result := make([]KnowledgeBaseDocument, 0, len(indexes))
 	for _, idx := range indexes {
@@ -1016,6 +1196,10 @@ type KBDocumentsPage struct {
 //   - page: 页码，从 1 开始（<1 自动修正为 1）
 //   - pageSize: 每页条数（<1 自动修正为 20，>100 截断为 100）
 func ListDocumentsInKBPaged(kbName string, page, pageSize int) (*KBDocumentsPage, error) {
+	return ListDocumentsInKBPagedByUserID(0, kbName, page, pageSize)
+}
+
+func ListDocumentsInKBPagedByUserID(userID uint, kbName string, page, pageSize int) (*KBDocumentsPage, error) {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
@@ -1030,22 +1214,24 @@ func ListDocumentsInKBPaged(kbName string, page, pageSize int) (*KBDocumentsPage
 		pageSize = 100
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return nil, fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
-	}
-
-	kbMetaMu.RLock()
-	info, exists := kbMetaInMemory[kbName]
-	if !exists || info == nil {
-		kbMetaMu.RUnlock()
+	// ⚠️ 口径统一：私有优先 → 共享回落（共享 KB 对所有用户可读）
+	ref, ok := resolveKBShardFor(userID, kbName)
+	if !ok {
 		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
 	}
+	ownerUserID := ref.OwnerUserID
+	st := ref.Store
+	info := ref.Info
+	db := getKBDBForUserID(ownerUserID)
+	if db == nil {
+		return nil, fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(ownerUserID).errHandle())
+	}
 	// 复制索引快照（避免在读取过程中被并发修改）
+	// ⚠️ 必须持读锁：info.Documents 会被并发入库路径追加
+	st.mu.RLock()
 	indexes := make([]KBDocumentIndex, len(info.Documents))
 	copy(indexes, info.Documents)
-	kbMetaMu.RUnlock()
+	st.mu.RUnlock()
 
 	total := len(indexes)
 	// 计算分页边界
@@ -1060,7 +1246,7 @@ func ListDocumentsInKBPaged(kbName string, page, pageSize int) (*KBDocumentsPage
 	pageItems := indexes[start:end]
 
 	// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(info))
+	coll := db.GetCollection(kbCollectionNameForUser(ownerUserID, kbName), getKBEmbedFuncFor(info))
 	if coll == nil {
 		return nil, fmt.Errorf("获取 collection 失败: %q", kbName)
 	}
@@ -1095,27 +1281,37 @@ func ListDocumentsInKBPaged(kbName string, page, pageSize int) (*KBDocumentsPage
 // 注意：chromem-go 的 Delete 需要 where/whereDocument/ids 中至少一个，
 // 这里用 ids 精确删除单个文档。同时同步更新 KB 元信息中的文档索引。
 func DeleteDocumentFromKB(kbName, docID string) error {
+	return DeleteDocumentFromKBByUserID(0, kbName, docID)
+}
+
+func DeleteDocumentFromKBByUserID(userID uint, kbName, docID string) error {
 	kbName = strings.TrimSpace(kbName)
 	docID = strings.TrimSpace(docID)
 	if kbName == "" || docID == "" {
 		return fmt.Errorf("知识库名称与文档 ID 均不能为空")
 	}
 
-	initKBMeta()
-	db := getKBDB()
-	if db == nil {
-		return fmt.Errorf("向量库未初始化: %v", longTermMemoryErr)
+	// ⚠️ 共享 KB 写保护（fail-closed）：系统内置共享 KB 对所有用户只读
+	if ref, ok := resolveKBShardFor(userID, kbName); ok && ref.OwnerUserID != userID {
+		return fmt.Errorf("知识库 %q 是系统内置共享知识库（只读），不可删除文档", kbName)
 	}
 
-	kbMetaMu.RLock()
-	info, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
+	st := kbStoreForUserID(userID)
+	st.init(userID)
+	db := getKBDBForUserID(userID)
+	if db == nil {
+		return fmt.Errorf("向量库未初始化: %v", vectorStoreForUserID(userID).errHandle())
+	}
+
+	st.mu.RLock()
+	info, exists := st.inMemory[kbName]
+	st.mu.RUnlock()
 	if !exists {
 		return fmt.Errorf("知识库 %q 不存在", kbName)
 	}
 
 	// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection。
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(info))
+	coll := db.GetCollection(kbCollectionNameForUser(userID, kbName), getKBEmbedFuncFor(info))
 	if coll == nil {
 		return fmt.Errorf("获取 collection 失败: %q", kbName)
 	}
@@ -1126,8 +1322,8 @@ func DeleteDocumentFromKB(kbName, docID string) error {
 	}
 
 	// 同步更新元信息文档索引
-	kbMetaMu.Lock()
-	if info, ok := kbMetaInMemory[kbName]; ok {
+	st.mu.Lock()
+	if info, ok := st.inMemory[kbName]; ok {
 		filtered := make([]KBDocumentIndex, 0, len(info.Documents))
 		for _, d := range info.Documents {
 			if d.DocID != docID {
@@ -1138,10 +1334,10 @@ func DeleteDocumentFromKB(kbName, docID string) error {
 		info.UpdatedAt = time.Now()
 		info.DocumentCount = coll.Count()
 	}
-	if err := persistKBMeta(); err != nil {
-		logger.SugaredLogger.Warnf("DeleteDocumentFromKB: 持久化元信息失败: %v", err)
+	if err := st.persist(); err != nil {
+		logger.SugaredLogger.Warnf("DeleteDocumentFromKBByUserID: 持久化元信息失败: %v", err)
 	}
-	kbMetaMu.Unlock()
+	st.mu.Unlock()
 
 	logger.SugaredLogger.Infof("知识库文档已删除: kb=%q docID=%q", kbName, docID)
 	return nil

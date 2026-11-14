@@ -2139,60 +2139,14 @@ func GetFuturesPositionTrend(c *gin.Context) {
 }
 
 // ========== 知识库 Handler ==========
-// 注: 知识库功能依赖 chromem-go 向量数据库，Web端暂提供 stub 实现
+// 028 批次：知识库与知识图谱的 Web 端实现已迁移到 knowledge_base_handler.go。
+// 原此处 19 个「Web端暂未启用」占位实现已删除（chromem-go v0.7.0 早已在 go.mod 中，
+// 「暂未启用」是未接线而非技术阻碍；前端 knowledge-base-manager.vue 有完整消费方）。
 
-func ListKnowledgeBases(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []interface{}{}})
-}
-
-func CreateKnowledgeBase(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
-}
-
-func DeleteKnowledgeBase(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
-}
-
-func GetKnowledgeBaseInfo(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
-}
-
-func AddKBDocument(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
-}
-
-func SearchKnowledgeBaseHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []interface{}{}})
-}
-
-func ListKBDocuments(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []interface{}{}, "total": 0})
-}
-
-func DeleteKBDocument(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
-}
-
-func GetKBVectorizingStatus(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": nil})
-}
-
-func GetAllKBVectorizingStatuses(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []interface{}{}})
-}
-
-func SearchAllKnowledge(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []interface{}{}})
-}
-
-// ========== 知识库/长期记忆补充 Stub ==========
-// 与上方知识库 stub 同一设计：Web 端未启用 chromem-go 向量库，
-// 补齐路由避免前端 404，返回形状与前端消费方式对齐。
-
-// ListKBDocumentsPagedHandler 文档分页列表（前端读 res.items / res.total）
-func ListKBDocumentsPagedHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"items": []interface{}{}, "total": 0})
-}
+// ========== 长期记忆补充 Stub ==========
+// 028 批次：知识库部分已真实化（见 knowledge_base_handler.go）。
+// 长期记忆（qa_history）本批**只做存储隔离**（向量库按 userID 分片），
+// 业务语义（记忆跨会话继承规则）不变，故此处仍返回 stub 形状。
 
 // GetLongTermMemoryAiConfigIdHandler 返回 0（自动模式默认值，前端读裸数值）
 func GetLongTermMemoryAiConfigIdHandler(c *gin.Context) {

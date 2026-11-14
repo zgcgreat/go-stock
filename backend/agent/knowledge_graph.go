@@ -138,26 +138,34 @@ const kbGraphSystemPrompt = `你是一个专业的信息抽取助手。请从给
 //
 // 立即返回 nil 表示已开始后台构建；前端通过 GetKBGraphBuildStatus 轮询进度。
 func BuildKBGraph(kbName string, aiConfigID uint) error {
+	return BuildKBGraphByUserID(0, kbName, aiConfigID)
+}
+
+// BuildKBGraphByUserID 在指定用户的分片内构建知识图谱
+//
+// 028 批次隔离口径：图谱文件落在 userID 自己的分片目录；构建状态 map 的 key
+// 带 userID 前缀，避免不同用户同名 KB 的构建状态互相覆盖。
+func BuildKBGraphByUserID(userID uint, kbName string, aiConfigID uint) error {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return fmt.Errorf("知识库名称不能为空")
 	}
 
-	initKBMeta()
-	kbMetaMu.RLock()
-	_, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
-	if !exists {
+	// ⚠️ 归属校验：KB 必须对该用户可见（私有在自己分片，共享在系统分片）
+	if !kbExistsForUser(userID, kbName) {
 		return fmt.Errorf("知识库 %q 不存在", kbName)
 	}
+	// 共享 KB 的图谱也共享 → 落到 userID=0 分片
+	ownerUserID := kbOwnerUserID(userID, kbName)
 
 	// 并发控制：同一 KB 不能重复构建
+	statusKey := kbGraphStatusKey(ownerUserID, kbName)
 	kbGraphBuildMu.Lock()
-	if st, ok := kbGraphBuildStatuses[kbName]; ok && st.IsBuilding {
+	if st, ok := kbGraphBuildStatuses[statusKey]; ok && st.IsBuilding {
 		kbGraphBuildMu.Unlock()
 		return fmt.Errorf("知识库 %q 的图谱正在构建中", kbName)
 	}
-	kbGraphBuildStatuses[kbName] = &KBGraphBuildStatus{
+	kbGraphBuildStatuses[statusKey] = &KBGraphBuildStatus{
 		IsBuilding: true,
 		StartedAt:  time.Now(),
 	}
@@ -167,21 +175,33 @@ func BuildKBGraph(kbName string, aiConfigID uint) error {
 		defer func() {
 			if r := recover(); r != nil {
 				logger.SugaredLogger.Errorf("BuildKBGraph panic: kb=%q err=%v", kbName, r)
-				finishKBGraphBuild(kbName, 0, 0, fmt.Sprintf("内部错误: %v", r))
+				finishKBGraphBuild(statusKey, 0, 0, fmt.Sprintf("内部错误: %v", r))
 			}
 		}()
-		buildKBGraphSync(kbName, aiConfigID)
+		buildKBGraphSync(ownerUserID, kbName, aiConfigID)
 	}()
 	return nil
 }
 
 // GetKBGraph 读取指定 KB 的知识图谱数据
 func GetKBGraph(kbName string) (*KBGraph, error) {
+	return GetKBGraphByUserID(0, kbName)
+}
+
+// GetKBGraphByUserID 读取指定用户可见的 KB 的知识图谱数据
+//
+// 028 批次隔离口径：共享 KB 的图谱在 userID=0 分片；私有 KB 在自己分片。
+func GetKBGraphByUserID(userID uint, kbName string) (*KBGraph, error) {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return nil, fmt.Errorf("知识库名称不能为空")
 	}
-	path := kbGraphFilePath(kbName)
+	// ⚠️ 归属校验：不可见则视为无图谱（不泄露存在性）
+	if !kbExistsForUser(userID, kbName) {
+		return nil, fmt.Errorf("知识库 %q 不存在", kbName)
+	}
+	ownerUserID := kbOwnerUserID(userID, kbName)
+	path := kbGraphFilePath(ownerUserID, kbName)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -198,9 +218,23 @@ func GetKBGraph(kbName string) (*KBGraph, error) {
 
 // GetKBGraphBuildStatus 查询指定 KB 的图谱构建状态
 func GetKBGraphBuildStatus(kbName string) *KBGraphBuildStatus {
+	return GetKBGraphBuildStatusByUserID(0, kbName)
+}
+
+// GetKBGraphBuildStatusByUserID 查询指定用户可见的 KB 的图谱构建状态
+func GetKBGraphBuildStatusByUserID(userID uint, kbName string) *KBGraphBuildStatus {
+	kbName = strings.TrimSpace(kbName)
+	if kbName == "" {
+		return nil
+	}
+	if !kbExistsForUser(userID, kbName) {
+		return nil
+	}
+	ownerUserID := kbOwnerUserID(userID, kbName)
+	statusKey := kbGraphStatusKey(ownerUserID, kbName)
 	kbGraphBuildMu.RLock()
 	defer kbGraphBuildMu.RUnlock()
-	if st, ok := kbGraphBuildStatuses[kbName]; ok {
+	if st, ok := kbGraphBuildStatuses[statusKey]; ok {
 		cp := *st
 		return &cp
 	}
@@ -209,29 +243,50 @@ func GetKBGraphBuildStatus(kbName string) *KBGraphBuildStatus {
 
 // DeleteKBGraph 删除指定 KB 的知识图谱
 func DeleteKBGraph(kbName string) error {
+	return DeleteKBGraphByUserID(0, kbName)
+}
+
+// DeleteKBGraphByUserID 删除指定用户可见的 KB 的知识图谱
+//
+// 028 批次隔离口径：共享 KB 的图谱在 userID=0 分片（任何用户都可删除其图谱，
+// 因为图谱只是 KB 内容的派生视图，删图谱不删 KB 本体）；私有 KB 只删自己分片的。
+func DeleteKBGraphByUserID(userID uint, kbName string) error {
 	kbName = strings.TrimSpace(kbName)
 	if kbName == "" {
 		return fmt.Errorf("知识库名称不能为空")
 	}
-	path := kbGraphFilePath(kbName)
+	if !kbExistsForUser(userID, kbName) {
+		return fmt.Errorf("知识库 %q 不存在", kbName)
+	}
+	ownerUserID := kbOwnerUserID(userID, kbName)
+	path := kbGraphFilePath(ownerUserID, kbName)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("删除图谱文件失败: %w", err)
 	}
 	// 清除构建状态
+	statusKey := kbGraphStatusKey(ownerUserID, kbName)
 	kbGraphBuildMu.Lock()
-	delete(kbGraphBuildStatuses, kbName)
+	delete(kbGraphBuildStatuses, statusKey)
 	kbGraphBuildMu.Unlock()
-	logger.SugaredLogger.Infof("知识图谱已删除: kb=%q", kbName)
+	logger.SugaredLogger.Infof("知识图谱已删除: kb=%q user=%d", kbName, userID)
 	return nil
 }
 
 // ============ 内部实现 ============
 
-// kbGraphFilePath 图谱文件路径
-func kbGraphFilePath(kbName string) string {
-	rootDir := deepAgentRootDir()
-	return filepath.Join(rootDir, memoryDirName, vectorStoreDirName,
+// kbGraphFilePath 图谱文件路径（按用户分片）
+//
+// 028 批次隔离口径：
+//   · userID=0 → <RootDir>/memory/vector_store/（桌面端 / 共享型，与改造前一致）
+//   · userID>0 → <RootDir>/users/<uid>/memory/vector_store/（私有隔离）
+func kbGraphFilePath(userID uint, kbName string) string {
+	return filepath.Join(kbVectorStoreDirForUserID(userID),
 		kbGraphFilePrefix+kbName+kbGraphFileSuffix)
+}
+
+// kbGraphStatusKey 生成图谱构建状态的 map key（带 userID 前缀，避免跨用户撞名）
+func kbGraphStatusKey(userID uint, kbName string) string {
+	return fmt.Sprintf("u%d:%s", userID, kbName)
 }
 
 // setKBGraphProgress 更新构建进度
@@ -264,10 +319,13 @@ func finishKBGraphBuild(kbName string, nodeCount, edgeCount int, errMsg string) 
 }
 
 // buildKBGraphSync 同步构建知识图谱（在 goroutine 内执行）
-func buildKBGraphSync(kbName string, aiConfigID uint) {
-	db := getKBDB()
+//
+// 028 批次：userID 决定数据分片（向量库 + 图谱文件 + 构建状态）。
+func buildKBGraphSync(userID uint, kbName string, aiConfigID uint) {
+	statusKey := kbGraphStatusKey(userID, kbName)
+	db := getKBDBForUserID(userID)
 	if db == nil {
-		finishKBGraphBuild(kbName, 0, 0, fmt.Sprintf("向量库未初始化: %v", longTermMemoryErr))
+		finishKBGraphBuild(statusKey, 0, 0, fmt.Sprintf("向量库未初始化: %v", vectorStoreForUserID(userID).errHandle()))
 		return
 	}
 
@@ -278,39 +336,41 @@ func buildKBGraphSync(kbName string, aiConfigID uint) {
 		effectiveID = resolveChatAIConfigID()
 	}
 	if effectiveID == 0 {
-		finishKBGraphBuild(kbName, 0, 0, "未找到可用的对话 AI 服务（需 ModelType=chat 且 ApiKey+BaseUrl 非空）")
+		finishKBGraphBuild(statusKey, 0, 0, "未找到可用的对话 AI 服务（需 ModelType=chat 且 ApiKey+BaseUrl 非空）")
 		return
 	}
 
-	// 获取 KB 元信息与文档索引
-	kbMetaMu.RLock()
-	info, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
+	// 获取 KB 元信息与文档索引（028：按 userID 分片读取）
+	st := kbStoreForUserID(userID)
+	st.init(userID)
+	st.mu.RLock()
+	info, exists := st.inMemory[kbName]
+	st.mu.RUnlock()
 	if !exists || info == nil {
-		finishKBGraphBuild(kbName, 0, 0, fmt.Sprintf("知识库 %q 不存在", kbName))
+		finishKBGraphBuild(statusKey, 0, 0, fmt.Sprintf("知识库 %q 不存在", kbName))
 		return
 	}
 
 	// ⚠️ 传入正确 embedFunc 而非 nil，避免 chromem-go 用 OpenAI 默认函数污染 collection
 	// （本函数虽不调用 embedding，但污染会影响后续 AddDocumentToKB 等写操作）。
-	coll := db.GetCollection(kbCollectionName(kbName), getKBEmbedFuncFor(info))
+	coll := db.GetCollection(kbCollectionNameForUser(userID, kbName), getKBEmbedFuncFor(info))
 	if coll == nil {
-		finishKBGraphBuild(kbName, 0, 0, fmt.Sprintf("获取 collection 失败: %q", kbName))
+		finishKBGraphBuild(statusKey, 0, 0, fmt.Sprintf("获取 collection 失败: %q", kbName))
 		return
 	}
 
 	// 复制文档索引快照
-	kbMetaMu.RLock()
+	st.mu.RLock()
 	indexes := make([]KBDocumentIndex, len(info.Documents))
 	copy(indexes, info.Documents)
-	kbMetaMu.RUnlock()
+	st.mu.RUnlock()
 
 	total := len(indexes)
 	if total == 0 {
-		finishKBGraphBuild(kbName, 0, 0, "")
+		finishKBGraphBuild(statusKey, 0, 0, "")
 		return
 	}
-	setKBGraphProgress(kbName, 0, total, 0, 0)
+	setKBGraphProgress(statusKey, 0, total, 0, 0)
 
 	// 聚合容器
 	nodeMap := make(map[string]*KBGraphNode) // key=归一化实体名
@@ -322,7 +382,7 @@ func buildKBGraphSync(kbName string, aiConfigID uint) {
 		doc, err := coll.GetByID(ctx, idx.DocID)
 		if err != nil || doc.Content == "" {
 			logger.SugaredLogger.Warnf("buildKBGraphSync: 读取文档失败 kb=%q docID=%q err=%v", kbName, idx.DocID, err)
-			setKBGraphProgress(kbName, i+1, total, len(nodeMap), len(edgeMap))
+			setKBGraphProgress(statusKey, i+1, total, len(nodeMap), len(edgeMap))
 			continue
 		}
 
@@ -336,13 +396,13 @@ func buildKBGraphSync(kbName string, aiConfigID uint) {
 		result, err := extractEntitiesWithLLM(effectiveID, text)
 		if err != nil {
 			logger.SugaredLogger.Warnf("buildKBGraphSync: LLM 抽取失败 kb=%q doc#%d err=%v", kbName, i+1, err)
-			setKBGraphProgress(kbName, i+1, total, len(nodeMap), len(edgeMap))
+			setKBGraphProgress(statusKey, i+1, total, len(nodeMap), len(edgeMap))
 			continue
 		}
 
 		// 聚合到图谱
 		mergeExtraction(nodeMap, edgeMap, result)
-		setKBGraphProgress(kbName, i+1, total, len(nodeMap), len(edgeMap))
+		setKBGraphProgress(statusKey, i+1, total, len(nodeMap), len(edgeMap))
 	}
 
 	// 截断到上限节点数
@@ -356,14 +416,14 @@ func buildKBGraphSync(kbName string, aiConfigID uint) {
 		BuiltAt:  time.Now(),
 		DocCount: total,
 	}
-	if err := persistKBGraph(graph); err != nil {
-		finishKBGraphBuild(kbName, len(nodes), len(edges), err.Error())
+	if err := persistKBGraph(userID, graph); err != nil {
+		finishKBGraphBuild(statusKey, len(nodes), len(edges), err.Error())
 		return
 	}
 
-	finishKBGraphBuild(kbName, len(nodes), len(edges), "")
-	logger.SugaredLogger.Infof("知识图谱构建完成: kb=%q nodes=%d edges=%d docs=%d",
-		kbName, len(nodes), len(edges), total)
+	finishKBGraphBuild(statusKey, len(nodes), len(edges), "")
+	logger.SugaredLogger.Infof("知识图谱构建完成: kb=%q user=%d nodes=%d edges=%d docs=%d",
+		kbName, userID, len(nodes), len(edges), total)
 }
 
 // resolveChatAIConfigID 查找首个可用的 chat 类型 AIConfig。
@@ -571,8 +631,10 @@ func truncateGraph(nodeMap map[string]*KBGraphNode, edgeMap map[string]*KBGraphE
 }
 
 // persistKBGraph 持久化图谱到 JSON 文件（原子写入）
-func persistKBGraph(g *KBGraph) error {
-	path := kbGraphFilePath(g.KBName)
+//
+// 028 批次：写入指定用户分片目录。
+func persistKBGraph(userID uint, g *KBGraph) error {
+	path := kbGraphFilePath(userID, g.KBName)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("创建图谱目录失败: %w", err)
 	}

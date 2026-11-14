@@ -1180,50 +1180,90 @@ export function AbortChatWithAgent() {
 }
 
 // ========== 知识库 (knowledge-base-manager.vue) ==========
+// 028 批次：Web 端知识库 / 知识图谱**真实接线**（此前全部是「暂未启用」占位）。
+//
+// 响应约定：后端统一 {code:0, message:"success", data:...}。
+// kbData() 负责解包，并把业务错误(code!=0)转成异常 —— 否则组件 catch 里只有
+// "失败: undefined"，用户看不到真正原因（028 实测发现的接线断点之一）。
+function kbData(body) {
+  if (body && typeof body === 'object' && 'code' in body) {
+    if (body.code !== 0) {
+      throw new Error(body.message || '知识库操作失败');
+    }
+    return body.data;
+  }
+  return body;
+}
 
 export function ListKnowledgeBases() {
   if (isWailsMode()) return window.go.main.App.ListKnowledgeBases();
-  return apiService.client.get('/knowledge-base/list', { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/knowledge-base/list', { headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || []);
 }
 
-export function CreateKnowledgeBase(name, desc) {
+// ⚠️ 桌面端分支保持原样（只传 name/description）：
+// 028 实测发现桌面端 `App.CreateKnowledgeBase` 虽接受 aiConfigID/embeddingModel，
+// 但 bridge 历史上只转发前两个 → 桌面端建库时**丢弃用户选择的向量服务**。
+// 这是桌面侧缺陷，本批遵守「桌面端不改动」铁律**不修复**，留待桌面端专项批次处理。
+export function CreateKnowledgeBase(name, desc, aiConfigID, embeddingModel) {
   if (isWailsMode()) return window.go.main.App.CreateKnowledgeBase(name, desc);
-  return apiService.client.post('/knowledge-base/create', { name, description: desc }, { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.post('/knowledge-base/create',
+    { name, description: desc, aiConfigId: aiConfigID, embeddingModel },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
 export function DeleteKnowledgeBase(name) {
   if (isWailsMode()) return window.go.main.App.DeleteKnowledgeBase(name);
-  return apiService.client.post('/knowledge-base/delete', { name }, { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.post('/knowledge-base/delete', { name }, { headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
+// 批量导入文件（桌面端 = 本地路径数组）
+// ⚠️ Web 端暂不支持：原生文件选择器（PickKBFilePaths）在浏览器不可用，
+// 需要 multipart 上传端点；本批未实现，已在 028 归档中登记为遗留项。
 export function UploadKBFiles(name, files) {
   if (isWailsMode()) return window.go.main.App.UploadKBFiles(name, files);
-  return Promise.resolve({ code: 1, message: 'Web端暂不支持文件上传' });
+  return Promise.resolve({ code: 1, message: 'Web端暂不支持文件批量导入，请使用「手动录入」添加文本' });
 }
 
-export function AddKBDocument(name, text, metadata) {
-  if (isWailsMode()) return window.go.main.App.AddKBDocument(name, text, metadata);
-  return apiService.client.post('/knowledge-base/add-doc', { name, text, metadata }, { headers: getAuthHeaders() }).then(r => r.data);
+export function AddKBDocument(name, text, source) {
+  if (isWailsMode()) return window.go.main.App.AddKBDocument(name, text, source);
+  return apiService.client.post('/knowledge-base/add-doc',
+    { kbName: name, content: text, source },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || []);
 }
 
 export function SearchKnowledgeBase(name, query, topK) {
   if (isWailsMode()) return window.go.main.App.SearchKnowledgeBase(name, query, topK);
-  return apiService.client.post('/knowledge-base/search', { name, query, topK }, { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.post('/knowledge-base/search',
+    { kbName: name, query, topK },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || []);
 }
 
 export function ListKBDocuments(name, page, pageSize) {
-  if (isWailsMode()) return window.go.main.App.ListKBDocuments(name, page, pageSize);
-  return apiService.client.get('/knowledge-base/documents', { params: { name, page: page || 1, pageSize: pageSize || 20 }, headers: getAuthHeaders() }).then(r => r.data);
+  if (isWailsMode()) return window.go.main.App.ListKBDocuments(name);
+  return apiService.client.get('/knowledge-base/documents',
+    { params: { name, page: page || 1, pageSize: pageSize || 20 }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || []);
 }
 
+// 返回 {items, total}
 export function ListKBDocumentsPaged(name, page, pageSize) {
   if (isWailsMode()) return window.go.main.App.ListKBDocumentsPaged(name, page, pageSize);
-  return apiService.client.get('/knowledge-base/documents-paged', { params: { name, page: page || 1, pageSize: pageSize || 20 }, headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/knowledge-base/documents-paged',
+    { params: { name, page: page || 1, pageSize: pageSize || 20 }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || { items: [], total: 0 });
 }
 
 export function DeleteKBDocument(name, docId) {
   if (isWailsMode()) return window.go.main.App.DeleteKBDocument(name, docId);
-  return apiService.client.post('/knowledge-base/delete-doc', { name, docId }, { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.post('/knowledge-base/delete-doc',
+    { kbName: name, docId },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
 export function PickKBFilePaths() {
@@ -1231,9 +1271,26 @@ export function PickKBFilePaths() {
   return Promise.resolve({ code: 1, message: 'Web端暂不支持文件选择' });
 }
 
+// 列出可用 AI 服务（供 KB 选择向量模型）
+//
+// ⚠️ 形状归一：桌面端返回 agent.KBAIServiceOption（{id,name,modelName,modelType}），
+// Web 端 /ai/configs 返回 data.AIConfig 的 JSON（ID 字段无 json tag → 键名是 "ID"）。
+// 组件两侧都按 svc.id / svc.modelType 取值 → 这里统一归一成同一形状。
 export function ListAIServicesForKB() {
   if (isWailsMode()) return window.go.main.App.ListAIServicesForKB();
-  return apiService.client.get('/ai/configs', { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/ai/configs', { headers: getAuthHeaders() })
+    .then(r => {
+      const body = r && r.data !== undefined ? r.data : r;
+      const list = Array.isArray(body) ? body : (body && Array.isArray(body.data) ? body.data : []);
+      return list.map(cfg => ({
+        id: cfg.id ?? cfg.ID ?? 0,
+        name: cfg.name || '',
+        baseUrl: cfg.baseUrl || '',
+        modelName: cfg.modelName || '',
+        modelType: cfg.modelType || 'chat',
+        embeddingModel: cfg.embeddingModel || ''
+      }));
+    });
 }
 
 export function GetLongTermMemoryAiConfigId() {
@@ -1248,17 +1305,20 @@ export function SetLongTermMemoryAiConfigId(id) {
 
 export function GetAllKBVectorizingStatuses() {
   if (isWailsMode()) return window.go.main.App.GetAllKBVectorizingStatuses();
-  return apiService.client.get('/knowledge-base/vectorizing-statuses', { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/knowledge-base/vectorizing-statuses', { headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || {});
 }
 
 export function GetKBVectorizingStatus(name) {
   if (isWailsMode()) return window.go.main.App.GetKBVectorizingStatus(name);
-  return apiService.client.get('/knowledge-base/vectorizing-status', { params: { name }, headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/knowledge-base/vectorizing-status', { params: { name }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
 export function GetKnowledgeBase(name) {
   if (isWailsMode()) return window.go.main.App.GetKnowledgeBase(name);
-  return apiService.client.get('/knowledge-base/info', { params: { name }, headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.get('/knowledge-base/info', { params: { name }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
 export function GetLongTermMemoryInfo() {
@@ -1273,12 +1333,48 @@ export function SearchLongTermMemory(query, topK) {
 
 export function SearchAllKnowledge(query, topK) {
   if (isWailsMode()) return window.go.main.App.SearchAllKnowledge(query, topK);
-  return apiService.client.post('/knowledge-base/search-all', { query, topK }, { headers: getAuthHeaders() }).then(r => r.data);
+  return apiService.client.post('/knowledge-base/search-all', { query, topK }, { headers: getAuthHeaders() })
+    .then(r => kbData(r.data) || []);
 }
 
 export function ChatWithAgentKBQA(message, kbName) {
   if (isWailsMode()) return window.go.main.App.ChatWithAgentKBQA(message, kbName);
   return apiService.client.post('/knowledge-base/chat-qa', { message, kbName }, { headers: getAuthHeaders() }).then(r => r.data);
+}
+
+// ========== 知识图谱 (028 批次新增接线) ==========
+// 013 批次欠账的 4 项：此前 Web 端 handler / 路由 / bridge / UI 四层全缺。
+
+export function BuildKBGraph(kbName, aiConfigId) {
+  if (isWailsMode()) return window.go.main.App.BuildKBGraph(kbName, aiConfigId);
+  return apiService.client.post('/knowledge-base/graph/build',
+    { kbName, aiConfigId },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
+}
+
+// 返回 {kbName, nodes[], edges[], builtAt, docCount}；未构建时为 null
+export function GetKBGraph(kbName) {
+  if (isWailsMode()) return window.go.main.App.GetKBGraph(kbName);
+  return apiService.client.get('/knowledge-base/graph',
+    { params: { name: kbName }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
+}
+
+// 返回 {isBuilding, totalDocs, processedDocs, nodeCount, edgeCount, error}
+export function GetKBGraphBuildStatus(kbName) {
+  if (isWailsMode()) return window.go.main.App.GetKBGraphBuildStatus(kbName);
+  return apiService.client.get('/knowledge-base/graph/status',
+    { params: { name: kbName }, headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
+}
+
+export function DeleteKBGraph(kbName) {
+  if (isWailsMode()) return window.go.main.App.DeleteKBGraph(kbName);
+  return apiService.client.post('/knowledge-base/graph/delete',
+    { kbName },
+    { headers: getAuthHeaders() })
+    .then(r => kbData(r.data));
 }
 
 // ========== 用户画像 (user-profile.vue) ==========
@@ -2699,6 +2795,23 @@ export function BrowserOpenURL(url) {
   window.open(url, '_blank');
 }
 
+// ────────────────────────────────────────────────────────────────────
+// 028 批次定性：以下 5 个函数是**桌面专用**的股票基础信息管理操作，
+// Web 端**不接**（且前端零消费方 —— `grep frontend/src/` 除本文件外无任何调用）。
+//
+//   AddAllStockInfo / BatchDeleteAllStockInfo / CheckStockBaseInfo
+//   DeleteAllStockInfo / DeleteStockChangeHistory
+//
+// 理由：
+//   · 桌面语义 = 拉全量 stock_basic.json + TDX 增量校准 + 清理历史；
+//     Web 端无对应 UI 入口，接了也没有用户价值。
+//   · `stock_basic` 是**共享型**数据（无 user_id，股票基础信息天然全局），
+//     不存在「按用户隔离」语义，接线也不会带来隔离收益。
+//
+// Web 分支保留为**显式占位**（返回 falsy / "Web mode not supported"），
+// 而不是删除导出 —— 删除会一并削掉桌面端经 bridge 的调用路径，
+// 与「桌面端不改动」铁律冲突。审计口径：**已定性为桌面专用，不接**。
+// ────────────────────────────────────────────────────────────────────
 export function AddAllStockInfo(arg1) {
   if (isWailsMode()) return window.go.main.App.AddAllStockInfo(arg1);
   return Promise.resolve(false);

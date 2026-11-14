@@ -350,9 +350,9 @@ func AutoMigrate() {
 	//（实测 cron_tasks.id=1 引用 aiConfigId=173，该配置已不存在 → 任务每次触发必然失败）。
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
 	if fixed, err := data.MigrateCronTaskDanglingAIConfigRefs(); err != nil {
-		logger.SugaredLogger.Errorf("定时任务悬空 AI 配置引用归一失败: %v", err)
+		log.SugaredLogger.Errorf("定时任务悬空 AI 配置引用归一失败: %v", err)
 	} else if fixed > 0 {
-		logger.SugaredLogger.Infof("定时任务悬空 AI 配置引用归一：修复 %d 条", fixed)
+		log.SugaredLogger.Infof("定时任务悬空 AI 配置引用归一：修复 %d 条", fixed)
 	}
 
 	// updateMultipleModel() —— 保持注释（026 批次 F5）。

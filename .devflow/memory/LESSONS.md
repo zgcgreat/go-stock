@@ -414,3 +414,56 @@ L-31 的同批问题：`Delete` 是 `DeletedAt` 的**子串**，
 - 判定「死代码」必须**全仓 grep 该包每个导出符号的调用方** ——
   `backend/services` 整包看似死代码，实际被 4 处真实调用 `GetTradingService`；
   只有 `settings_service.go` / `config_service.go` 零调用。
+
+### L-56 存储型数据隔离：别只分片「落盘的文件」，内存态副产物同样要按 userID 分片
+028 批次（KB 隔离）踩坑：把 KB 的**元信息文件**、**向量库目录**、**图谱文件**都按 `users/<uid>/` 分片了，
+但漏掉了 **`kbVectorizingStatuses`（内存 map）** —— 它的 key 是**裸 KB 名**。
+后果：两个用户各建一个同名 KB（「笔记」），A 的向量化进度会出现在 B 的轮询响应里；
+更糟的是同名 KB 会**互相覆盖**状态条目（谁后写谁赢）。
+**规则**：任何「按用户隔离」改造，必须把该数据域下的**所有状态载体**列一遍 ——
+落盘文件、内存 map、缓存 key、collection 名、临时目录、构建状态。
+判据：**凡是以「用户可见的业务标识」为 key 的内存结构，key 必须带 userID 前缀**。
+（本次图谱状态 `kbGraphStatusKey` 与向量化状态 `kbStatusKey` 都统一成 `u<uid>:<kbName>`，
+对外输出时再剥掉前缀，保持前端契约不变。）
+
+### L-57 「列表可见」≠「内容可读」—— 共享数据的读路径必须逐条走同一份分片解析
+028 踩坑：共享型 KB 在列表接口里对所有用户可见（设计如此），
+但**文档列表 / 检索**只查「请求者自己的分片」→ 用户看到共享 KB 却点进去报「不存在」。
+即：同一份数据存在**两套可见性谓词**（列表一套、读内容另一套）。
+**规则**：可见性判定必须收敛到**唯一函数**（本次是 `resolveKBShardFor(userID, kbName)`：
+私有优先 → 共享回落），**读路径与写路径都调它**；
+写路径再额外校验 `owner == caller`（共享型 → 只读，fail-closed）。
+推论：**「加一个列表接口」时必须同时检查内容读接口**，否则就是半截功能。
+
+### L-58 守卫的全文件子串断言会被「同族函数」逃逸 —— 断言必须落到具体函数体
+028 负向验证实测抓出：守卫 G1.2 写成
+`"func kbMetaPathForUserID" in store and "UserRootDir(userID)" in store`。
+同文件里 `kbVectorStoreDirForUserID` 也调用了 `UserRootDir(userID)` →
+**破坏 `kbMetaPathForUserID` 后守卫仍然判绿**（假 PASS）。
+**规则**：
+- 「某函数必须做 X」这类断言 → 必须**提取该函数体**再判（本次用花括号配平提取 `func_body()`）；
+- 剥注释（L-31）之外，还要**避免同文件同族调用**造成逃逸；
+- 凡是「全文件子串」型断言，都要问一句：**把目标换成同文件里另一个同族函数，还会不会命中？**
+- 负向验证是唯一能暴露这类假 PASS 的手段 —— 正向全绿不代表守卫有效。
+
+### L-59 前端「信封 vs 裸数据」是隐式契约，后端统一信封后 bridge 必须显式解包
+028 踩坑：后端把 KB 接口统一成 `{code,message,data}`，但前端 bridge 沿用旧写法
+`.then(r => r.data)` → 组件拿到的是**信封对象**而不是数组 →
+`list.filter(...)` 直接抛错 / `.map` 静默失效（用户看到空白列表，无任何报错）。
+**规则**：后端响应格式变更时，必须**逐个核对前端消费方拿到的是什么**：
+- 列表类消费方要数组 → bridge 必须解到 `data`；
+- 分页类消费方要 `{items,total}` → `data` 里就放这个对象；
+- 业务错误（`code != 0`）必须**转成异常**，否则组件 `catch` 里只有 `失败: undefined`。
+本批新增统一解包函数 `kbData(body)`，把「解包 + 抛错」收敛到一处。
+
+### L-60 桌面端与 Web 端可能共用同一个前端桥文件 —— 动手前先确认 alias 链
+028 踩坑：`frontend/src/services/wails-bridge.js`（199KB，看起来是主 bridge）与
+`frontend/src/utils/wails-bridge.js`（47 字节）同时存在；后者内容是
+`export * from '../services/wails-bridge.js'`。
+而 `vite.config.js` 的 alias 把 `../../wailsjs/go/main/App` 指向 **`src/utils/`** 那份
+→ 组件 import 的是 utils 版 → utils 版再 re-export services 版 → **最终生效的仍是 services 版**。
+若只看文件名改错文件，等于改了空气。
+**规则**：改前端桥接前，用三条命令确认链路：
+`grep -n "wailsjs" frontend/vite.config.js`（alias 指向谁）→
+`cat` 目标文件（是转发还是实现）→
+`grep -rn "export \*" frontend/src/`（转发链的终点在哪）。

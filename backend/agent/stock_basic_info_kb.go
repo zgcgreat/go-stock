@@ -102,10 +102,12 @@ func MaybeVectorizeStockData(sourceKey, content, dataType string) {
 // 格式如 "aiConfig#1(name=通义千问,type=chat,baseUrl=https://...,model=text-embedding-3-small)"。
 // KB 不存在或配置异常时返回 "<unknown>"。
 func describeKBEmbeddingConfig(kbName string) string {
-	initKBMeta()
-	kbMetaMu.RLock()
-	info, exists := kbMetaInMemory[kbName]
-	kbMetaMu.RUnlock()
+	// 028 批次：系统内置共享 KB 固定在 userID=0 分片
+	st := kbStoreForUserID(0)
+	st.init(0)
+	st.mu.RLock()
+	info, exists := st.inMemory[kbName]
+	st.mu.RUnlock()
 	if !exists || info == nil {
 		return "<kb not found>"
 	}
@@ -170,21 +172,25 @@ func describeKBEmbeddingConfig(kbName string) string {
 // ensureStockBasicInfoKB 确保 A股基础数据知识库存在（存在则跳过，不存在则创建）。
 // 使用自动模式（aiConfigID=0）绑定全局默认 embedding 配置。
 func ensureStockBasicInfoKB() error {
-	initKBMeta()
-	kbMetaMu.RLock()
-	_, exists := kbMetaInMemory[StockBasicInfoKBName]
-	kbMetaMu.RUnlock()
+	// 028 批次：系统内置共享 KB 固定在 userID=0 分片（物理只存一份，所有用户只读引用）
+	st := kbStoreForUserID(0)
+	st.init(0)
+	st.mu.RLock()
+	_, exists := st.inMemory[StockBasicInfoKBName]
+	st.mu.RUnlock()
 	if exists {
 		return nil
 	}
-	_, err := CreateKnowledgeBase(StockBasicInfoKBName,
+	// ⚠️ 用内部创建路径（跳过「用户不得创建系统保留名」的校验）：
+	// 该 KB 由系统维护，物理只存一份，归属 userID=0。
+	_, err := createKnowledgeBaseInternal(0, StockBasicInfoKBName,
 		"A股上市公司基础资料（东方财富F10 RPT_F10_ORG_BASICINFO），调用股票基础资料时自动入库",
 		0, "")
 	if err != nil {
 		// 并发创建时另一个 goroutine 可能已创建成功
-		kbMetaMu.RLock()
-		_, exists2 := kbMetaInMemory[StockBasicInfoKBName]
-		kbMetaMu.RUnlock()
+		st.mu.RLock()
+		_, exists2 := st.inMemory[StockBasicInfoKBName]
+		st.mu.RUnlock()
 		if exists2 {
 			return nil
 		}
@@ -195,10 +201,12 @@ func ensureStockBasicInfoKB() error {
 
 // isSourceInKB 检查指定 source 是否已存在于 KB 的文档索引中（按 Source 字段精确匹配）。
 func isSourceInKB(kbName, source string) bool {
-	initKBMeta()
-	kbMetaMu.RLock()
-	defer kbMetaMu.RUnlock()
-	info, exists := kbMetaInMemory[kbName]
+	// 028 批次：系统内置共享 KB 固定在 userID=0 分片
+	st := kbStoreForUserID(0)
+	st.init(0)
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	info, exists := st.inMemory[kbName]
 	if !exists || info == nil {
 		return false
 	}

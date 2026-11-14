@@ -84,6 +84,107 @@
   />
     </n-tab-pane>
 
+    <!-- 知识图谱（028 批次：013 欠账的图谱 4 项接线） -->
+    <n-tab-pane name="graph" tab="知识图谱">
+      <n-space vertical :size="12">
+        <n-card size="small" :bordered="true">
+          <template #header>
+            <n-space align="center" :size="6">
+              <n-icon :component="ShareSocialOutline" />
+              <span>知识图谱构建</span>
+              <n-text depth="3" style="font-size: 12px">
+                用 LLM 从文档切片中抽取实体与关系，生成可视化图谱
+              </n-text>
+            </n-space>
+          </template>
+
+          <n-space align="center" :size="8" wrap>
+            <n-select
+              v-model:value="graphKBName"
+              :options="graphKBOptions"
+              placeholder="选择知识库"
+              style="width: 280px"
+              filterable
+              @update:value="onGraphKBChange"
+            />
+            <n-select
+              v-model:value="graphAiConfigId"
+              :options="graphAiServiceOptions"
+              placeholder="抽取用对话模型"
+              style="width: 320px"
+              filterable
+            />
+            <n-button
+              type="primary"
+              :loading="graphBuilding"
+              :disabled="!graphKBName"
+              @click="handleBuildGraph"
+            >
+              <template #icon><n-icon :component="ShareSocialOutline" /></template>
+              构建图谱
+            </n-button>
+            <n-button
+              :disabled="!graphKBName || !graphData"
+              @click="handleDeleteGraph"
+            >
+              <template #icon><n-icon :component="TrashOutline" /></template>
+              删除图谱
+            </n-button>
+            <n-button quaternary :loading="graphLoading" @click="loadGraph">
+              <template #icon><n-icon :component="RefreshOutline" /></template>
+              刷新
+            </n-button>
+          </n-space>
+
+          <n-space v-if="graphStatus && graphStatus.isBuilding" vertical :size="4" style="margin-top: 10px">
+            <n-text depth="3" style="font-size: 12px">
+              正在构建：{{ graphStatus.processedDocs || 0 }}/{{ graphStatus.totalDocs || 0 }} 个文档切片
+            </n-text>
+            <n-progress
+              type="line"
+              :percentage="graphProgress"
+              :height="8"
+              :show-indicator="false"
+              :processing="true"
+            />
+          </n-space>
+          <n-alert v-else-if="graphStatus && graphStatus.error" type="error" style="margin-top: 10px">
+            构建失败：{{ graphStatus.error }}
+          </n-alert>
+          <n-space v-else-if="graphData" align="center" :size="8" style="margin-top: 10px">
+            <n-tag size="small" :bordered="false" type="success">
+              节点 {{ (graphData.nodes && graphData.nodes.length) || 0 }}
+            </n-tag>
+            <n-tag size="small" :bordered="false" type="info">
+              关系 {{ (graphData.edges && graphData.edges.length) || 0 }}
+            </n-tag>
+            <n-text depth="3" style="font-size: 12px">
+              构建于 {{ formatTime(graphData.builtAt) }} · 切片 {{ graphData.docCount || 0 }} 个
+            </n-text>
+          </n-space>
+        </n-card>
+
+        <n-card size="small" :bordered="true">
+          <template #header>
+            <n-space align="center" :size="6">
+              <span>图谱预览</span>
+              <n-text depth="3" style="font-size: 12px">可拖拽节点、滚轮缩放、悬停查看关系</n-text>
+            </n-space>
+          </template>
+          <div
+            v-show="graphData && graphData.nodes && graphData.nodes.length"
+            ref="graphChartRef"
+            style="height: 520px; width: 100%"
+          ></div>
+          <n-empty
+            v-if="!graphData || !graphData.nodes || !graphData.nodes.length"
+            description="尚未构建图谱"
+            style="padding: 80px 0"
+          />
+        </n-card>
+      </n-space>
+    </n-tab-pane>
+
     <n-tab-pane name="ltm" tab="长期记忆检索">
       <n-space vertical :size="12">
         <!-- 长期记忆信息卡片 -->
@@ -534,6 +635,11 @@
             </n-descriptions>
           </n-card>
 
+          <!-- 028 批次：共享 KB 只读提示 -->
+          <n-alert v-if="currentKB.isShared" type="warning" :show-icon="true">
+            系统内置共享知识库：所有用户可见（只读），可检索与查看文档，但不能新增/删除文档或删除知识库。
+          </n-alert>
+
           <!-- 检索测试 -->
           <n-card title="检索测试" size="small" :bordered="true">
             <n-space :size="8" style="width: 100%">
@@ -591,8 +697,8 @@
             />
           </n-card>
 
-          <!-- 添加文档 -->
-          <n-card title="添加文档" size="small" :bordered="true">
+          <!-- 添加文档（共享 KB 只读 → 不提供入库入口） -->
+          <n-card v-if="!currentKB.isShared" title="添加文档" size="small" :bordered="true">
             <n-tabs type="line" size="small" animated>
               <n-tab-pane name="file" tab="上传文件（支持多选）">
                 <n-space vertical :size="8" style="width: 100%">
@@ -741,7 +847,7 @@ import {
   NButton, NIcon, NTag, NSpace, NPopconfirm, useMessage, NText, NCard,
   NInput, NAlert, NModal, NForm, NFormItem, NInputNumber, NDataTable,
   NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem, NDivider,
-  NEmpty, NTabs, NTabPane, NSelect, NPagination
+  NEmpty, NTabs, NTabPane, NSelect, NPagination, NProgress, NTooltip
 } from 'naive-ui'
 import {
   SearchOutline, AddOutline, RefreshOutline, TrashOutline,
@@ -764,11 +870,14 @@ import {
   GetAllKBVectorizingStatuses, GetKBVectorizingStatus, GetKnowledgeBase,
   GetLongTermMemoryInfo, SearchLongTermMemory,
   SearchAllKnowledge, ChatWithAgentKBQA, AbortChatWithAgent, GetAiConfigs,
-  GetConfig, ShareText, SaveImage
+  GetConfig, ShareText, SaveImage,
+  // 知识图谱（028 批次新增）
+  BuildKBGraph, GetKBGraph, GetKBGraphBuildStatus, DeleteKBGraph
 } from '../../wailsjs/go/main/App'
 import html2canvas from 'html2canvas'
 import { EventsOn, EventsOff } from '../../wailsjs/runtime'
 import { MdPreview } from 'md-editor-v3'
+import * as echarts from 'echarts'
 import 'md-editor-v3/lib/preview.css'
 
 // md-editor 主题：跟随应用暗色设置（与 skill-manager 一致）
@@ -1162,6 +1271,11 @@ async function loadKBList() {
   try {
     const list = await ListKnowledgeBases()
     kbList.value = list || []
+    // 图谱页默认选中第一个可见知识库
+    if (!graphKBName.value && kbList.value.length > 0) {
+      graphKBName.value = kbList.value[0].name
+      loadGraph()
+    }
   } catch (e) {
     message.error(`加载知识库列表失败: ${e}`)
   } finally {
@@ -1478,13 +1592,242 @@ async function handleAddInline() {
   }
 }
 
+// ============ 知识图谱（028 批次：013 欠账的图谱 4 项接线）============
+const graphKBName = ref(null)
+const graphAiConfigId = ref(0)
+const graphData = ref(null)
+const graphStatus = ref(null)
+const graphBuilding = ref(false)
+const graphLoading = ref(false)
+const graphChartRef = ref(null)
+const graphAiServices = ref([])
+// 深色主题（图谱文字/连线颜色需要跟随，否则暗色下不可读）
+const isDarkTheme = ref(false)
+let graphChart = null
+let graphPollTimer = null
+
+const graphKBOptions = computed(() => kbList.value.map(kb => ({
+  label: kb.name + (kb.isShared ? '（共享·只读）' : ''),
+  value: kb.name
+})))
+
+const graphAiServiceOptions = computed(() => {
+  const opts = [{ label: '自动（取首个对话模型）', value: 0 }]
+  for (const svc of graphAiServices.value.filter(s => s.modelType === 'chat')) {
+    opts.push({ label: `${svc.name}  [${svc.modelName}]`, value: svc.id })
+  }
+  return opts
+})
+
+const graphProgress = computed(() => {
+  const s = graphStatus.value
+  if (!s || !s.totalDocs) return 0
+  return Math.min(100, Math.round(((s.processedDocs || 0) / s.totalDocs) * 100))
+})
+
+async function loadGraphAiServices() {
+  try {
+    const list = await ListAIServicesForKB()
+    graphAiServices.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    graphAiServices.value = []
+  }
+}
+
+async function loadGraph() {
+  if (!graphKBName.value) {
+    graphData.value = null
+    graphStatus.value = null
+    renderGraphChart()
+    return
+  }
+  graphLoading.value = true
+  try {
+    const [g, st] = await Promise.all([
+      GetKBGraph(graphKBName.value),
+      GetKBGraphBuildStatus(graphKBName.value)
+    ])
+    graphData.value = g || null
+    graphStatus.value = st || null
+    graphBuilding.value = !!(st && st.isBuilding)
+    if (graphBuilding.value) {
+      startGraphPoll()
+    } else {
+      stopGraphPoll()
+    }
+    await nextTick()
+    renderGraphChart()
+  } catch (e) {
+    message.error(`加载图谱失败: ${e}`)
+    graphData.value = null
+  } finally {
+    graphLoading.value = false
+  }
+}
+
+async function onGraphKBChange() {
+  await loadGraph()
+}
+
+async function handleBuildGraph() {
+  if (!graphKBName.value) return
+  graphBuilding.value = true
+  try {
+    await BuildKBGraph(graphKBName.value, graphAiConfigId.value)
+    message.success('图谱构建已启动，可在后台等待完成')
+    startGraphPoll()
+  } catch (e) {
+    message.error(`启动图谱构建失败: ${e}`)
+    graphBuilding.value = false
+  }
+}
+
+async function handleDeleteGraph() {
+  if (!graphKBName.value) return
+  try {
+    await DeleteKBGraph(graphKBName.value)
+    message.success('图谱已删除')
+    graphData.value = null
+    graphStatus.value = null
+    stopGraphPoll()
+    renderGraphChart()
+  } catch (e) {
+    message.error(`删除图谱失败: ${e}`)
+  }
+}
+
+function startGraphPoll() {
+  stopGraphPoll()
+  graphPollTimer = setInterval(async () => {
+    if (!graphKBName.value) {
+      stopGraphPoll()
+      return
+    }
+    try {
+      const st = await GetKBGraphBuildStatus(graphKBName.value)
+      graphStatus.value = st || null
+      if (!st || !st.isBuilding) {
+        stopGraphPoll()
+        graphBuilding.value = false
+        try {
+          graphData.value = (await GetKBGraph(graphKBName.value)) || null
+        } catch (e) {
+          // 图谱尚未落盘（构建失败）→ 保持 graphData 为空
+        }
+        await nextTick()
+        renderGraphChart()
+        if (graphStatus.value && graphStatus.value.error) {
+          message.error(`图谱构建失败: ${graphStatus.value.error}`)
+        } else {
+          message.success('图谱构建完成')
+        }
+      }
+    } catch (e) {
+      stopGraphPoll()
+      graphBuilding.value = false
+    }
+  }, 2000)
+}
+
+function stopGraphPoll() {
+  if (graphPollTimer) {
+    clearInterval(graphPollTimer)
+    graphPollTimer = null
+  }
+}
+
+function renderGraphChart() {
+  const el = graphChartRef.value
+  if (!el) return
+  // ⚠️ 页签未激活时容器尺寸为 0 → 此时初始化 ECharts 会得到 0 尺寸画布。
+  // 交由 activeTab 的 watch 在激活后重绘。
+  if (!el.clientWidth || !el.clientHeight) return
+  if (!graphChart) {
+    graphChart = echarts.init(el)
+    window.addEventListener('resize', handleGraphResize)
+  }
+  const g = graphData.value
+  if (!g || !g.nodes || !g.nodes.length) {
+    graphChart.clear()
+    return
+  }
+  const types = Array.from(new Set(g.nodes.map(n => n.type || '其他')))
+  const categories = types.map(t => ({ name: t }))
+  const maxWeight = Math.max(1, ...g.nodes.map(n => n.weight || 1))
+  const textColor = isDarkTheme.value ? '#e6e6e6' : '#333333'
+  const lineColor = isDarkTheme.value ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.25)'
+
+  graphChart.setOption({
+    backgroundColor: 'transparent',
+    textStyle: { color: textColor },
+    tooltip: {
+      formatter: (p) => {
+        if (p.dataType === 'edge') {
+          return `${p.data.source} → ${p.data.target}<br/>关系：${p.data.relation || '-'}（${p.data.weight || 0}）`
+        }
+        return `${p.data.name}<br/>类型：${p.data.typeName || '其他'}<br/>权重：${p.data.weight || 0}`
+      }
+    },
+    legend: [{ data: types, top: 0, textStyle: { color: textColor } }],
+    series: [{
+      type: 'graph',
+      layout: 'force',
+      roam: true,
+      draggable: true,
+      categories,
+      force: { repulsion: 280, edgeLength: [80, 200], gravity: 0.08 },
+      label: { show: true, position: 'right', fontSize: 11, color: textColor },
+      edgeSymbol: ['none', 'arrow'],
+      edgeSymbolSize: 8,
+      lineStyle: { color: lineColor, curveness: 0.15, opacity: 0.7 },
+      emphasis: { focus: 'adjacency', lineStyle: { width: 3 } },
+      data: g.nodes.map(n => ({
+        id: n.id,
+        name: n.name,
+        typeName: n.type || '其他',
+        category: Math.max(0, types.indexOf(n.type || '其他')),
+        symbolSize: 14 + 26 * ((n.weight || 1) / maxWeight),
+        weight: n.weight || 0
+      })),
+      links: (g.edges || []).map(e => ({
+        source: e.source,
+        target: e.target,
+        relation: e.relation || '',
+        weight: e.weight || 0,
+        label: { show: true, formatter: e.relation || '', fontSize: 10, color: textColor }
+      }))
+    }]
+  }, true)
+  graphChart.resize()
+}
+
+function handleGraphResize() {
+  if (graphChart) graphChart.resize()
+}
+
+// 页签切到「知识图谱」时重绘（容器此前为隐藏状态，尺寸为 0）
+watch(activeTab, async (tab) => {
+  if (tab === 'graph') {
+    await nextTick()
+    renderGraphChart()
+  }
+})
+
 // ============ 表格列定义 ============
 const kbColumns = [
   {
     title: '名称',
     key: 'name',
-    width: 180,
-    render: (row) => h(NText, { strong: true }, { default: () => row.name })
+    width: 200,
+    render: (row) => h(NSpace, { size: 6, vertical: false, align: 'center', wrap: false }, {
+      default: () => [
+        h(NText, { strong: true }, { default: () => row.name }),
+        // 028 批次：系统内置共享 KB —— 所有用户列表可见但只读
+        row.isShared
+          ? h(NTag, { size: 'small', bordered: false, type: 'warning' }, { default: () => '共享·只读' })
+          : null
+      ].filter(Boolean)
+    })
   },
   {
     title: '描述',
@@ -1559,19 +1902,28 @@ const kbColumns = [
           default: () => '管理文档',
           icon: () => h(NIcon, null, { default: () => h(FolderOpenOutline) })
         }),
-        h(NPopconfirm, {
-          onPositiveClick: () => handleDeleteKB(row)
-        }, {
-          default: () => `确认删除知识库 "${row.name}"？所有文档将被清除`,
-          trigger: () => h(NButton, {
-            size: 'small',
-            type: 'error',
-            tertiary: true
-          }, {
-            default: () => '删除',
-            icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+        // ⚠️ 共享 KB 只读：删除按钮禁用（后端也会 fail-closed 拒绝）
+        row.isShared
+          ? h(NTooltip, {}, {
+            trigger: () => h(NButton, { size: 'small', disabled: true }, {
+              default: () => '删除',
+              icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+            }),
+            default: () => '系统内置共享知识库为只读，不可删除'
           })
-        })
+          : h(NPopconfirm, {
+            onPositiveClick: () => handleDeleteKB(row)
+          }, {
+            default: () => `确认删除知识库 "${row.name}"？所有文档将被清除`,
+            trigger: () => h(NButton, {
+              size: 'small',
+              type: 'error',
+              tertiary: true
+            }, {
+              default: () => '删除',
+              icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+            })
+          })
       ]
     })
   }
@@ -1609,19 +1961,31 @@ const docColumns = [
     key: 'actions',
     width: 80,
     fixed: 'right',
-    render: (row) => h(NPopconfirm, {
-      onPositiveClick: () => handleDeleteDoc(row)
-    }, {
-      default: () => '确认删除该文档片段？',
-      trigger: () => h(NButton, {
-        size: 'small',
-        type: 'error',
-        tertiary: true
+    // ⚠️ 共享 KB 只读：删除按钮禁用（后端也会 fail-closed 拒绝）
+    render: (row) => {
+      if (currentKB.value && currentKB.value.isShared) {
+        return h(NTooltip, {}, {
+          trigger: () => h(NButton, { size: 'small', disabled: true }, {
+            default: () => '删除',
+            icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+          }),
+          default: () => '系统内置共享知识库为只读，不可删除文档'
+        })
+      }
+      return h(NPopconfirm, {
+        onPositiveClick: () => handleDeleteDoc(row)
       }, {
-        default: () => '删除',
-        icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+        default: () => '确认删除该文档片段？',
+        trigger: () => h(NButton, {
+          size: 'small',
+          type: 'error',
+          tertiary: true
+        }, {
+          default: () => '删除',
+          icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
+        })
       })
-    })
+    }
   }
 ]
 
@@ -1740,9 +2104,11 @@ function getKBVectorizingState(name) {
 onMounted(() => {
   loadKBList()
   loadLtmConfig()
+  loadGraphAiServices()
   GetConfig().then(result => {
     if (result && result.darkTheme) {
       mdTheme.value = 'dark'
+      isDarkTheme.value = true
     }
   }).catch(() => {})
   // 启动时检查是否有进行中的向量化任务（如刷新页面后）
@@ -1761,6 +2127,13 @@ onUnmounted(() => {
   if (kbqaScrollRaf) {
     cancelAnimationFrame(kbqaScrollRaf)
     kbqaScrollRaf = 0
+  }
+  // 图谱：停止轮询 + 释放 ECharts 实例与 resize 监听
+  stopGraphPoll()
+  if (graphChart) {
+    window.removeEventListener('resize', handleGraphResize)
+    graphChart.dispose()
+    graphChart = null
   }
   EventsOff(KBQA_EVENT)
 })

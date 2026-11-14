@@ -71,6 +71,14 @@ type UnifiedKnowledgeHit struct {
 //
 // 返回按相似度全局降序排列的统一结果列表。所有源均无结果时返回空列表 + nil error。
 func SearchAllKnowledge(ctx context.Context, query string, topK int) ([]UnifiedKnowledgeHit, error) {
+	return SearchAllKnowledgeByUserID(ctx, 0, query, topK)
+}
+
+// SearchAllKnowledgeByUserID 跨所有可见知识库 + 长期记忆统一检索（按用户隔离）
+//
+// 028 批次隔离口径：只检索**该用户可见**的 KB（私有 + 系统共享），
+// 不触碰其他用户的私有 KB。
+func SearchAllKnowledgeByUserID(ctx context.Context, userID uint, query string, topK int) ([]UnifiedKnowledgeHit, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, fmt.Errorf("查询语句不能为空")
@@ -92,18 +100,20 @@ func SearchAllKnowledge(ctx context.Context, query string, topK int) ([]UnifiedK
 	hits := make([]UnifiedKnowledgeHit, 0)
 	var wg sync.WaitGroup
 
-	// 检索所有自定义 KB
-	for _, kb := range ListKnowledgeBases() {
+	// 检索所有可见 KB（私有 + 系统共享，028：按用户隔离）
+	for _, kb := range ListKnowledgeBasesByUserID(userID) {
 		kbName := kb.Name
+		// 该 KB 的归属分片：共享 KB 落在 userID=0，私有 KB 落在 userID 自身
+		kbOwner := kbOwnerUserID(userID, kbName)
 		wg.Add(1)
-		go func(name string) {
+		go func(name string, owner uint) {
 			defer wg.Done()
 			defer func() {
 				if r := recover(); r != nil {
 					logger.SugaredLogger.Warnf("SearchAllKnowledge: KB %q panic: %v", name, r)
 				}
 			}()
-			results, err := SearchKnowledgeBaseHybrid(ctx, name, query, fetchPerSource)
+			results, err := searchKnowledgeBaseHybridByUserID(ctx, owner, name, query, fetchPerSource)
 			if err != nil {
 				logger.SugaredLogger.Warnf("SearchAllKnowledge: 检索 KB %q 失败(不影响其他源): %v", name, err)
 				return
@@ -120,7 +130,7 @@ func SearchAllKnowledge(ctx context.Context, query string, topK int) ([]UnifiedK
 				})
 			}
 			mu.Unlock()
-		}(kbName)
+		}(kbName, kbOwner)
 	}
 
 	// 检索长期记忆（qa_history）
