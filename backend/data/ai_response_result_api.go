@@ -1,9 +1,11 @@
 package data
 
 import (
+	"strings"
+	"time"
+
 	"go-stock/backend/db"
 	"go-stock/backend/models"
-	"time"
 
 	"github.com/duke-git/lancet/v2/datetime"
 	"github.com/duke-git/lancet/v2/strutil"
@@ -16,24 +18,42 @@ func NewAIResponseResultService() *AIResponseResultService {
 }
 
 // GetAIResponseResultList 分页查询AI响应结果
+//
+// 023 批次 F4：
+//   - 补用户隔离（query.UserID）—— 本方法此前**无任何 user_id 条件**，
+//     Agent 工具调用它即可读出全站用户的 AI 分析历史（含完整问答内容）。
+//   - 修正筛选条件失效：原实现写的是 `q.Where(...)` / `q.Or(...)` 而**未回写返回值**，
+//     GORM 的 Where/Or 返回新对象、原 q 不变 → 所有筛选条件从未生效，
+//     Count 与 Find 实际都是全表查询。改为 `q = q.Where(...)` 并用括号显式包裹 OR 链。
 func (s *AIResponseResultService) GetAIResponseResultList(query models.AIResponseResultQuery) (*models.AIResponseResultPageData, error) {
 	var list []models.AIResponseResult
 	var total int64
 
 	q := db.Dao.Model(&models.AIResponseResult{})
+	// 用户隔离：桌面端 user_id=0 不过滤，Web 端传入实际 userID。
+	q = ApplyUserFilter(q, query.UserID)
 
-	// 构建查询条件
+	// 构建查询条件（多条件之间为 OR 关系，用括号显式包裹，避免与后续 AND 条件串味）
+	var fuzzy []string
+	var fuzzyArgs []any
 	if query.ChatId != "" {
-		q.Where("chat_id LIKE ?", "%"+query.ChatId+"%")
+		fuzzy = append(fuzzy, "chat_id LIKE ?")
+		fuzzyArgs = append(fuzzyArgs, "%"+query.ChatId+"%")
 	}
 	if query.ModelName != "" {
-		q.Or("model_name LIKE ?", "%"+query.ModelName+"%")
+		fuzzy = append(fuzzy, "model_name LIKE ?")
+		fuzzyArgs = append(fuzzyArgs, "%"+query.ModelName+"%")
 	}
 	if query.StockCode != "" {
-		q.Or("stock_code LIKE ?", "%"+query.StockCode+"%")
+		fuzzy = append(fuzzy, "stock_code LIKE ?")
+		fuzzyArgs = append(fuzzyArgs, "%"+query.StockCode+"%")
 	}
 	if query.Question != "" {
-		q.Or("question LIKE ?", "%"+query.Question+"%")
+		fuzzy = append(fuzzy, "question LIKE ?")
+		fuzzyArgs = append(fuzzyArgs, "%"+query.Question+"%")
+	}
+	if len(fuzzy) > 0 {
+		q = q.Where("("+strings.Join(fuzzy, " OR ")+")", fuzzyArgs...)
 	}
 	if query.StartDate != "" && query.EndDate != "" {
 		query.StartDate = strutil.ReplaceWithMap(query.StartDate, map[string]string{

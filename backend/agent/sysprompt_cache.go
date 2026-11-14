@@ -85,6 +85,7 @@ const staticRulesRetrieval = `
 //   - 工具保存为主路径（对用户不可见、字段最全），模型调用 Create/BatchCreateAiRecommendStocks；
 //   - 回复尾部的 JSON 契约为兜底路径，收尾由 autoSaveRecommendRecords 解析入库；
 //     仅当本轮未调用推荐工具时才入库，跟踪器见 tools.RecommendSavedThisTurn。
+//
 // 提示词回测调用（isPromptBacktestCall）不注入本段：回测选股走 prompt_backtest_picks 独立链路，
 // 避免模拟历史选股污染真实推荐记录，也避免与回测"不要调用任何工具"的输出契约冲突。
 const staticRulesRecommendSave = `
@@ -330,9 +331,24 @@ func getMarketStatusShortTTL() string {
 // =====================================================================
 
 var (
-	promptTemplateCache   = make(map[int]promptTemplateEntry)
+	promptTemplateCache   = make(map[promptTemplateCacheKey]promptTemplateEntry)
 	promptTemplateCacheMu sync.RWMutex
 )
+
+// promptTemplateCacheKey 缓存键。
+//
+// 023 批次 F3：原先缓存键只有模板 ID（map[int]）。引入「私有优先 → 共享回落」解析口径后，
+// **同一个模板 ID 对不同用户的解析结果可能不同**：
+//   - 对模板的属主：命中「私有优先」，拿到自己的模板；
+//   - 对其他用户：私有分支不中，若该模板非平台预置且未公开发布，则**读不到**。
+//
+// 若缓存仍只按 ID 存，属主读过一次后，缓存里的内容会被其他用户命中 → **缓存串味成越权**。
+//
+// 因此缓存键必须带上 userID 维度。
+type promptTemplateCacheKey struct {
+	userID uint
+	id     int
+}
 
 type promptTemplateEntry struct {
 	content  string
@@ -345,33 +361,48 @@ const promptTemplateTTL = 5 * time.Minute
 
 // getCachedPromptTemplate 按 ID 查询 PromptTemplate，5 分钟 TTL 缓存。
 // 缓存未命中时回查 DB；DB 错误返回空字符串（与原行为一致）。
-func getCachedPromptTemplate(id int) string {
-	content, _ := getCachedPromptTemplateWithVersion(id)
+//
+// 023 批次 F3：userID 参与缓存键与解析口径（私有优先 → 共享回落）。
+func getCachedPromptTemplate(userID uint, id int) string {
+	content, _ := getCachedPromptTemplateWithVersion(userID, id)
 	return content
 }
 
 // getCachedPromptTemplateWithVersion 按 ID 返回模板内容与版本号（缓存命中时零成本），
 // 供推荐/回测记录按提示词模板版本精确归因。
-func getCachedPromptTemplateWithVersion(id int) (string, int) {
+//
+// 023 批次 F3：改走 data.ResolvePromptTemplateForUser（私有优先 → 共享回落），
+// 不再直取模板内容 —— 模板 ID 来自客户端请求体，直取等于按 ID 遍历读他人私有提示词全文。
+func getCachedPromptTemplateWithVersion(userID uint, id int) (string, int) {
 	if id <= 0 {
 		return "", 0
 	}
 
+	key := promptTemplateCacheKey{userID: userID, id: id}
+
 	if noSysPromptCache {
-		return data.NewPromptTemplateApi().GetPromptTemplateByIDWithVersion(id)
+		tmpl, ok := data.ResolvePromptTemplateForUser(userID, id)
+		if !ok {
+			return "", 0
+		}
+		return tmpl.Content, tmpl.Version
 	}
 
 	promptTemplateCacheMu.RLock()
-	if e, ok := promptTemplateCache[id]; ok && time.Since(e.loadedAt) < promptTemplateTTL {
+	if e, ok := promptTemplateCache[key]; ok && time.Since(e.loadedAt) < promptTemplateTTL {
 		promptTemplateCacheMu.RUnlock()
 		return e.content, e.version
 	}
 	promptTemplateCacheMu.RUnlock()
 
-	content, version := data.NewPromptTemplateApi().GetPromptTemplateByIDWithVersion(id)
+	tmpl, ok := data.ResolvePromptTemplateForUser(userID, id)
+	if !ok {
+		return "", 0
+	}
+	content, version := tmpl.Content, tmpl.Version
 
 	promptTemplateCacheMu.Lock()
-	promptTemplateCache[id] = promptTemplateEntry{
+	promptTemplateCache[key] = promptTemplateEntry{
 		content:  content,
 		version:  version,
 		tokens:   estimateTokens(content),
@@ -383,30 +414,40 @@ func getCachedPromptTemplateWithVersion(id int) (string, int) {
 }
 
 // getCachedPromptTemplateWithTokens 同时返回 token 数（缓存命中时零成本）。
-func getCachedPromptTemplateWithTokens(id int) (string, int) {
+func getCachedPromptTemplateWithTokens(userID uint, id int) (string, int) {
 	if id <= 0 {
 		return "", 0
 	}
 
+	key := promptTemplateCacheKey{userID: userID, id: id}
+
 	if noSysPromptCache {
-		s := data.NewPromptTemplateApi().GetPromptTemplateByID(id)
-		return s, estimateTokens(s)
+		tmpl, ok := data.ResolvePromptTemplateForUser(userID, id)
+		if !ok {
+			return "", 0
+		}
+		content := tmpl.Content
+		return content, estimateTokens(content)
 	}
 
 	promptTemplateCacheMu.RLock()
-	if e, ok := promptTemplateCache[id]; ok && time.Since(e.loadedAt) < promptTemplateTTL {
+	if e, ok := promptTemplateCache[key]; ok && time.Since(e.loadedAt) < promptTemplateTTL {
 		promptTemplateCacheMu.RUnlock()
 		return e.content, e.tokens
 	}
 	promptTemplateCacheMu.RUnlock()
 
-	content, version := data.NewPromptTemplateApi().GetPromptTemplateByIDWithVersion(id)
+	tmpl, ok := data.ResolvePromptTemplateForUser(userID, id)
+	if !ok {
+		return "", 0
+	}
+	content := tmpl.Content
 	tokens := estimateTokens(content)
 
 	promptTemplateCacheMu.Lock()
-	promptTemplateCache[id] = promptTemplateEntry{
+	promptTemplateCache[key] = promptTemplateEntry{
 		content:  content,
-		version:  version,
+		version:  tmpl.Version,
 		tokens:   tokens,
 		loadedAt: time.Now(),
 	}
@@ -417,16 +458,23 @@ func getCachedPromptTemplateWithTokens(id int) (string, int) {
 
 // InvalidatePromptTemplateCache 失效指定 ID 的模板缓存。
 // 在用户编辑/删除模板后调用。
+//
+// 023 批次 F3：缓存键含 userID，失效时必须清掉**所有** userID 维度下的同 ID 条目，
+// 否则编辑后的旧内容仍可能被其他用户维度命中。
 func InvalidatePromptTemplateCache(id int) {
 	promptTemplateCacheMu.Lock()
-	delete(promptTemplateCache, id)
+	for k := range promptTemplateCache {
+		if k.id == id {
+			delete(promptTemplateCache, k)
+		}
+	}
 	promptTemplateCacheMu.Unlock()
 }
 
 // InvalidateAllPromptTemplateCache 失效所有模板缓存。
 func InvalidateAllPromptTemplateCache() {
 	promptTemplateCacheMu.Lock()
-	promptTemplateCache = make(map[int]promptTemplateEntry)
+	promptTemplateCache = make(map[promptTemplateCacheKey]promptTemplateEntry)
 	promptTemplateCacheMu.Unlock()
 }
 

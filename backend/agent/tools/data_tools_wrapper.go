@@ -223,6 +223,15 @@ func injectRecommendMeta(toolName, argsJSON string, meta AgentMeta) string {
 		rec.PromptHash = meta.SysPromptHash
 		rec.SysPromptVersion = meta.SysPromptVersion
 		rec.SkillId = meta.SkillId
+		// 023 批次 F8：**必须**注入归属用户。
+		//
+		// 原实现漏了 UserID，导致 Agent 产出的推荐记录全部落到 user_id=0；
+		// 而读路径 ai_recommend_stocks_api.go:40 对 userID>0 会过滤 →
+		// Web 用户**看不到自己刚产生的推荐**（实测 36 行推荐全在 uid=0）。
+		//
+		// 注入发生在 args JSON 改写阶段（工具执行前），因此会**覆盖**模型自行填写的
+		// userId —— 模型不能伪造归属。
+		rec.UserID = meta.UserID
 	}
 
 	if toolName == "BatchCreateAiRecommendStocks" {
@@ -1133,7 +1142,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"AiRecommendStocks",
 		"获取近期AI分析/推荐股票明细列表",
 		map[string]*schema.ParameterInfo{
@@ -1163,7 +1172,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			startDate := gjson.Get(args, "startDate").String()
 			endDate := gjson.Get(args, "endDate").String()
 			page := gjson.Get(args, "page").String()
@@ -1184,6 +1193,9 @@ func GetAllDataTools() []tool.BaseTool {
 			}
 
 			pageData, svcErr := data.NewAiRecommendStocksService().GetAiRecommendStocksList(&models.AiRecommendStocksQuery{
+				// 023 批次 F5：必须注入归属用户 —— 漏传时 UserID=0，
+				// 过滤条件被跳过 → 工具返回**全站**推荐记录（含他人提示词快照）。
+				UserID:    agentUserID(ctx),
 				StartDate: startDate,
 				EndDate:   endDate,
 				Page:      int(pageNo),
@@ -1205,7 +1217,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"GetAIAnalysisHistory",
 		"查询历史AI分析报告。可以根据股票代码、股票名称、问题关键词、日期范围等条件筛选历史AI分析记录。",
 		map[string]*schema.ParameterInfo{
@@ -1250,7 +1262,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			stockCode := gjson.Get(args, "stockCode").String()
 			stockName := gjson.Get(args, "stockName").String()
 			question := gjson.Get(args, "question").String()
@@ -1268,6 +1280,9 @@ func GetAllDataTools() []tool.BaseTool {
 			}
 
 			pageData, svcErr := data.NewAIResponseResultService().GetAIResponseResultList(models.AIResponseResultQuery{
+				// 023 批次 F4：必须注入归属用户 —— 漏传时 UserID=0，
+				// 过滤条件被跳过 → 工具返回**全站**用户的 AI 分析历史。
+				UserID:    agentUserID(ctx),
 				StockCode: stockCode,
 				StockName: stockName,
 				Question:  question,
@@ -7807,7 +7822,7 @@ func GetAllDataTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"SaveCustomStrategy",
 		"新增或更新用户自定义策略（写操作）：保存策略名称与问财查询语句，供前端一键执行。传 id 为更新，不传为新增。",
 		map[string]*schema.ParameterInfo{
@@ -7837,7 +7852,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
 			parsed := gjson.Parse(args)
 			name := strings.TrimSpace(parsed.Get("name").String())
 			query := strings.TrimSpace(parsed.Get("query").String())
@@ -7849,6 +7864,9 @@ func GetAllDataTools() []tool.BaseTool {
 				Query:       query,
 				Description: strings.TrimSpace(parsed.Get("description").String()),
 				SortOrder:   int(parsed.Get("sortOrder").Int()),
+				// 023 批次 F8：必须带上归属用户 —— 原实现漏了 UserID，
+				// Agent 保存的自定义策略全部落到 user_id=0（全局）。
+				UserID: agentUserID(ctx),
 			}
 			if id := parsed.Get("id").Int(); id > 0 {
 				strategy.ID = uint(id)

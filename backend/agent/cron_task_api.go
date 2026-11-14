@@ -335,7 +335,11 @@ func (a *CronTaskApi) executeStockAnalysis(ctx context.Context, task *models.Cro
 	}
 
 	prompt := fmt.Sprintf("分析总结市场资讯，针对%s[%s]，找出潜在投资机会", params.StockName, params.StockCode)
-	prompt = data.NewPromptTemplateApi().GetUserPromptTemplateByID(params.PromptId, task.UserID)
+	// 023 批次 F3：改走「私有优先 → 共享回落」口径，与 cron_task_guard.go 的归属校验
+	// （UserID == userID || UserID == 0 || IsPublic）**完全一致**。
+	// 原实现 GetUserPromptTemplateByID 只匹配 user_id = task.UserID，
+	// 于是「平台预置模板 / 已公开发布模板」守卫放行、执行期却读不到 → 定时任务静默以空提示词运行。
+	prompt = resolveCronPromptTemplate(task.UserID, params.PromptId)
 	var tools []data.Tool
 	tools = data.Tools(tools)
 	// 014 批次 F12：带上任务归属用户，老 SSE 工具链据此过滤私有数据。
@@ -438,7 +442,11 @@ func (a *CronTaskApi) executeMarketAnalysis(ctx context.Context, task *models.Cr
 	}
 
 	prompt := "分析总结市场资讯，找出潜在投资机会"
-	prompt = data.NewPromptTemplateApi().GetUserPromptTemplateByID(params.PromptId, task.UserID)
+	// 023 批次 F3：改走「私有优先 → 共享回落」口径，与 cron_task_guard.go 的归属校验
+	// （UserID == userID || UserID == 0 || IsPublic）**完全一致**。
+	// 原实现 GetUserPromptTemplateByID 只匹配 user_id = task.UserID，
+	// 于是「平台预置模板 / 已公开发布模板」守卫放行、执行期却读不到 → 定时任务静默以空提示词运行。
+	prompt = resolveCronPromptTemplate(task.UserID, params.PromptId)
 	content := &strings.Builder{}
 
 	ch := NewStockAiAgentApi().ChatWithContext(ctx, ChatRequest{
@@ -709,4 +717,24 @@ func (a *CronTaskApi) executePromptPlazaSync(ctx context.Context, task *models.C
 
 	logger.SugaredLogger.Infof("提示词广场同步完成：提示词 %d 条，问答 %d 条，技能 %d 条", promptCount, questionCount, skillCount)
 	return nil
+}
+
+// resolveCronPromptTemplate 按「私有优先 → 共享回落」取定时任务引用的提示词模板内容。
+//
+// 023 批次 F3：与 cron_task_guard.go 的 checkPromptTemplateOwnership 归属校验同口径。
+// 三个分支合起来与守卫完全对应：
+//   - 私有优先：用户自己的模板；
+//   - 平台预置回落：user_id = 0 的实例级共享模板；
+//   - 已发布公共模板回落：is_public = true。
+//
+// 找不到时返回空串（与原 GetUserPromptTemplateByID 的行为一致）。
+func resolveCronPromptTemplate(userID uint, promptID int) string {
+	if promptID <= 0 {
+		return ""
+	}
+	tmpl, ok := data.ResolvePromptTemplateForUser(userID, promptID)
+	if !ok {
+		return ""
+	}
+	return tmpl.Content
 }

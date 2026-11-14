@@ -187,9 +187,57 @@ func (t PromptTemplateApi) GetUserPromptTemplateByID(id int, userID uint) string
 	return prompt.Content
 }
 
-// GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
+// ResolvePromptTemplateForUser 按「私有优先 → 共享回落」解析一条提示词模板。
+//
+// 023 批次 F3：这是提示词模板运行时解析的**唯一口径**，与 022 的
+// ResolveAIConfigForUser 完全同构（同一原则在两类数据上的两种表现）：
+//
+//  1. 私有优先：user_id = userID 且 userID > 0 → 用户自己的模板；
+//  2. 平台预置回落：user_id = 0 → 实例级共享模板，人人可读；
+//  3. 已发布公共模板回落：is_public = true → 发布者主动公开的模板；
+//  4. 都不中 → 读不到（**他人的私有模板被挡住**）。
+//
+// 为什么不能简单地套 ApplyUserFilter：
+// GetPromptTemplateByIDWithVersion 的既有注释指出，平台预置模板以 user_id=0 落库，
+// 若按当前用户过滤，Web 用户将读不到任何系统提示词 —— 那是功能回归。
+// 因此必须显式实现「私有 → 共享回落」，而不是一刀切过滤。
+//
+// 第 3 步（is_public）与既有三处口径保持一致：
+//   - internal/handlers/prompt_handler.go:36 列表：user_id = ? OR is_public = ?
+//   - backend/agent/cron_task_guard.go:169 守卫：UserID == userID || UserID == 0 || IsPublic
+//   - backend/data/prompt_template_api.go GetPromptTemplates：ApplyUserFilter（本表不用）
+//
+// 三者合起来正是本函数的三个分支，避免「守卫放行 → 列表可见 → 运行期读不到」的口径分裂。
+func ResolvePromptTemplateForUser(userID uint, templateID int) (*models.PromptTemplate, bool) {
+	if db.Dao == nil || templateID <= 0 {
+		return nil, false
+	}
+	// 1) 私有优先
+	if userID > 0 {
+		var own models.PromptTemplate
+		if err := db.Dao.Where("id = ? AND user_id = ?", templateID, userID).First(&own).Error; err == nil {
+			return &own, true
+		}
+	}
+	// 2) 平台预置模板回落（实例级共享）
+	var shared models.PromptTemplate
+	if err := db.Dao.Where("id = ? AND user_id = ?", templateID, 0).First(&shared).Error; err == nil {
+		return &shared, true
+	}
+	// 3) 已发布公共模板回落（发布者主动公开）
+	var published models.PromptTemplate
+	if err := db.Dao.Where("id = ? AND is_public = ?", templateID, true).First(&published).Error; err == nil {
+		return &published, true
+	}
+	return nil, false
+}
+
 // GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
 // 平台预置/桌面语义，不过滤（与 GetPromptTemplateByID 一致）。
+//
+// 023 批次 F3：**Web 端不得使用本函数** —— 它按 ID 直取，不做归属校验，
+// 而模板 ID 来自客户端请求体（sysPromptId），可按 ID 遍历读出他人私有提示词全文。
+// Web 端请改用 ResolvePromptTemplateForUser（私有优先 → 共享回落）。
 func (t PromptTemplateApi) GetPromptTemplateByIDWithVersion(id int) (string, int) {
 	prompt := &models.PromptTemplate{}
 	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)

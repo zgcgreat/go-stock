@@ -45,6 +45,8 @@ type SharedDataMigrationReport struct {
 	DedupedRows int64
 	// RewrittenRefs 重写到保留行的引用数。
 	RewrittenRefs int64
+	// CollapsedCrossOwner 收敛掉的「共享配置私有复制品」行数（023 批次 F9）。
+	CollapsedCrossOwner int64
 }
 
 // Summary 返回一行可读摘要。
@@ -52,8 +54,8 @@ func (r *SharedDataMigrationReport) Summary() string {
 	if r == nil {
 		return ""
 	}
-	return fmt.Sprintf("共享/私有边界治理：归一 %d 行、收敛重复 %d 行、重写引用 %d 处",
-		r.NormalizedRows, r.DedupedRows, r.RewrittenRefs)
+	return fmt.Sprintf("共享/私有边界治理：归一 %d 行、收敛重复 %d 行（其中跨 owner 复制品 %d 行）、重写引用 %d 处",
+		r.NormalizedRows, r.DedupedRows, r.CollapsedCrossOwner, r.RewrittenRefs)
 }
 
 // sharedDataNullUserIDTables 需要把 `user_id IS NULL` 归一为 0 的表。
@@ -80,9 +82,15 @@ func MigrateSharedAIConfigData() *SharedDataMigrationReport {
 		return report
 	}
 	report.NormalizedRows = normalizeNullUserIDs(sharedDataNullUserIDTables)
+	// 023 批次 F9：先做零值归一（不改变读取语义，只让相等判断可用），
+	// 再收敛同 owner 重复，最后收敛跨 owner 的「共享配置复制品」。
+	normalizedZeroValues := normalizeAIConfigZeroValues()
 	deduped, rewritten := dedupeAIConfigs()
-	report.DedupedRows = deduped
-	report.RewrittenRefs = rewritten
+	collapsed, collapsedRefs := collapseCrossOwnerAICopies()
+	report.DedupedRows = deduped + collapsed
+	report.CollapsedCrossOwner = collapsed
+	report.RewrittenRefs = rewritten + collapsedRefs
+	report.NormalizedRows += normalizedZeroValues
 	if report.NormalizedRows > 0 || report.DedupedRows > 0 || report.RewrittenRefs > 0 {
 		logger.SugaredLogger.Infof("migrate shared ai config data: %s", report.Summary())
 	}
@@ -115,8 +123,10 @@ func normalizeNullUserIDs(tables []string) int64 {
 //   - 同组内保留**一行**：优先取存活的行（其中主键最小）；整组都是软删行时
 //     取主键最小的那行，保证引用它的外键 ID 仍然可达。
 //   - 其余行删除前，先把指向它们的引用重写到保留行；
-//   - 跨用户的同内容行**不合并**：私有配置与共享配置是两份不同的东西
-//     （私有那份带用户自己的凭据），合并会抹掉用户私有数据。
+//   - 跨用户的同内容行**在本函数内不合并**：本函数只管「同一 owner 内的重复」。
+//     跨 owner 的收敛由 collapseCrossOwnerAICopies 负责，且那里的判据严格得多
+//     （要求 api_key / extra_headers 与共享行逐字符相同）——
+//     绝不能无条件跨 user_id 合并：用户可能有自己不同的 key（反例见该函数注释）。
 //
 // 软删残留（014 时代「软删全部 + 重建」留下的行）一并纳入收敛范围：
 // 它们对 GORM 查询不可见，是纯垃圾，却持续占空间并干扰审计
@@ -177,7 +187,135 @@ func dedupeAIConfigs() (deleted int64, rewritten int64) {
 	return deleted, rewritten
 }
 
-// aiConfigIDReferenceColumns 需要重写的「显式列」引用。
+// normalizeAIConfigZeroValues 把 ai_config 的可空列的 NULL 归一为「零值表示」。
+//
+// 023 批次 F9（前置步骤）。为什么需要：
+//
+//	SQLite 同一列可以同时存在 NULL 与 ''（空串）两种「空」的表示，
+//	它们在 GORM 读出来时都是零值（"" / 0），但**逐字符比较时不相等**。
+//	本机库实测：共享行 id=4（embedding_model=NULL）与它的私有副本 id=375
+//	（embedding_model=''）因此永远无法被判为「同一条配置」。
+//
+// 归一的是「表示方式」，不是「内容」：
+//   - embedding_model: NULL → 空串（GORM 读 NULL 本来就是空串）
+//   - extra_headers:   NULL → 空串（同上）
+//   - context_window:  NULL → 0  （GORM 读 NULL 本来就是 0）
+//
+// 因此**不改变任何读取语义**，只是让内容相等判断可用。
+//
+// 返回受影响的行数。
+func normalizeAIConfigZeroValues() int64 {
+	if !sqliteTableExists("ai_config") {
+		return 0
+	}
+	total := int64(0)
+	for _, spec := range []struct {
+		column string
+		zero   string
+	}{
+		{"embedding_model", "''"},
+		{"extra_headers", "''"},
+		{"context_window", "0"},
+	} {
+		res := db.Dao.Exec(
+			"UPDATE ai_config SET " + spec.column + " = " + spec.zero + " WHERE " + spec.column + " IS NULL")
+		if res.Error != nil {
+			logger.SugaredLogger.Errorf("migrate shared data: normalize ai_config.%s failed: %s",
+				spec.column, res.Error.Error())
+			continue
+		}
+		total += res.RowsAffected
+	}
+	if total > 0 {
+		logger.SugaredLogger.Infof("Migrated: normalized %d ai_config rows (NULL -> zero value)", total)
+	}
+	return total
+}
+
+// collapseCrossOwnerAICopies 把「共享配置的私有复制品」收敛回共享行。
+//
+// 023 批次 F9。这是 dedupeAIConfigs 的补充：
+// dedupeAIConfigs 的分组键含 user_id，**跨 owner 的重复不合并**。
+// 当时的理由是「私有配置与共享配置是两份不同的东西」——
+// 但这在本库不成立：实测 3 对「私有副本」与共享行的 **api_key 逐字符相同**、
+// created_at 时间值完全相同（仅 SQLite 日期格式不同），
+// 且差异只在 context_window / extra_headers / embedding_model 的 NULL-vs-零值表示。
+// 即：它们是**同一行被复制出来的复制品**，正是「共享数据被复制成 N 份」的残留形态。
+//
+// 收敛判据（三条**全部**满足才收敛，宁可留冗余、不可误删用户私有配置）：
+//  1. 私有行的 api_key 与某条共享行**逐字符相同**；
+//  2. 私有行的 extra_headers 与该共享行**逐字符相同**；
+//  3. 两者的非机密内容实质相同（aiConfigContentEqual 的 13 个字段）。
+//
+// 反例（必须保留）：user_id=1 的 id=373 `deepseek` 与 id=303 同 key 但 thinking 不同
+// —— 用户**有意**改过 thinking，属独立配置，判据 3 不满足 → 保留。
+//
+// 顺序：先重写引用（rewriteAIConfigReferences），后删行 —— 顺序不可颠倒。
+// 返回：删除的行数、重写的引用数。
+func collapseCrossOwnerAICopies() (deleted int64, rewritten int64) {
+	if !sqliteTableExists("ai_config") {
+		return 0, 0
+	}
+	var all []*AIConfig
+	if err := db.Dao.Unscoped().Model(&AIConfig{}).Order("id asc").Find(&all).Error; err != nil {
+		logger.SugaredLogger.Errorf("migrate shared data: load ai_config for cross-owner collapse failed: %s", err.Error())
+		return 0, 0
+	}
+
+	// 共享行索引：key = api_key \x00 extra_headers（逐字符）
+	sharedByCred := make(map[string][]*AIConfig)
+	for _, c := range all {
+		if c == nil || c.UserID != 0 {
+			continue
+		}
+		key := c.ApiKey + "\x00" + c.ExtraHeaders
+		sharedByCred[key] = append(sharedByCred[key], c)
+	}
+	if len(sharedByCred) == 0 {
+		return 0, 0
+	}
+
+	for _, c := range all {
+		if c == nil || c.UserID == 0 {
+			continue // 共享行本身不参与
+		}
+		candidates := sharedByCred[c.ApiKey+"\x00"+c.ExtraHeaders]
+		if len(candidates) == 0 {
+			continue // 判据 1/2 不满足 → 用户的自有凭据，必须保留
+		}
+		var keeper *AIConfig
+		for _, s := range candidates {
+			if s == nil {
+				continue
+			}
+			if !aiConfigContentEqual(c, s) {
+				continue // 判据 3 不满足 → 用户改过参数，属独立配置，必须保留
+			}
+			if s.DeletedAt.Valid && !c.DeletedAt.Valid {
+				continue // 共享行是软删残留而私有行存活 → 不收敛到不可见行
+			}
+			keeper = s
+			break
+		}
+		if keeper == nil {
+			continue
+		}
+		// 先重写引用，后删行（顺序不可颠倒）。
+		rewritten += rewriteAIConfigReferences(c.ID, keeper.ID)
+		res := db.Dao.Unscoped().Where("id = ? AND user_id = ?", c.ID, c.UserID).Delete(&AIConfig{})
+		if res.Error != nil {
+			logger.SugaredLogger.Errorf("migrate shared data: collapse cross-owner ai_config %d failed: %s",
+				c.ID, res.Error.Error())
+			continue
+		}
+		deleted += res.RowsAffected
+		logger.SugaredLogger.Warnf(
+			"Migrated: collapsed cross-owner ai_config copy id=%d (user_id=%d) into shared id=%d",
+			c.ID, c.UserID, keeper.ID)
+	}
+	return deleted, rewritten
+}
+
 // 形如 settings.feishu_bot_ai_config_id。
 var aiConfigIDReferenceColumns = []struct {
 	Table string

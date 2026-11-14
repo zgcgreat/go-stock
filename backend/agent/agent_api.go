@@ -44,14 +44,17 @@ type StockAiAgent struct {
 // 只取这三处，**不含** ChatWithContext 后续追加的静态规则、自进化记忆、项目指令、
 // 会话上下文：那些片段依赖 instance.Mode / 环境文件 / 向量库，在 Agent 构建时（工具
 // 清单定档前）尚不可得；且属于运行时噪声而非用户表达的业务意图，参与匹配只会放大误召。
-func mcpPromptHint(sysPromptOverride string, sysPromptId *int) string {
+//
+// 023 批次 F3：userID 参与模板解析 —— 模板 ID 来自客户端请求体，
+// 必须按「私有优先 → 共享回落」解析，否则可读出他人私有提示词全文。
+func mcpPromptHint(sysPromptOverride string, sysPromptId *int, userID uint) string {
 	if strings.TrimSpace(sysPromptOverride) != "" {
 		return sysPromptOverride
 	}
 	if sysPromptId == nil || *sysPromptId == 0 {
 		return defaultStockPersonaPrompt
 	}
-	return getCachedPromptTemplate(*sysPromptId)
+	return getCachedPromptTemplate(userID, *sysPromptId)
 }
 
 func NewStockAiAgentApi() *StockAiAgent {
@@ -258,7 +261,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 
 		// 提示词线索必须在 Agent 构建前算好（工具清单在此定档），且只取配置侧文本：
 		// 完整 sysPrompt 的组装在后面，含依赖 instance.Mode 的运行时片段，无法整体提前。
-		sysPromptHint := mcpPromptHint(sysPromptOverride, sysPromptId)
+		sysPromptHint := mcpPromptHint(sysPromptOverride, sysPromptId, req.UserID)
 		stockAiAgent, agentErr := receiver.newStockAiAgent(&ctx, aiConfigId, thinkingMode, question, agentMode, sysPromptHint, req.UserID)
 		if agentErr != nil || stockAiAgent == nil {
 			// 直接透传错误原因，避免固定文案掩盖真实问题（如正则 panic、配置缺失、模型创建失败等）。
@@ -301,7 +304,9 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 			sysPrompt = defaultStockPersonaPrompt
 		} else {
 			// 走 5 分钟 TTL 缓存，同时取回模板版本号用于推荐/回测归因，详见 sysprompt_cache.go
-			sysPrompt, metaSysPromptVersion = getCachedPromptTemplateWithVersion(*sysPromptId)
+			// 023 批次 F3：传 req.UserID —— 模板 ID 来自客户端请求体，
+			// 必须按「私有优先 → 共享回落」解析，避免读到他人私有提示词全文。
+			sysPrompt, metaSysPromptVersion = getCachedPromptTemplateWithVersion(req.UserID, *sysPromptId)
 		}
 		// strategyPrompt 仅取"策略提示词"部分（模板内容/override/默认人格），用于计算 PromptHash 归因；
 		// 不含随后拼接的静态规则与时间上下文，避免哈希随日期/时间漂移。

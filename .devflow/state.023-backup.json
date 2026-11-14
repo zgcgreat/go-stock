@@ -1,0 +1,157 @@
+{
+  "currentPhase": 8,
+  "gates": {
+    "G0": {
+      "passed": true,
+      "at": "2026-11-13T11:46:00.372Z",
+      "type": "auto"
+    },
+    "G1": {
+      "passed": true,
+      "at": "2026-11-13T11:47:20.191Z",
+      "type": "auto"
+    },
+    "G2": {
+      "passed": true,
+      "at": "2026-11-13T11:47:20.319Z",
+      "type": "manual"
+    },
+    "G2.5": {
+      "passed": true,
+      "at": "2026-11-13T11:48:29.375Z",
+      "type": "manual"
+    },
+    "G3": {
+      "passed": true,
+      "at": "2026-11-13T11:52:04.545Z",
+      "type": "manual"
+    },
+    "G3.5": {
+      "passed": true,
+      "at": "2026-11-13T11:52:04.824Z",
+      "type": "manual"
+    },
+    "G4": {
+      "passed": true,
+      "at": "2026-11-13T11:52:05.066Z",
+      "type": "auto"
+    },
+    "G5": {
+      "passed": true,
+      "at": "2026-11-13T12:53:22.160Z",
+      "type": "manual"
+    },
+    "G6": {
+      "passed": true,
+      "at": "2026-11-13T12:53:22.422Z",
+      "type": "auto"
+    },
+    "G7": {
+      "passed": true,
+      "at": "2026-11-13T12:53:22.917Z",
+      "type": "manual"
+    },
+    "G7.5": {
+      "passed": true,
+      "at": "2026-11-13T12:53:23.178Z",
+      "type": "manual"
+    },
+    "G8": {
+      "passed": true,
+      "at": "2026-11-13T12:53:23.445Z",
+      "type": "auto"
+    }
+  },
+  "outputs": {
+    "00-strategy.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\00-strategy.md",
+      "at": "2026-11-13T11:46:00.370Z"
+    },
+    "01-analysis.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\01-analysis.md",
+      "at": "2026-11-13T11:47:20.189Z"
+    },
+    "02-design.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\02-design.md",
+      "at": "2026-11-13T11:52:04.539Z"
+    },
+    "02a-variants.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\02a-variants.md",
+      "at": "2026-11-13T11:52:04.817Z"
+    },
+    "03-tasks.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\03-tasks.md",
+      "at": "2026-11-13T11:52:05.063Z"
+    },
+    "04-wave-logs.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\04-wave-logs.md",
+      "at": "2026-11-13T12:53:22.154Z"
+    },
+    "05-test-report.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\05-test-report.md",
+      "at": "2026-11-13T12:53:22.419Z"
+    },
+    "06-review.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\06-review.md",
+      "at": "2026-11-13T12:53:22.910Z"
+    },
+    "07-canary.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\07-canary.md",
+      "at": "2026-11-13T12:53:23.172Z"
+    },
+    "08-archive.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\08-archive.md",
+      "at": "2026-11-13T12:53:23.442Z"
+    }
+  },
+  "mode": "strict",
+  "skips": [],
+  "approvals": {
+    "G2": {
+      "note": "用户 2026-11-13 通过选择题确认：全量审计+同步(推荐) / 全链路三层接线(推荐) / Strict(推荐)；需求原话『上游有更新，同步到web端，并且逐一对比每一个功能、每一个页面，是否存在没有同步到的』",
+      "noteHash": "5842dc734e405601",
+      "at": "2026-11-13T11:47:20.317Z",
+      "via": "cli"
+    },
+    "G2.5": {
+      "note": "用户 2026-11-13 确认全量审计+同步、全链路三层接线、Strict；01b 捕获 9 段决策与 4 项 Open Questions 处置",
+      "noteHash": "f39f8006230e0313",
+      "at": "2026-11-13T11:48:29.372Z",
+      "via": "cli"
+    },
+    "G3": {
+      "note": "用户确认全链路三层接线(推荐)；02-design 含 10 项决策/7 条 ADR/8 项风险，VD 枪战见 02a",
+      "noteHash": "c0546b4917bc89be",
+      "at": "2026-11-13T11:52:04.544Z",
+      "via": "cli"
+    },
+    "G3.5": {
+      "note": "用户确认低回归风险路线；枪战胜出 A2/B1/C2，加权 4.35/4.60/4.35",
+      "noteHash": "7ce7b652fbd8d0b2",
+      "at": "2026-11-13T11:52:04.823Z",
+      "via": "cli"
+    },
+    "G5": {
+      "note": "用户确认全链路三层接线且不引入新问题；W1-W4 完成，构建/单测/守卫/实机全绿",
+      "noteHash": "601da1d4f257ce09",
+      "at": "2026-11-13T12:53:22.159Z",
+      "via": "cli"
+    },
+    "G7": {
+      "note": "三层对抗审查 P0/P1 零遗留，未闭环项全部显式登记去向",
+      "noteHash": "d08ee5f70d90a3b1",
+      "at": "2026-11-13T12:53:22.916Z",
+      "via": "cli"
+    },
+    "G7.5": {
+      "note": "本地单实例灰度 C0-C3 阈值全部达标，无生产部署/CI-CD 不可逆操作",
+      "noteHash": "f9302017438864b5",
+      "at": "2026-11-13T12:53:23.177Z",
+      "via": "cli"
+    }
+  },
+  "aiContextDoc": ".workbuddy/memory/MEMORY.md",
+  "lastIntelScan": null,
+  "createdAt": "2026-11-05T03:34:16.349Z",
+  "updatedAt": "2026-11-13T12:53:23.446Z"
+}

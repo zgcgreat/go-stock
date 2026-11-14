@@ -541,6 +541,7 @@ func (a *RecommendBacktestApi) recomputeCrossSectionAdj(periodDays int) {
 		}
 		end := start.Add(24 * time.Hour)
 		res := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+			Where("user_id = ?", a.userID).
 			Where("recommend_time >= ? AND recommend_time < ?", start, end).
 			Update("adj_return_pct", gorm.Expr("return_pct - ?", mean))
 		if res.Error != nil {
@@ -805,7 +806,10 @@ func bestGroup(groups []*GroupStat) *GroupStat {
 // >0 时仅统计该持有期的回测行，避免不同周期的收益被混在一起平均。
 func (a *RecommendBacktestApi) BacktestStats(periodDays int) (*BacktestStats, error) {
 	var list []models.AiRecommendBacktest
-	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays)
+	// 023 批次 F2：本方法此前**未按用户过滤** —— 回测行含 SystemPrompt / UserPrompt
+	// 全文快照，跨用户统计会把他人的回测明细读进来。补 user_id 条件。
+	q := applyBacktestPeriodFilter(db.Dao.Model(&models.AiRecommendBacktest{}), periodDays).
+		Where("user_id = ?", a.userID)
 	if err := q.Find(&list).Error; err != nil {
 		return nil, err
 	}
@@ -987,7 +991,10 @@ func (a *RecommendBacktestApi) countPendingBacktest(periodDays int) int {
 	}
 
 	var recs []models.AiRecommendStocks
+	// 023 批次 F7：此处此前**未按用户过滤**，待回测计数会把他人的推荐一并计入；
+	// 而同一函数里的「已回测集合」是按用户过滤的 → 计数口径自相矛盾。两侧对齐。
 	if err := db.Dao.Model(&models.AiRecommendStocks{}).
+		Where("user_id = ?", a.userID).
 		Select("id", "data_time", "created_at").Find(&recs).Error; err != nil {
 		logger.SugaredLogger.Warnf("统计待回测条数失败: %v", err)
 		return 0

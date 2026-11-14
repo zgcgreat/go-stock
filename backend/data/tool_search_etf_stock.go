@@ -104,6 +104,9 @@ func handleAiRecommendStocks(o *OpenAi, funcArguments string, ctx *ToolContext) 
 	}
 
 	pageData, svcErr := NewAiRecommendStocksService().GetAiRecommendStocksList(&models.AiRecommendStocksQuery{
+		// 023 批次 F5：旧版 Agent 工具同样必须注入归属用户，
+		// 漏传时 UserID=0 → 过滤被跳过 → 返回全站推荐记录。
+		UserID:    ctx.UserID,
 		StartDate: startDate,
 		EndDate:   endDate,
 		Page:      int(pageNo),

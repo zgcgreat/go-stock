@@ -204,6 +204,12 @@ func (receiver AIResponseResult) TableName() string {
 
 // AIResponseResultQuery 分页查询参数
 type AIResponseResultQuery struct {
+	// UserID 用户隔离：查询归属用户（Web 端 >0；桌面端 0=不过滤）。
+	//
+	// 023 批次 F4：新增字段。**必须**带 `json:"-" form:"-"` —— 该结构体可能被
+	// ShouldBindQuery 直接绑定到请求参数，若保留可绑定标签，客户端可传 userId=他人
+	// 伪造归属，读取他人 AI 分析历史。
+	UserID    uint   `json:"-" form:"-"`                 // 用户隔离（不接受客户端传入）
 	Page      int    `form:"page" json:"page"`           // 页码
 	PageSize  int    `form:"pageSize" json:"pageSize"`   // 每页大小
 	ChatId    string `form:"chatId" json:"chatId"`       // 聊天ID筛选

@@ -121,6 +121,10 @@ func autoSaveRecommendRecords(ctx context.Context, question, response string) {
 			rec.PromptHash = meta.SysPromptHash
 			rec.SysPromptVersion = meta.SysPromptVersion
 			rec.SkillId = meta.SkillId
+			// 023 批次 F8：兜底保存路径同样必须带上归属用户。
+			// 原实现漏了 UserID → Agent 兜底保存的推荐落到 user_id=0，
+			// Web 用户看不到自己刚产生的推荐。
+			rec.UserID = meta.UserID
 		}
 		if info, ok := priceMap[tools.GetStockCode(suffixedCode)]; ok {
 			rec.StockPrice = info.Price

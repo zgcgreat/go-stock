@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/models"
 )
@@ -129,6 +130,22 @@ func promptTemplateNameMap() map[int]string {
 		m[t.ID] = t.Name
 	}
 	return m
+}
+
+// promptTemplateNameForUser 按归属解析模板名称（私有优先 → 平台预置 → 已发布公共）。
+//
+// 023 批次：templateId 来自客户端 query，若直接用全表映射（promptTemplateNameMap），
+// 跨用户传他人私有模板 ID 即可拿到其**名称** —— 数据行虽已按 user_id 过滤，
+// 名称却未过滤，构成「读路径口径分裂」的弱泄露。这里与数据侧同口径：
+// 解析不到 → 返回空名。
+//
+// 桌面端（userID=0）行为不变：其模板均为 user_id=0，落在平台预置回落分支内。
+func promptTemplateNameForUser(userID uint, templateID int) string {
+	tmpl, ok := data.ResolvePromptTemplateForUser(userID, templateID)
+	if !ok {
+		return ""
+	}
+	return tmpl.Name
 }
 
 // ---- 统计计算 ----
@@ -376,14 +393,16 @@ func (a *RecommendBacktestApi) TemplateBacktestDetail(templateId, periodDays int
 	if templateId < 0 {
 		templateId = 0
 	}
-	rows, err := loadBacktestRowsByTemplate(templateId, periodDays)
+	rows, err := loadBacktestRowsByTemplate(a.userID, templateId, periodDays)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
 		return &TemplateStat{
-			TemplateID:   templateId,
-			TemplateName: promptTemplateNameMap()[templateId],
+			TemplateID: templateId,
+			// 023 批次：模板名按归属解析（与数据过滤同口径），
+			// 不可用全表映射 —— 否则传他人私有模板 ID 即可拿到其名称。
+			TemplateName: promptTemplateNameForUser(a.userID, templateId),
 			CV:           -1,
 		}, nil
 	}
@@ -400,15 +419,34 @@ func (a *RecommendBacktestApi) TemplateBacktestDetail(templateId, periodDays int
 	return &TemplateStat{TemplateID: templateId, CV: -1}, nil
 }
 
+// resolveTemplateContentForUser 按归属解析模板内容（私有优先 → 共享回落）。
+//
+// 023 批次 F1：抽取为共用函数，避免 loadBacktestRowsByTemplate 与 ListBacktestByTemplate
+// 两处各写一份模板查询而产生口径漂移（同一模板 ID 在两处解析结果必须一致）。
+func resolveTemplateContentForUser(userID uint, templateID int) (string, bool) {
+	tmpl, ok := data.ResolvePromptTemplateForUser(userID, templateID)
+	if !ok {
+		return "", false
+	}
+	c := strings.TrimSpace(tmpl.Content)
+	if c == "" {
+		return "", false
+	}
+	return c, true
+}
+
 // loadBacktestRowsByTemplate 加载某模板的全部回测行：优先按 sys_prompt_id 匹配；
 // 兼容存量 sys_prompt_id=0 的行——若模板内容是其系统提示词快照的前缀则同样命中
 // （substr 精确前缀比较，无 LIKE 通配符误匹配问题）。periodDays>0 时仅取该持有期。
-func loadBacktestRowsByTemplate(templateId, periodDays int) ([]models.AiRecommendBacktest, error) {
-	q := db.Dao.Model(&models.AiRecommendBacktest{})
+//
+// 023 批次 F1：userID 参数是**必需**的隔离维度 —— 回测行含 SystemPrompt / UserPrompt
+// 全文快照，缺了 user_id 条件即可读出他人的回测明细。
+// 模板本身也按归属解析（data.ResolvePromptTemplateForUser：私有优先 → 共享回落），
+// 避免用他人私有模板的内容做前缀反查。
+func loadBacktestRowsByTemplate(userID uint, templateId, periodDays int) ([]models.AiRecommendBacktest, error) {
+	q := db.Dao.Model(&models.AiRecommendBacktest{}).Where("user_id = ?", userID)
 	if templateId > 0 {
-		var tmpl models.PromptTemplate
-		if err := db.Dao.Model(&models.PromptTemplate{}).Where("id = ?", templateId).First(&tmpl).Error; err == nil && strings.TrimSpace(tmpl.Content) != "" {
-			c := strings.TrimSpace(tmpl.Content)
+		if c, ok := resolveTemplateContentForUser(userID, templateId); ok {
 			q = q.Where("sys_prompt_id = ? OR (sys_prompt_id = 0 AND substr(system_prompt, 1, length(?)) = ?)", templateId, c, c)
 		} else {
 			q = q.Where("sys_prompt_id = ?", templateId)
@@ -433,11 +471,10 @@ func (a *RecommendBacktestApi) ListBacktestByTemplate(page, pageSize, templateId
 	if pageSize <= 0 || pageSize > 200 {
 		pageSize = 20
 	}
-	q := db.Dao.Model(&models.AiRecommendBacktest{})
+	// 023 批次 F1：补 user_id 条件 —— 回测行含提示词全文快照，缺条件即跨用户泄露。
+	q := db.Dao.Model(&models.AiRecommendBacktest{}).Where("user_id = ?", a.userID)
 	if templateId > 0 {
-		var tmpl models.PromptTemplate
-		if err := db.Dao.Model(&models.PromptTemplate{}).Where("id = ?", templateId).First(&tmpl).Error; err == nil && strings.TrimSpace(tmpl.Content) != "" {
-			c := strings.TrimSpace(tmpl.Content)
+		if c, ok := resolveTemplateContentForUser(a.userID, templateId); ok {
 			q = q.Where("sys_prompt_id = ? OR (sys_prompt_id = 0 AND substr(system_prompt, 1, length(?)) = ?)", templateId, c, c)
 		} else {
 			q = q.Where("sys_prompt_id = ?", templateId)
@@ -475,7 +512,8 @@ func (a *RecommendBacktestApi) ListBacktestBySkill(page, pageSize int, skillId s
 	if pageSize <= 0 || pageSize > 200 {
 		pageSize = 20
 	}
-	q := db.Dao.Model(&models.AiRecommendBacktest{})
+	// 023 批次 F1：补 user_id 条件 —— 按技能筛选同样必须限定在本用户范围内。
+	q := db.Dao.Model(&models.AiRecommendBacktest{}).Where("user_id = ?", a.userID)
 	skillId = strings.TrimSpace(skillId)
 	if skillId != "" {
 		q = q.Where("skill_id = ?", skillId)

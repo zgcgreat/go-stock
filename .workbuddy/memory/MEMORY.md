@@ -63,17 +63,40 @@
 - ⚠️ **L-32**：**子串定位会误命中**：`Delete` 是 `DeletedAt` 的子串 → 顺序断言用完整调用模式，不用裸子串。
 - ⚠️ **L-33**：本机 Python 运行时 shim 与 `os.path` 有**确定性互作**（`-c` 正常、脚本内稳定失败）。本仓脚本一律**字符串拼路径**。
 - ⚠️ **L-34**：**读被功能开关门控、写不被门控 = 保存即清空私有数据**。管理面读路径必须与写路径同口径。
+- ⚠️ **L-35**：`body()` 提取的函数体**含签名行** → 用形参名定位顺序 = 恒真假 PASS。顺序断言必须用**分支内部的语义锚点**。
+- ⚠️ **L-36**：同函数内多处**相同**子串 → `in` 判定只查一处 = 假 PASS。必须 count≥N + 按语义分段定位。
+- ⚠️ **L-37**：破坏锚点**不连续**（中间夹注释行）→ `replace` 静默替换 0 次 = **空破坏 = 假绿**。破坏必须校验内容真变了。
+- ⚠️ **L-38**：`rfind` 会命中函数**开头**的同名语句 → 判「末尾语义」用 `find(sub, start)`。
+- ⚠️ **L-39**：负向判定要**期望全集命中**（任一命中会放过弱断言）。
+- ⚠️ **L-40**：数据按 user_id 过滤了、**名称等元信息走全表** = 同口径漏点（ID 来自客户端 + 全表映射 = 可利用）。
+- ⚠️ **L-41**：判「副本」只用凭据相同会大量误报（多配置共用同一 key 是常态）→ 必须叠加非机密内容实质相同。
 - ⚠️ **L-25**：端点「缺失」≠ 功能「缺失」→ **先查消费方，再查能力**；**假成功比缺失更危险**。
 - ⚠️ **L-26/L-27**：参数里的外部 ID 必须与「运行时可解析范围」一致；**先校验后落库**，失败路径不留半成品。
 - ⚠️ **L-23**：新增工具栏按钮必须先查重名（同名碰撞 = 能力不可达）。
 - ⚠️ **L-24**：移植函数体 ≠ 函数可用，import 清单要单独核对。
 
+## 023 隔离越权修复 + 共享副本收敛
+- **审计推翻了 013/014「隔离已收敛」与 022「共享只存一份已落地」**：实测 5 处 P0 跨用户读写（3 处能读出他人**私有提示词全文**）+ 3 对跨 owner 副本。
+- **越权点第四形态**：铁律 3「签名带 userID ≠ 调用方真传了」的**方法级**变体 → **实例持有 userID ≠ 方法体内真的用了它**（`RecommendBacktestApi` 持有 `a.userID` 但查询没加条件）。
+- **第四形态之五**：Agent 工具用**无 ctx 版**构造器（`NewDataToolWrapper`）→ 天然拿不到 userID → 须改 `NewDataToolWrapperWithCtx`。
+- **Resolve 三级口径**（`data.ResolvePromptTemplateForUser`）：私有(user_id=userID) → 平台预置(user_id=0) → 已发布公共(is_public=true) → 读不到。与 022 `ResolveAIConfigForUser` 同构。
+- ⚠️ **缓存键必须含 userID**（`map[promptTemplateCacheKey]{userID,id}`）：引入私有优先后**同一模板 ID 对不同用户结果不同**，键不含 userID = 属主读过一次后他人命中缓存 = **缓存串味成越权**。
+- ⚠️ **防伪造归属标签**：归属字段必须 `json:"-" form:"-"`，否则 `ShouldBindQuery` 可被客户端伪造 userId。
+- ⚠️ **跨 owner 收敛三条严格判据**：`api_key` 逐字符同 + `extra_headers` 逐字符同 + `aiConfigContentEqual` 非机密字段实质同；**先重写引用后删行**。NULL/`''` 零值差异会让指纹天然不等 → 必须先归一。
+- **F10（实机新发现）**：`TemplateBacktestDetail` 空行分支用全表 `promptTemplateNameMap()[id]` 取名 → 传他人私有模板 ID 即可拿到名称 → 改 `promptTemplateNameForUser`（同口径）。
+- 迁移幂等实测：二次启动「归一 0 行、收敛重复 0 行」；`ai_config` 24→21 行（9 共享 + 12 私有），**真副本对数 = 0**（粗判据 4 对为「同 key 不同名」，按保守原则保留）。
+- 验证体系：守卫 42/42 + 负向 18/18 + Go 测试 4/4 + **Go 测试负向 4/4** + 实机 API 14/14 + Playwright UI 2/2。
+- **Go 测试必须用 `t.TempDir()` 独立库**（`backend/data` 下既有测试直连生产库 `../../data/stock.db`！别效仿）；驱动名是 `sqlite`（modernc）非 `sqlite3`；需显式 `sqlDB.Close()` 否则 Windows 删临时目录报文件占用。
+
 ## 待办欠账
 - ~~**021 遗留**~~ → **022 已关闭**：① 私有 AI 配置运行时不可解析（`NewDeepSeekOpenAi` 只查全局池）→ `ResolveAIConfigForUser` 私有优先回落；② `ai_config.user_id` 为 NULL → 全局配置查不到 → 迁移归一 13 行后恢复可见；③ 共享 AI 配置被逐用户复制成 N 份 → 写路径幂等 + 去重收敛（89→24 行，引用重写 2 处）。
+- **023 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **双轨统一**（实机已量化：列表口径不含 `user_id=0 且 is_public=0` 的纯平台预置）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`custom_strategies` 是否改判共享型（需产品确认）｜`chat_memory` 71 行 NULL 归属认领｜`promptTemplateNameMap`/`loadPromptTemplatesCached` 全表读（P2-6）｜`applySignalUserFilter` 重复实现｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空（**更早的历史欠账**，比对 .022bak 确认非 023 造成）｜`ai_config` 4 对「同 key 不同名」保留。
+- **前端既有缺陷（023 实机发现，非 023 引入）**：`frontend/src/components/FloatingAgentAssistant.vue:708` 调用 `modelLabelForConfig` 但该文件未定义它 → Agent 助手浮窗 ReferenceError（属 014 组件级欠账）。
 - **013** — 24 项端点级三层接线欠账 + 16 业务型假 stub（模板 `.devflow/012-.../alignment-matrix.md` §7.2）。待确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014** — 组件级大改：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
 - **014 二轮(P2)**：GAP-03 迁移跨引擎可移植性｜GAP-06 文件型存储迁移脚本｜`tool_daily_operation_plan.go` 写路径归属(`:91/:248/:472/:518`)。
 - 工作区有大量与批次无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等）**仍未提交、勿 `git add -A`**。
 
 ## 批次提交记录
-- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜**022 `887aed3`**（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）。
+- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜022 `887aed3`（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）｜**023**（隔离越权修复：5 处 P0 跨用户读写 + 3 对跨 owner 副本收敛 + 缓存 userID 维度 + F10 名称泄露）。
+
