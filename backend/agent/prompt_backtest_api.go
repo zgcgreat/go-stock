@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -45,6 +46,29 @@ func (a *PromptBacktestApi) ownedTask(taskId uint) (*models.PromptBacktestTask, 
 		return nil, fmt.Errorf("任务不存在")
 	}
 	return &task, nil
+}
+
+// resolveBacktestTemplates 按「私有优先 → 共享回落」解析回测任务引用的模板集合。
+//
+// 024 批次 F2：原实现是 `Where("id IN ?")` 全表读 —— 客户端提供的 templateIds
+// 可以引用**他人的私有模板**，导致两处越权：
+//  1. 他人模板的 **content** 被送去调 AI（借用他人提示词与算力额度）；
+//  2. 他人模板的 **name** 被拼进任务名（`params.Name = names 拼接`）。
+//
+// 语义取舍（D2）：任一 ID 解析不到 → **整体拒绝**，不静默跳过。
+// 静默跳过会让用户以为对比了 3 个模板、实际只跑了 1 个 —— 假成功比失败更危险（L-25）。
+//
+// 桌面端（userID=0）走 Resolve 的桌面分支：不过滤，按 ID 直取，行为不变（不变量 I4）。
+func resolveBacktestTemplates(userID uint, ids []int) ([]models.PromptTemplate, error) {
+	tmpls := make([]models.PromptTemplate, 0, len(ids))
+	for _, id := range ids {
+		t, ok := data.ResolvePromptTemplateForUser(userID, id)
+		if !ok {
+			return nil, fmt.Errorf("提示词模板不存在或无权访问：%d", id)
+		}
+		tmpls = append(tmpls, *t)
+	}
+	return tmpls, nil
 }
 
 // PromptBacktestCreateParams 创建任务参数。
@@ -124,16 +148,20 @@ func (a *PromptBacktestApi) CreatePromptBacktestTask(ctx context.Context, params
 	if params.StartDate == "" || params.EndDate == "" || params.StartDate > params.EndDate {
 		return nil, fmt.Errorf("日期区间无效")
 	}
-	// 校验模板存在
-	var cnt int64
-	db.Dao.Model(&models.PromptTemplate{}).Where("id IN ?", ids).Count(&cnt)
-	if int(cnt) != len(ids) {
-		return nil, fmt.Errorf("部分提示词模板不存在或已删除")
+	// 024 批次 F2：按可见性逐个解析模板；任一不可见即整体拒绝。
+	//
+	// 原实现是「全表 Count 存在性校验 + 全表 Find 取名」：
+	//   - 全表校验 → 他人私有模板也算「存在」，越权通过；
+	//   - 全表取名 → 他人模板名被拼进任务名；
+	//   - 且 Count 与 len(ids) 比较，**templateIds 含重复 ID 时会误报**
+	//     「部分提示词模板不存在」（重复 ID 不会让 Count 变多）。
+	// 逐个解析天然处理重复，也天然带归属校验。
+	tmpls, err := resolveBacktestTemplates(a.userID, ids)
+	if err != nil {
+		return nil, err
 	}
 	if params.Name == "" {
 		var names []string
-		var tmpls []models.PromptTemplate
-		db.Dao.Model(&models.PromptTemplate{}).Where("id IN ?", ids).Find(&tmpls)
 		for _, t := range tmpls {
 			names = append(names, t.Name)
 		}
@@ -210,7 +238,9 @@ func (a *PromptBacktestApi) GetPromptBacktestTaskDetail(taskId uint) (*PromptBac
 		return nil, err
 	}
 
-	nameMap := promptTemplateNameMap()
+	// 024 批次 F4：名称映射限定为该用户可见的模板 ——
+	// 存量任务可能引用了他人私有模板（修复前创建），全表映射会泄露其名称。
+	nameMap := promptTemplateNameMap(a.userID)
 	stats := computePromptBacktestStats(task, picks, nameMap)
 	return &PromptBacktestTaskDetail{Task: &task, Stats: stats}, nil
 }

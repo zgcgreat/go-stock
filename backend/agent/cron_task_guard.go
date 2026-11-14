@@ -166,7 +166,12 @@ func checkPromptTemplateOwnership(id int, userID uint) error {
 	if err := db.Dao.Model(&models.PromptTemplate{}).Where("id = ?", id).First(&template).Error; err != nil {
 		return fmt.Errorf("引用的提示词模板不存在：%d", id)
 	}
-	if template.UserID == userID || template.UserID == 0 || template.IsPublic {
+	// 024 批次 F1：可见性判定统一到 data.PromptTemplateVisibleTo（与列表谓词同语义）。
+	//
+	// 原写法 `template.UserID == userID || template.UserID == 0 || template.IsPublic`
+	// 在桌面端（userID=0）会**误拒自己的私有模板**（uid=1 的行：1==0 假 / 0==0 假 / 非公开），
+	// 违反不变量 I4「桌面端行为完全不变」。
+	if data.PromptTemplateVisibleTo(template, userID) {
 		return nil
 	}
 	return fmt.Errorf("无权引用他人的提示词模板：%d", id)

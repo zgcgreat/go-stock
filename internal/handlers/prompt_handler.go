@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/models"
 	"go-stock/internal/middleware"
@@ -33,7 +34,12 @@ func GetPromptTemplates(c *gin.Context) {
 
 	query := db.Dao
 
-	query = query.Where("user_id = ? OR is_public = ?", userID, true)
+	// 024 批次 F1：可见性谓词统一到 data.ApplyPromptTemplateVisibility（全仓唯一定义）。
+	//
+	// 原写法 `user_id = ? OR is_public = ?` 缺 `user_id = 0` 分支 → 平台预置模板
+	// 「详情能打开、列表里选不到」（与 Resolve 三级解析口径分裂）。
+	// 统一后：自己的 + 平台预置(user_id=0) + 别人主动公开的(is_public)。
+	query = data.ApplyPromptTemplateVisibility(query, userID)
 
 	if name := c.Query("name"); name != "" {
 		query = query.Where("name LIKE ?", "%"+name+"%")

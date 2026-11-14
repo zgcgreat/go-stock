@@ -85,6 +85,10 @@ func handleSaveCustomStrategy(o *OpenAi, funcArguments string, ctx *ToolContext)
 		Query:       query,
 		Description: strings.TrimSpace(args.Get("description").String()),
 		SortOrder:   int(args.Get("sortOrder").Int()),
+		// 024 批次 F3：共享型数据 —— 落库归属固定为共享标记（只存一份）。
+		// 与 Agent 新工具（backend/agent/tools/data_tools_wrapper.go）保持一致，
+		// 避免同一工具的两个实现行为分裂（旧版落共享、新版落私有）。
+		UserID: CustomStrategySharedOwner,
 	}
 	if id := args.Get("id").Int(); id > 0 {
 		strategy.ID = uint(id)

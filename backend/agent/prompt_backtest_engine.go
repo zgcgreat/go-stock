@@ -342,8 +342,14 @@ func runPromptBacktestTask(ctx context.Context, taskId uint) error {
 	if len(tmplIds) == 0 {
 		return finishTaskFailed(&task, start, "任务未包含有效模板")
 	}
-	var templates []models.PromptTemplate
-	if err := db.Dao.Model(&models.PromptTemplate{}).Where("id IN ?", tmplIds).Find(&templates).Error; err != nil || len(templates) == 0 {
+	// 024 批次 F2：存量任务同样按可见性二次校验 ——
+	// 修复前创建、引用了他人私有模板的任务必须失败，
+	// 不得再继续把别人的模板内容送去调 AI。
+	templates, err := resolveBacktestTemplates(task.UserID, tmplIds)
+	if err != nil {
+		return finishTaskFailed(&task, start, "提示词模板校验失败："+err.Error())
+	}
+	if len(templates) == 0 {
 		return finishTaskFailed(&task, start, "提示词模板查询失败或已删除")
 	}
 

@@ -327,6 +327,10 @@ func AutoMigrate() {
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
 	data.MigrateSharedAIConfigData()
 
+	// 024 批次：custom_strategies 是共享型数据（读路径全开），存量私有行归并为共享行。
+	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
+	data.MigrateSharedCustomStrategyData()
+
 	//updateMultipleModel()
 
 	// 初始化 global_stock_index_cache 定时任务

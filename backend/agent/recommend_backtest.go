@@ -335,7 +335,7 @@ func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, 
 	// 快照模板 ID：推荐记录缺失时（存量/旧路径）按系统提示词前缀反查兜底
 	bt.SysPromptId = r.SysPromptId
 	if bt.SysPromptId == 0 {
-		bt.SysPromptId = matchPromptTemplateID(r.SystemPrompt)
+		bt.SysPromptId = matchPromptTemplateID(r.SystemPrompt, a.userID)
 	}
 	// 快照技能 ID（目录名，逗号分隔；空=未使用技能）。存量记录无此字段时留空，
 	// 技能维度统计仅覆盖技能推荐的新记录。
@@ -925,7 +925,7 @@ func (a *RecommendBacktestApi) BacktestStats(periodDays int) (*BacktestStats, er
 	stats.ByUserPrompt = finalizeGroups(usrAcc)
 	stats.BySkill = finalizeGroups(skillAcc)
 	// 模板维度在 computeTemplateStats 内部去重（与上方口径一致）
-	stats.ByTemplate = computeTemplateStats(list, false)
+	stats.ByTemplate = computeTemplateStats(list, false, a.userID)
 	stats.BestModel = bestGroup(stats.ByModel)
 	stats.BestSystemPrompt = bestGroup(stats.BySystemPrompt)
 	stats.BestUserPrompt = bestGroup(stats.ByUserPrompt)

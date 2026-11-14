@@ -7864,9 +7864,15 @@ func GetAllDataTools() []tool.BaseTool {
 				Query:       query,
 				Description: strings.TrimSpace(parsed.Get("description").String()),
 				SortOrder:   int(parsed.Get("sortOrder").Int()),
-				// 023 批次 F8：必须带上归属用户 —— 原实现漏了 UserID，
-				// Agent 保存的自定义策略全部落到 user_id=0（全局）。
-				UserID: agentUserID(ctx),
+				// 024 批次 F3：本表是**共享型数据**（读路径全开，所有用户可见），
+				// 按 022 铁律「所有用户都能看到的数据就只存一份」，落库归属固定为共享标记。
+				//
+				// 023 批次 F8 曾在此注入 `UserID: agentUserID(ctx)`，注释写的是
+				// 「原实现漏了 UserID，Agent 保存的自定义策略全部落到 user_id=0（全局）」——
+				// 但那是**未判定数据性质**的前提下把「漏了归属注入」当成 bug 修：
+				// user_id=0 恰恰是共享型数据的正确落库值，注入用户 ID 反而制造副本。
+				// 显式写 0 并说明理由，避免下一个批次再「顺手补上」。
+				UserID: data.CustomStrategySharedOwner,
 			}
 			if id := parsed.Get("id").Int(); id > 0 {
 				strategy.ID = uint(id)

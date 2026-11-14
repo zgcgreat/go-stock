@@ -167,13 +167,9 @@ func applySourceFilter(dbQuery *gorm.DB, source string) *gorm.DB {
 	return dbQuery
 }
 
-// applySignalUserFilter 用户隔离过滤：userID > 0 时仅本用户（Web）；0 不过滤（桌面单用户）。
-func applySignalUserFilter(dbQuery *gorm.DB, userID uint) *gorm.DB {
-	if userID > 0 {
-		return dbQuery.Where("user_id = ?", userID)
-	}
-	return dbQuery
-}
+// 024 批次 F5：删除本文件私有的 applySignalUserFilter，统一改用 user_filter.go 的
+// ApplyUserFilter（全仓唯一过滤助手，MEMORY.md 约定）。
+// 两者语义完全一致（userID > 0 → user_id = ?；否则不过滤），保留两份只会漂移。
 
 // GetSignalRecordPage 分页查询流水：Keyword 模糊匹配代码/名称，
 // StartTime/EndTime 按信号所在 K 线时间（bar_time，Unix 秒）筛选，结果按 K 线时间倒序。
@@ -187,7 +183,7 @@ func (s *SignalRecordService) GetSignalRecordPage(query models.SignalRecordQuery
 	}
 
 	dbQuery := db.Dao.Model(&models.SignalRecord{})
-	dbQuery = applySignalUserFilter(dbQuery, userID)
+	dbQuery = ApplyUserFilter(dbQuery, userID)
 	if kw := strings.TrimSpace(query.Keyword); kw != "" {
 		like := "%" + kw + "%"
 		dbQuery = dbQuery.Where("code LIKE ? OR name LIKE ?", like, like)
@@ -243,7 +239,7 @@ func (s *SignalRecordService) ClearSignalRecords(source string, userID uint) err
 		db.Dao.Session(&gorm.Session{AllowGlobalUpdate: true}).Model(&models.SignalRecord{}),
 		source,
 	)
-	query = applySignalUserFilter(query, userID)
+	query = ApplyUserFilter(query, userID)
 	return query.Delete(&models.SignalRecord{}).Error
 }
 
@@ -302,7 +298,7 @@ const statsLookbackSec = 120 * 86400
 func (s *SignalRecordService) GetSignalStats(query models.SignalStatQuery, userID uint) (*models.SignalStatResult, error) {
 	startTime, endTime := query.StartTime, query.EndTime
 	dbQuery := db.Dao.Model(&models.SignalRecord{}).Where("family = ?", "buysell")
-	dbQuery = applySignalUserFilter(dbQuery, userID)
+	dbQuery = ApplyUserFilter(dbQuery, userID)
 	dbQuery = applySourceFilter(dbQuery, query.Source)
 	if endTime > 0 {
 		dbQuery = dbQuery.Where("bar_time <= ?", endTime)

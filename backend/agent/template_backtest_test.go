@@ -91,10 +91,13 @@ func TestDominantPeriod(t *testing.T) {
 
 func TestMatchPromptTemplateIDNoCache(t *testing.T) {
 	// 未初始化 DB 时缓存列表为空，任何提示词都应返回 0（不 panic）
-	if id := matchPromptTemplateID("任意内容"); id != 0 {
+	//
+	// 024 批次 F4：matchPromptTemplateID 增加 userID 形参（反查范围 = 该用户可见的模板），
+	// 此处用桌面语义 0（不过滤）保持原测试意图。
+	if id := matchPromptTemplateID("任意内容", 0); id != 0 {
 		t.Errorf("空缓存应返回 0，实际 %d", id)
 	}
-	if id := matchPromptTemplateID(""); id != 0 {
+	if id := matchPromptTemplateID("", 0); id != 0 {
 		t.Errorf("空提示词应返回 0，实际 %d", id)
 	}
 }

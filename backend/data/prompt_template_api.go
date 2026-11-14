@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -19,16 +21,16 @@ func (t PromptTemplateApi) GetPromptTemplates(name string, promptType string, us
 	var result []models.PromptTemplate
 	uid := firstUserID(userID)
 	if name != "" && promptType != "" {
-		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ? and type=?", "%"+name+"%", promptType).Find(&result)
+		ApplyPromptTemplateVisibility(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ? and type=?", "%"+name+"%", promptType).Find(&result)
 	}
 	if name != "" && promptType == "" {
-		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ?", "%"+name+"%").Find(&result)
+		ApplyPromptTemplateVisibility(db.Dao.Model(&models.PromptTemplate{}), uid).Where("name LIKE ?", "%"+name+"%").Find(&result)
 	}
 	if name == "" && promptType != "" {
-		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Where("type=?", promptType).Find(&result)
+		ApplyPromptTemplateVisibility(db.Dao.Model(&models.PromptTemplate{}), uid).Where("type=?", promptType).Find(&result)
 	}
 	if name == "" && promptType == "" {
-		ApplyUserFilter(db.Dao.Model(&models.PromptTemplate{}), uid).Find(&result)
+		ApplyPromptTemplateVisibility(db.Dao.Model(&models.PromptTemplate{}), uid).Find(&result)
 	}
 
 	return &result
@@ -41,7 +43,9 @@ func (t PromptTemplateApi) GetPromptTemplateList(query *models.PromptTemplateQue
 
 	q := db.Dao.Model(&models.PromptTemplate{})
 	// 014 批次 F05：按 query.UserID 隔离（桌面端 0=不过滤）。
-	q = ApplyUserFilter(q, query.UserID)
+	// 024 批次 F1：改用统一可见性谓词 —— 桌面端 userID=0 仍不过滤，行为不变；
+	// Web 端可见范围 = 自己的 + 平台预置(user_id=0) + 别人公开的(is_public)。
+	q = ApplyPromptTemplateVisibility(q, query.UserID)
 
 	// 构建查询条件
 	if query.Name != "" {
@@ -187,6 +191,46 @@ func (t PromptTemplateApi) GetUserPromptTemplateByID(id int, userID uint) string
 	return prompt.Content
 }
 
+// ApplyPromptTemplateVisibility 提示词模板的可见性谓词（024 批次 F1：全仓唯一定义）。
+//
+// 语义：自己的私有模板 + 平台预置模板(user_id=0) + 别人主动公开的模板(is_public=true)。
+// userID=0（桌面端单用户）→ 不过滤，沿用桌面语义。
+//
+// 两个共享分支是**独立**的，含义不同，不可压成一维：
+//   - user_id = 0      → 实例级平台预置，物理只存一份，无人可改；
+//   - is_public = true → 发布者主动公开自己的模板，仍是发布者那一份，**发布者保留写权限**。
+// 谓词只负责「可见性」，写权限归属由写路径单独处理（私有优先 → 平台预置回落）。
+//
+// 本函数是原先五处分散口径的**唯一来源**（024 批次审计结论）：
+//   - internal/handlers/prompt_handler.go  GetPromptTemplates（Web 列表唯一入口）
+//   - backend/data/prompt_template_api.go GetPromptTemplates（桌面）
+//   - backend/data/prompt_template_api.go GetPromptTemplateList（桌面分页）
+//   - backend/data/prompt_template_api.go ResolvePromptTemplateForUser（运行时逐条解析）
+//   - backend/agent/cron_task_guard.go    checkPromptTemplateOwnership（定时任务守卫）
+//
+// 统一前 P1（列表）比 P4（解析）**窄**：P1 不含 user_id=0 分支 → 平台预置模板
+// 「详情能打开、列表里选不到」。统一后两者语义等价。
+func ApplyPromptTemplateVisibility(q *gorm.DB, userID uint) *gorm.DB {
+	if userID == 0 {
+		return q
+	}
+	// 占位符与参数必须**一一对应**：谓词里只有 2 个 ?（user_id 与 is_public），
+	// 「user_id = 0」是字面量。首版误传了 3 个参数（多传一个 userID），
+	// 运行时 SQL 变成 `is_public = 7` → 公开模板对所有用户都不可见。
+	// 该缺陷是 Go 单元测试抓出来的 —— 守卫的文本断言查不出参数错位。
+	return q.Where("(user_id = ? OR user_id = 0 OR is_public = ?)", userID, true)
+}
+
+// PromptTemplateVisibleTo 判断某条模板对某用户是否可见。
+// 与 ApplyPromptTemplateVisibility **同语义**（逐条判断版），
+// 供无法用 SQL 谓词表达的场景使用（如 cron 守卫已取出行后判定）。
+func PromptTemplateVisibleTo(t models.PromptTemplate, userID uint) bool {
+	if userID == 0 {
+		return true
+	}
+	return t.UserID == userID || t.UserID == 0 || t.IsPublic
+}
+
 // ResolvePromptTemplateForUser 按「私有优先 → 共享回落」解析一条提示词模板。
 //
 // 023 批次 F3：这是提示词模板运行时解析的**唯一口径**，与 022 的
@@ -210,6 +254,18 @@ func (t PromptTemplateApi) GetUserPromptTemplateByID(id int, userID uint) string
 // 三者合起来正是本函数的三个分支，避免「守卫放行 → 列表可见 → 运行期读不到」的口径分裂。
 func ResolvePromptTemplateForUser(userID uint, templateID int) (*models.PromptTemplate, bool) {
 	if db.Dao == nil || templateID <= 0 {
+		return nil, false
+	}
+	// 桌面端语义（userID=0）：单用户环境，不过滤，直接按 ID 取。
+	//
+	// 024 批次 F1 修正：023 引入本函数时漏了这条分支 → 桌面端 Agent 选自己的
+	// 私有模板（uid=1 的 19 个）会解析失败、系统提示词静默变空。
+	// 违反不变量 I4「桌面端行为完全不变」。
+	if userID == 0 {
+		var desktop models.PromptTemplate
+		if err := db.Dao.Where("id = ?", templateID).First(&desktop).Error; err == nil {
+			return &desktop, true
+		}
 		return nil, false
 	}
 	// 1) 私有优先

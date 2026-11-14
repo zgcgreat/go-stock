@@ -2006,16 +2006,20 @@ func GetCustomStrategyList(c *gin.Context) {
 }
 
 // SaveCustomStrategy 创建或更新自定义策略
-// 014 批次 T09（AC-10）：写操作已挂 AdminRequired（路由层），
-// 此处再把归属 user_id 由服务端注入，请求体里的 userId 一律忽略，防止冒名写入。
+//
+// 024 批次 F3：本表是**共享型数据**（读路径不带任何 user_id 条件，所有用户可见），
+// 按 022 铁律「所有用户都能看到的数据就只存一份」，落库归属固定为共享标记。
+//
+// 原 014 批次 T09 的「服务端注入归属」对本表**不适用** —— 那是按私有型数据设计的；
+// 在共享型表上注入用户 ID 会造成「读共享 + 写私有 = 每次保存复制一份」的副本问题
+// （L-29），且副本对所有用户可见。请求体里的 userId 一律忽略。
 func SaveCustomStrategy(c *gin.Context) {
 	var strategy models.CustomStrategy
 	if err := c.ShouldBindJSON(&strategy); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
 		return
 	}
-	userID, _ := middleware.GetUserIDFromContext(c)
-	strategy.UserID = userID
+	strategy.UserID = data.CustomStrategySharedOwner
 
 	result := data.NewCustomStrategyApi().SaveCustomStrategy(strategy)
 	if result == "添加成功" || result == "更新成功" {

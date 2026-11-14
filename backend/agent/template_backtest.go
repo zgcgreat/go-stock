@@ -80,41 +80,69 @@ func templateScore(excessWinRate, avgExcess, cv float64) float64 {
 
 // ---- 提示词模板列表缓存（反查 ID 用，5 分钟 TTL；与 sysprompt_cache.go 的按 ID 缓存互补） ----
 
-var promptTemplateListCache struct {
-	sync.Mutex
+// promptTemplateListCacheEntry 单个用户的模板列表缓存项。
+type promptTemplateListCacheEntry struct {
 	loadedAt time.Time
 	items    []models.PromptTemplate
 }
 
-// loadPromptTemplatesCached 加载全部提示词模板（带 5 分钟 TTL 缓存，查询失败退回旧缓存）。
-func loadPromptTemplatesCached() []models.PromptTemplate {
+// promptTemplateListCache 提示词模板列表缓存。
+//
+// 024 批次 F4：缓存键升维含 userID —— 引入可见性过滤后，同一模板集合对不同用户
+// **不同**；不含 userID 的缓存会让属主读过一次后，别人命中到同一份内容 → 缓存串味成越权。
+// 与 023 批次给 promptTemplateCache 升维（map[int] → map[{userID,id}]）同构。
+var promptTemplateListCache struct {
+	sync.Mutex
+	entries map[uint]promptTemplateListCacheEntry
+}
+
+// loadPromptTemplatesCached 加载**该用户可见**的提示词模板（带 5 分钟 TTL 缓存，按 userID 分桶，
+// 查询失败退回该用户的旧缓存）。
+//
+// 024 批次 F4：原实现是全表 `Find(&items)` —— 反查范围覆盖所有用户的私有模板，
+// 导致 ① 跨用户反查到他人私有模板 ID（越权）；② 用户 A 与 B 有同名内容模板时，
+// 遍历顺序决定命中谁 → **A 的回测行被归因到 B 的模板 ID**，
+// 而统计查询带 user_id 过滤 → A 自己的回测统计凭空消失（功能性 bug）。
+//
+// 桌面端（userID=0）走不过滤分支，行为与原实现完全一致（不变量 I4）。
+func loadPromptTemplatesCached(userID uint) []models.PromptTemplate {
 	promptTemplateListCache.Lock()
 	defer promptTemplateListCache.Unlock()
-	if promptTemplateListCache.items != nil && time.Since(promptTemplateListCache.loadedAt) < 5*time.Minute {
-		return promptTemplateListCache.items
+	if promptTemplateListCache.entries == nil {
+		promptTemplateListCache.entries = map[uint]promptTemplateListCacheEntry{}
+	}
+	entry := promptTemplateListCache.entries[userID]
+	if entry.items != nil && time.Since(entry.loadedAt) < 5*time.Minute {
+		return entry.items
 	}
 	if db.Dao == nil {
-		return promptTemplateListCache.items // DB 未初始化（如单测环境）
+		return entry.items // DB 未初始化（如单测环境）
 	}
 	var items []models.PromptTemplate
-	if err := db.Dao.Model(&models.PromptTemplate{}).Find(&items).Error; err != nil {
-		return promptTemplateListCache.items // 查询失败时返回旧缓存（可能为 nil）
+	q := data.ApplyPromptTemplateVisibility(db.Dao.Model(&models.PromptTemplate{}), userID)
+	if err := q.Find(&items).Error; err != nil {
+		return entry.items // 查询失败时返回旧缓存（可能为 nil）
 	}
-	promptTemplateListCache.items = items
-	promptTemplateListCache.loadedAt = time.Now()
+	promptTemplateListCache.entries[userID] = promptTemplateListCacheEntry{
+		loadedAt: time.Now(),
+		items:    items,
+	}
 	return items
 }
 
 // matchPromptTemplateID 依据系统提示词快照反查模板 ID（存量数据兜底）。
 // 系统提示词在 agent 层 = 模板内容 + 静态规则 + 时间上下文 + …，故用"模板内容为前缀"匹配；
 // 多个模板同时命中时取内容最长者（最精确）。未命中返回 0。
-func matchPromptTemplateID(systemPrompt string) int {
+//
+// 024 批次 F4：反查范围限定为**该用户可见**的模板（与列表/解析同口径），
+// 避免跨用户误归因（详见 loadPromptTemplatesCached 的注释）。
+func matchPromptTemplateID(systemPrompt string, userID uint) int {
 	s := strings.TrimSpace(systemPrompt)
 	if s == "" {
 		return 0
 	}
 	bestID, bestLen := 0, 0
-	for _, t := range loadPromptTemplatesCached() {
+	for _, t := range loadPromptTemplatesCached(userID) {
 		c := strings.TrimSpace(t.Content)
 		if c != "" && strings.HasPrefix(s, c) && len(c) > bestLen {
 			bestID, bestLen = t.ID, len(c)
@@ -123,10 +151,13 @@ func matchPromptTemplateID(systemPrompt string) int {
 	return bestID
 }
 
-// promptTemplateNameMap 返回模板 ID → 名称映射（含缓存）。
-func promptTemplateNameMap() map[int]string {
+// promptTemplateNameMap 返回模板 ID → 名称映射（含缓存，按 userID 分桶）。
+//
+// 024 批次 F4：映射范围限定为该用户可见的模板 —— 否则统计聚合会把行归到
+// 他人私有模板 ID 上并顺带泄露其名称。
+func promptTemplateNameMap(userID uint) map[int]string {
 	m := map[int]string{}
-	for _, t := range loadPromptTemplatesCached() {
+	for _, t := range loadPromptTemplatesCached(userID) {
 		m[t.ID] = t.Name
 	}
 	return m
@@ -153,9 +184,12 @@ func promptTemplateNameForUser(userID uint, templateID int) string {
 // computeTemplateStats 把回测行按（解析后的）模板 ID 聚合成 TemplateStat 列表（不含净值曲线）。
 // 行的 SysPromptId=0 时用前缀反查兜底（覆盖存量数据）。withCurve 控制是否构建净值曲线。
 // 统计前先按 (提示词, 日期, 个股, 周期) 去重（重跑取均值），避免同日重复推荐被重复计数。
-func computeTemplateStats(rows []models.AiRecommendBacktest, withCurve bool) []*TemplateStat {
+//
+// 024 批次 F4：userID 决定反查范围与名称映射范围（该用户可见的模板），
+// 避免把行归因到他人私有模板 ID 上并顺带泄露其名称。
+func computeTemplateStats(rows []models.AiRecommendBacktest, withCurve bool, userID uint) []*TemplateStat {
 	rows = dedupBacktestRows(rows)
-	nameMap := promptTemplateNameMap()
+	nameMap := promptTemplateNameMap(userID)
 
 	type tmplAcc struct {
 		rows        []models.AiRecommendBacktest
@@ -167,7 +201,7 @@ func computeTemplateStats(rows []models.AiRecommendBacktest, withCurve bool) []*
 		// SysPromptId=0 时前缀反查兜底；仍为 0（内置默认/用户自输提示词）归入 0 组
 		id := r.SysPromptId
 		if id == 0 {
-			id = matchPromptTemplateID(r.SystemPrompt)
+			id = matchPromptTemplateID(r.SystemPrompt, userID)
 		}
 		acc := accs[id]
 		if acc == nil {
@@ -366,7 +400,7 @@ func (a *RecommendBacktestApi) TemplateBacktestStats(periodDays int) ([]*Templat
 	if len(rows) == 0 {
 		return []*TemplateStat{}, nil
 	}
-	return computeTemplateStats(rows, false), nil
+	return computeTemplateStats(rows, false, 0), nil
 }
 
 // TemplateBacktestStatsForUser 返回当前用户有回测数据的模板统计（按评分降序）。
@@ -384,7 +418,7 @@ func (a *RecommendBacktestApi) TemplateBacktestStatsForUser(periodDays int, user
 	if len(rows) == 0 {
 		return []*TemplateStat{}, nil
 	}
-	return computeTemplateStats(rows, false), nil
+	return computeTemplateStats(rows, false, userID), nil
 }
 
 // TemplateBacktestDetail 返回单个模板的回测统计（含净值曲线）；无数据时 Total=0。
@@ -406,7 +440,7 @@ func (a *RecommendBacktestApi) TemplateBacktestDetail(templateId, periodDays int
 			CV:           -1,
 		}, nil
 	}
-	stats := computeTemplateStats(rows, true)
+	stats := computeTemplateStats(rows, true, a.userID)
 	for _, st := range stats {
 		if st.TemplateID == templateId {
 			return st, nil

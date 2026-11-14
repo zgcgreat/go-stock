@@ -70,6 +70,10 @@
 - ⚠️ **L-39**：负向判定要**期望全集命中**（任一命中会放过弱断言）。
 - ⚠️ **L-40**：数据按 user_id 过滤了、**名称等元信息走全表** = 同口径漏点（ID 来自客户端 + 全表映射 = 可利用）。
 - ⚠️ **L-41**：判「副本」只用凭据相同会大量误报（多配置共用同一 key 是常态）→ 必须叠加非机密内容实质相同。
+- ⚠️ **L-42**：**提取失败 → 空串 → 断言恒真** = 假 PASS 的另一条路径。Agent 工具是**匿名函数注册**（工具名=字符串字面量）→ `body()` 提不到 → 改 `region(src,'"工具名"')`；守卫必须带**提取非空自检**（G00）。
+- ⚠️ **L-43**：**占位符个数必须 == 参数个数**。024 首版谓词 2 个 `?` 传了 3 个参数 → 运行时 `is_public = 7` → 公开模板对所有人不可见；**静态文本断言查不出**（字符串完全正确），只有运行测试能抓 → 守卫加 G45 + 运行时绑定必须有测试覆盖。
+- ⚠️ **L-44**：**「漏了归属注入」≠「应该补上归属注入」** —— 先判定数据性质（读路径是否可见给他人）。共享型 → 写路径必须落 `user_id=0`；私有型 → 才落用户 ID。023 对 `custom_strategies` 判断做反 → 制造副本。
+- ⚠️ **L-45**：**子串包含断言会被「更长但同前缀的串」逃逸**（`"return q" in b` ← `return q.Where(...)`）。断言要落到**实际赋值/取值**上；自检问句：把目标换成更长的语义不同的串，断言还抓得住吗？
 - ⚠️ **L-25**：端点「缺失」≠ 功能「缺失」→ **先查消费方，再查能力**；**假成功比缺失更危险**。
 - ⚠️ **L-26/L-27**：参数里的外部 ID 必须与「运行时可解析范围」一致；**先校验后落库**，失败路径不留半成品。
 - ⚠️ **L-23**：新增工具栏按钮必须先查重名（同名碰撞 = 能力不可达）。
@@ -88,9 +92,22 @@
 - 验证体系：守卫 42/42 + 负向 18/18 + Go 测试 4/4 + **Go 测试负向 4/4** + 实机 API 14/14 + Playwright UI 2/2。
 - **Go 测试必须用 `t.TempDir()` 独立库**（`backend/data` 下既有测试直连生产库 `../../data/stock.db`！别效仿）；驱动名是 `sqlite`（modernc）非 `sqlite3`；需显式 `sqlDB.Close()` 否则 Windows 删临时目录报文件占用。
 
+## 024 可见性口径统一 + 共享型数据定性纠正
+- **审计推翻了 023 的两个隐含判断**：① 同一张 `prompt_templates` 存在 **5 套可见性谓词**（列表 `user_id OR is_public` / data 层 ApplyUserFilter×2 / Resolve 三级 / cron 守卫三元 / 回测全表×2 / 模板名全表映射）；② `custom_strategies` 是「**读公共、写私有、删无校验**」——**「写私有」是 023 亲手引入的回归**。
+- ⚠️ **可见性谓词单一来源**：`data.ApplyPromptTemplateVisibility(q, userID)` = `(user_id = ? OR user_id = 0 OR is_public = ?)`；`userID=0`（桌面）不过滤。配套 `data.PromptTemplateVisibleTo(t, userID)`（逐条判断版）。**两个共享分支不可压成一维**：`user_id=0`=平台预置（无人可改）｜`is_public=true`=发布者公开（**发布者保留写权限**）。
+- ⚠️ **023 引入的桌面端回归**：`ResolvePromptTemplateForUser` 漏了 `userID==0` 分支 → 桌面端 Agent 选自己私有模板时**系统提示词静默变空** → 024 补「按 ID 直取」，并同步修正 023 的单元测试断言（原断言把 `userID=0` 误当「什么都读不到」）。
+- ⚠️ **回测模板引用必须按可见性解析**：`agent.resolveBacktestTemplates(userID, ids)` 逐 ID 走 Resolve，**任一解析不到 → 整体拒绝**（不静默跳过）。顺带修掉 `Count != len(ids)` 在**重复 ID** 时误报「模板不存在」的既有缺陷。
+- ⚠️ **`custom_strategies` 定性 = 共享型**（依据链：读路径完全不过滤 + handler 注释「公共数据」+ 路由注释「公共策略池」+ 022 铁律）→ 写路径一律落 `data.CustomStrategySharedOwner = 0`；**撤销 023 的 `UserID: agentUserID(ctx)` 注入**并把注释改写为「显式写 0 并说明理由，避免下批再顺手补上」；写路径按 `(owner,name)` 查重实现**幂等**；删除只允许共享行；迁移 `MigrateSharedCustomStrategyData`（改归属**保留全部行**，仅内容**逐字符全同**才合并）。
+- ⚠️ **模板反查必须带用户维度**：`loadPromptTemplatesCached(userID)` 缓存键升维为 `map[uint]...`；`matchPromptTemplateID(prompt, userID)` / `promptTemplateNameMap(userID)` / `computeTemplateStats(rows, withCurve, userID)`。**同时修功能性 bug**：A/B 有内容相同模板时全表反查按遍历顺序命中 → **A 的回测行被归因到 B 的模板 ID**，而统计带 `user_id` 过滤 → **A 的回测统计凭空消失**。
+- **F5**：`applySignalUserFilter` 已删除，3 处统一到 `ApplyUserFilter`（全仓唯一过滤助手）。
+- **验证体系**：守卫 **45/45**（含 G00 提取非空自检 + G45 占位符校验）｜负向 **35/35** 真实 FAIL｜Go 测试 **9/9**（独立临时库）｜Go 测试负向 **7/7**｜实机 API **14/14**｜迁移**二次启动幂等**（「改归属 1 行」→「0 行/0 行」）｜Playwright UI **3/3**，pageerror 0。
+- **UI 证据**：bob 的模板下拉正好 2 项 = `024-PLATFORM-PRESET`（**平台预置可见 = F1 修复的核心**）+ `024-ALICE-PUBLIC`；`024-ALICE-PRIVATE` 不可见。
+- **本批抓出的「守卫自身」问题（5 类）**：① **提取失败→空串→恒真**（匿名函数注册，工具名是字面量）② **占位符/参数错位**（静态断言查不出）③ 三处**弱断言**（子串被同前缀长串逃逸）④ 破坏用例自身设计错 2 处 ⑤ 实机脚本设计错 2 处。
+
 ## 待办欠账
 - ~~**021 遗留**~~ → **022 已关闭**：① 私有 AI 配置运行时不可解析（`NewDeepSeekOpenAi` 只查全局池）→ `ResolveAIConfigForUser` 私有优先回落；② `ai_config.user_id` 为 NULL → 全局配置查不到 → 迁移归一 13 行后恢复可见；③ 共享 AI 配置被逐用户复制成 N 份 → 写路径幂等 + 去重收敛（89→24 行，引用重写 2 处）。
-- **023 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **双轨统一**（实机已量化：列表口径不含 `user_id=0 且 is_public=0` 的纯平台预置）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`custom_strategies` 是否改判共享型（需产品确认）｜`chat_memory` 71 行 NULL 归属认领｜`promptTemplateNameMap`/`loadPromptTemplatesCached` 全表读（P2-6）｜`applySignalUserFilter` 重复实现｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空（**更早的历史欠账**，比对 .022bak 确认非 023 造成）｜`ai_config` 4 对「同 key 不同名」保留。
+- ~~**023 遗留（已由 024 关闭）~~：`prompt_templates` 双轨统一 → **024 F1 统一可见性谓词**（语义重构仍欠）｜`custom_strategies` 定性 → **024 F3 定为共享型**｜`promptTemplateNameMap`/`loadPromptTemplatesCached` 全表读 → **024 F4 加用户维度**｜`applySignalUserFilter` 重复实现 → **024 F5 收敛**｜回测模板引用全表读 → **024 F2 改按可见性解析**。
+- **024 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **语义重构**（本批只统一了可见性谓词，未动字段语义）｜`custom_strategies` 若要私有化 → 需同步改**读路径 + 前端**（**产品决策**，本批按现状读路径定性对齐写路径）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`chat_memory` 71 行 NULL 归属认领｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空（**更早的历史欠账**）｜`ai_config` 4 对「同 key 不同名」保留｜`ai-assistant-web/` 独立服务仍用不过滤的 `GetPromptTemplateByID`（单用户，不在范围）。
 - **前端既有缺陷（023 实机发现，非 023 引入）**：`frontend/src/components/FloatingAgentAssistant.vue:708` 调用 `modelLabelForConfig` 但该文件未定义它 → Agent 助手浮窗 ReferenceError（属 014 组件级欠账）。
 - **013** — 24 项端点级三层接线欠账 + 16 业务型假 stub（模板 `.devflow/012-.../alignment-matrix.md` §7.2）。待确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014** — 组件级大改：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。

@@ -54,6 +54,13 @@ func ApplyWebCompatibilityMigrations() error {
 		log.Printf("[INFO] %s", summary)
 	}
 
+	// 024 批次：custom_strategies 是共享型数据（读路径全开），存量私有行归并为共享行。
+	// 桌面 main.go 同步调用，保证共用同一 stock.db 的两侧数据状态一致。
+	customStrategyReport := data.MigrateSharedCustomStrategyData()
+	if summary := customStrategyReport.Summary(); summary != "" {
+		log.Printf("[INFO] %s", summary)
+	}
+
 	migrateFollowedFundLegacyFields()
 
 	if report.HasFatal() {

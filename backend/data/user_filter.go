@@ -27,12 +27,18 @@ import (
 
 // ApplyUserFilter 统一用户隔离过滤器。
 //
-// 语义与 backend/data/signal_record_api.go 的 applySignalUserFilter 完全一致：
 //   - userID > 0：Web 端登录用户，查询结果只包含该用户自己的数据；
 //   - userID == 0：桌面端单用户模式，不附加任何条件。
 //
 // 全仓新增「按用户隔离」的查询都必须走这个函数（见 D5），
 // 禁止再出现散落的 applyXxxUserFilter 副本，避免过滤语义漂移。
+//
+// 024 批次 F5：signal_record_api.go 里同语义的 applySignalUserFilter 已删除，
+// 3 处调用点统一改到这里 —— 本函数是**全仓唯一**的私有数据过滤助手。
+//
+// 注意：共享型数据（所有用户可见、只存一份，如 ai_config 的 user_id=0 行、
+// custom_strategies）**不走**本函数 —— 那类数据要按「私有优先 → 共享回落」解析，
+// 见 data.ResolveAIConfigForUser / data.ResolvePromptTemplateForUser。
 func ApplyUserFilter(dbQuery *gorm.DB, userID uint) *gorm.DB {
 	if userID > 0 {
 		return dbQuery.Where("user_id = ?", userID)
