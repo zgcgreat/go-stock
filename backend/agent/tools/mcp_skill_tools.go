@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"go-stock/backend/data"
@@ -11,6 +12,28 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/tidwall/gjson"
 )
+
+// mcpWriteGuard 共享型配置的写操作门控（025 批次 F6）。
+//
+// mcp_servers / skills 是**全局共享配置**：Web 端写操作全部挂 AdminRequired
+// （internal/webserver/server.go:442/468）。但 Agent 工具层此前**没有对应门控** ——
+// `/api/v1/ai/agent-chat` 全体登录用户可访问，而 backend/agent/agent.go:943 装配了
+// GetMCPServerTools()，其中 Create/Update/Delete/Enable 都是写工具。
+// 结果：普通用户通过聊天即可改写全局 MCP 配置（含 headers 凭据），绕过 AdminRequired。
+//
+// 门控口径与 Web 路由一致：
+//   - userID == 0（桌面端单用户上下文）→ 放行，保持桌面端既有行为；
+//   - userID > 0 且是管理员 → 放行；
+//   - userID > 0 且非管理员 → 拒绝。
+//
+// fail-closed：角色查询失败按非管理员处理。
+func mcpWriteGuard(ctx context.Context, op string) (string, error) {
+	userID := agentUserID(ctx)
+	if !data.IsUserAdmin(userID) {
+		return fmt.Sprintf("无权执行 %s：MCP 服务器与技能是全局共享配置，仅管理员可修改", op), nil
+	}
+	return "", nil
+}
 
 func GetMCPServerTools() []tool.BaseTool {
 	var tools []tool.BaseTool
@@ -135,7 +158,7 @@ func GetMCPServerTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"CreateMCPServer",
 		"创建一个新的MCP服务器配置。MCP服务器是外部工具服务，通过URL连接提供额外的AI工具能力。",
 		map[string]*schema.ParameterInfo{
@@ -175,7 +198,12 @@ func GetMCPServerTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "创建MCP服务器"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			name := gjson.Get(args, "name").String()
 			url := gjson.Get(args, "url").String()
 			if name == "" || url == "" {
@@ -201,7 +229,7 @@ func GetMCPServerTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"UpdateMCPServer",
 		"更新MCP服务器配置信息",
 		map[string]*schema.ParameterInfo{
@@ -251,7 +279,12 @@ func GetMCPServerTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "更新MCP服务器"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			if id == 0 {
 				return "请提供有效的MCP服务器ID", nil
@@ -288,7 +321,7 @@ func GetMCPServerTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"DeleteMCPServer",
 		"删除MCP服务器配置",
 		map[string]*schema.ParameterInfo{
@@ -298,7 +331,12 @@ func GetMCPServerTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "删除MCP服务器"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			if id == 0 {
 				return "请提供有效的MCP服务器ID", nil
@@ -310,7 +348,7 @@ func GetMCPServerTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"EnableMCPServer",
 		"启用或禁用MCP服务器",
 		map[string]*schema.ParameterInfo{
@@ -325,7 +363,12 @@ func GetMCPServerTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "启用/禁用MCP服务器"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			enable := gjson.Get(args, "enable").Bool()
 			if id == 0 {
@@ -342,7 +385,7 @@ func GetMCPServerTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"TestMCPServer",
 		"测试MCP服务器连接是否可用，并获取该服务器提供的工具列表",
 		map[string]*schema.ParameterInfo{
@@ -352,7 +395,14 @@ func GetMCPServerTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			// 025 批次 F6：测试连接会向服务端点发起外部请求（SSRF 面），
+			// Web 路由侧 TestMCPServer 同样挂 AdminRequired → 工具层对齐。
+			if msg, err := mcpWriteGuard(ctx, "测试MCP服务器连接"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			if id == 0 {
 				return "请提供有效的MCP服务器ID", nil
@@ -582,7 +632,7 @@ func GetSkillTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"CreateSkill",
 		"创建一个新的技能。技能是AI Agent的专业能力配置，包含系统提示词和触发关键词，激活后会追加到Agent的系统提示词中。",
 		map[string]*schema.ParameterInfo{
@@ -632,7 +682,12 @@ func GetSkillTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "创建技能"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			name := gjson.Get(args, "name").String()
 			if name == "" {
 				return "技能名称不能为空", nil
@@ -659,7 +714,7 @@ func GetSkillTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"UpdateSkill",
 		"更新技能配置信息",
 		map[string]*schema.ParameterInfo{
@@ -714,7 +769,12 @@ func GetSkillTools() []tool.BaseTool {
 				Required: false,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "更新技能"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			if id == 0 {
 				return "请提供有效的技能ID", nil
@@ -757,7 +817,7 @@ func GetSkillTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"DeleteSkill",
 		"删除技能",
 		map[string]*schema.ParameterInfo{
@@ -767,7 +827,12 @@ func GetSkillTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "删除技能"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			if id == 0 {
 				return "请提供有效的技能ID", nil
@@ -779,7 +844,7 @@ func GetSkillTools() []tool.BaseTool {
 		},
 	))
 
-	tools = append(tools, NewDataToolWrapper(
+	tools = append(tools, NewDataToolWrapperWithCtx(
 		"EnableSkill",
 		"启用或禁用技能",
 		map[string]*schema.ParameterInfo{
@@ -794,7 +859,12 @@ func GetSkillTools() []tool.BaseTool {
 				Required: true,
 			},
 		},
-		func(args string) (string, error) {
+		func(ctx context.Context, args string) (string, error) {
+			if msg, err := mcpWriteGuard(ctx, "启用/禁用技能"); err != nil {
+				return "", err
+			} else if msg != "" {
+				return msg, nil
+			}
 			id := uint(gjson.Get(args, "id").Int())
 			enable := gjson.Get(args, "enable").Bool()
 			if id == 0 {

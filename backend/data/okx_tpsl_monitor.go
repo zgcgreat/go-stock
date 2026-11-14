@@ -289,7 +289,9 @@ func okxTPSLMonitorLoop() {
 				res, err := CloseOKXPositionForEnv(simulated, p.InstId, p.PosSide, p.Pos)
 				// 平仓流水：family=tpsl 与开仓（buysell）/反向平仓（reverse）区分，成功失败均记录
 				//（失败按指数退避重试、51169 冻结，不会刷屏）；参考价用持仓标记价。
-				closeRec := okxTPSLCloseRecord(simulated, p, action, roi, line)
+				// 025 批次 F5：平仓流水归属 = 该合约最近一笔成功开仓的归属用户，
+			// 否则 Web 用户看不到自己的止盈止损平仓记录。
+			closeRec := okxTPSLCloseRecord(simulated, p, action, roi, line, okxTPSLOwnerUserID(simulated, p.InstId))
 				if err != nil || res == nil || res.SCode != "0" {
 					msg := ""
 					if err != nil {
@@ -337,10 +339,37 @@ func okxTPSLMonitorLoop() {
 	}
 }
 
+// okxTPSLOwnerUserID 反查某合约当前持仓的归属用户。
+//
+// 025 批次 F5：止盈止损监控是**全局单例**（okxTPSLStartOnce），
+// 没有用户上下文 —— 交易所账户级持仓不携带 Web 用户身份。
+// 但平仓流水必须落到「开仓的那个用户」，否则 Web 用户永远看不到自己的平仓记录
+// （读路径 GetSignalTradePage 在 userID>0 时按 user_id 过滤，落 0 的行对 Web 不可见）。
+//
+// 口径：查该合约在本环境**最近一笔成功开仓**（family=buysell, status=success）的 user_id。
+// 与 okxEntryScoreOf 同源（同一张表的同一类查询）。
+// 查不到（手动仓 / 无信号背书 / 桌面端单用户）→ 返回 0，沿用桌面端「不过滤」语义。
+func okxTPSLOwnerUserID(simulated bool, instId string) uint {
+	if db.Dao == nil || strings.TrimSpace(instId) == "" {
+		return 0
+	}
+	var rec models.SignalTradeRecord
+	err := db.Dao.Where("inst_id = ? AND env = ? AND family = ? AND status = ?",
+		instId, okxTradeEnvLabel(simulated), "buysell", "success").
+		Order("at DESC").Limit(1).First(&rec).Error
+	if err != nil {
+		return 0
+	}
+	return rec.UserID
+}
+
 // okxTPSLCloseRecord 构造止盈止损平仓流水（family=tpsl，kind=tp/sl）。
 // 平仓方向：多头/净多卖出（sell）、空头/净空买入（buy）；参考价用持仓标记价；
 // 代码按 OKX 口径反推（ok: 前缀剥 -SWAP 后缀），无原始信号上下文故 klt/评分为空。
-func okxTPSLCloseRecord(simulated bool, p OKXPosition, action string, roi, line float64) models.SignalTradeRecord {
+//
+// 025 批次 F5：新增 userID 参数，归属由 okxTPSLOwnerUserID 反查得到 ——
+// 此前不设 UserID → 落 user_id=0 → Web 用户看不到自己的平仓流水。
+func okxTPSLCloseRecord(simulated bool, p OKXPosition, action string, roi, line float64, userID uint) models.SignalTradeRecord {
 	posAbs := math.Abs(okxPctNum(p.Pos))
 	closeSide := "sell"
 	switch {
@@ -360,6 +389,7 @@ func okxTPSLCloseRecord(simulated bool, p OKXPosition, action string, roi, line 
 	}
 	refPrice := okxPctNum(p.MarkPx)
 	return models.SignalTradeRecord{
+		UserID:     userID,
 		Code:       "ok:" + strings.TrimSuffix(p.InstId, "-SWAP"),
 		InstId:     p.InstId,
 		InstType:   instType,

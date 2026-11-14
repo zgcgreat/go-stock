@@ -112,17 +112,24 @@ func okxEMA(values []float64, period int) float64 {
 
 // okxSignalEntriesToday 统计某合约在某环境「今天（东八区自然日）」已成功开仓的笔数。
 // 走信号流水表，重启后仍然有效；查询失败返回 -1，调用方按「不拦截」处理。
-func okxSignalEntriesToday(simulated bool, instId string) int {
+//
+// 025 批次 F4：补 userID 维度。单日开仓上限是「本用户」的额度 ——
+// 此前不带 user_id 条件，A 用户开仓会占满 B 用户的每日额度，把 B 的信号全部拦掉。
+// 与同文件的 okxSwapCountToday / okxEntryScoreOf 保持同一口径。
+func okxSignalEntriesToday(simulated bool, instId string, userID uint) int {
 	if db.Dao == nil || instId == "" {
 		return -1
 	}
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
 	var cnt int64
-	err := db.Dao.Model(&models.SignalTradeRecord{}).
+	q := db.Dao.Model(&models.SignalTradeRecord{}).
 		Where("inst_id = ? AND env = ? AND family = ? AND status = ? AND at >= ?",
-			instId, okxTradeEnvLabel(simulated), "buysell", "success", dayStart).
-		Count(&cnt).Error
+			instId, okxTradeEnvLabel(simulated), "buysell", "success", dayStart)
+	if userID > 0 {
+		q = q.Where("user_id = ?", userID)
+	}
+	err := q.Count(&cnt).Error
 	if err != nil {
 		logger.SugaredLogger.Warnf("统计当日开仓笔数失败: instId=%s err=%v", instId, err)
 		return -1

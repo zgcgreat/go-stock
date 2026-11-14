@@ -61,6 +61,13 @@ func ApplyWebCompatibilityMigrations() error {
 		log.Printf("[INFO] %s", summary)
 	}
 
+	// 025 批次：skills / mcp_servers 定性纠正为共享型，存量归属归正。
+	// 桌面 main.go 同步调用，保证共用同一 stock.db 的两侧数据状态一致。
+	sharedConfigReport := data.MigrateSharedConfigData()
+	if summary := sharedConfigReport.Summary(); summary != "" {
+		log.Printf("[INFO] %s", summary)
+	}
+
 	migrateFollowedFundLegacyFields()
 
 	if report.HasFatal() {

@@ -1863,8 +1863,16 @@ func (MarketStatistic) TableName() string {
 
 type MCPServer struct {
 	ID uint `json:"id" gorm:"primarykey"`
-	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
-	UserID      uint      `json:"userId" gorm:"column:user_id;index"`
+	// UserID 共享型数据的归属标记，恒为 0（025 批次 F2 定性纠正）。
+	//
+	// mcp_servers 是**全局共享配置**（路由注释见 internal/webserver/server.go:431，
+	// Web 写操作挂 AdminRequired），不是用户私有数据。共享型数据物理只存一份，
+	// 归属恒为 0，全员可见 —— 读路径刻意不过滤，凭据字段靠
+	// internal/handlers/mcp_redact.go 对非管理员脱敏。
+	//
+	// json tag 用 "-" 而非 "userId"：阻断客户端伪造归属（同 Skill 的理由）。
+	// 桌面端 Wails 绑定消费同一结构体，桌面前端提交时不带 userId，不受影响。
+	UserID      uint      `json:"-" gorm:"column:user_id;index"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Name        string    `json:"name" gorm:"size:255;not null"`
@@ -1920,8 +1928,19 @@ func (MCPServerTool) TableName() string {
 
 type Skill struct {
 	ID uint `json:"id" gorm:"primarykey"`
-	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
-	UserID          uint      `json:"userId" gorm:"column:user_id;index"`
+	// UserID 共享型数据的归属标记，恒为 0（025 批次 F1 定性纠正）。
+	//
+	// skills 是**全局共享配置**（路由注释见 internal/webserver/server.go:435，
+	// Web 写操作挂 AdminRequired），不是用户私有数据。共享型数据物理只存一份，
+	// 归属恒为 0，全员可见 —— 读路径刻意不过滤。
+	//
+	// json tag 用 "-" 而非 "userId"：阻断客户端伪造归属。
+	// 此前是 json:"userId"，Web handler 的 ShouldBindJSON 会直接绑定它，
+	// 普通请求即可写出 user_id=999 这类「无主行」，破坏共享型不变量。
+	// 桌面端 Wails 绑定消费同一结构体，但桌面前端提交技能时不带 userId 字段
+	// （见 frontend/src/components/skill-manager.vue:491-501），
+	// 改 tag 不会影响桌面端保存行为。
+	UserID          uint      `json:"-" gorm:"column:user_id;index"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	Name            string    `json:"name" gorm:"size:255;not null"`

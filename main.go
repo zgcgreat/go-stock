@@ -331,6 +331,11 @@ func AutoMigrate() {
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
 	data.MigrateSharedCustomStrategyData()
 
+	// 025 批次：skills / mcp_servers 定性纠正为共享型（全局共享配置，写操作需管理员），
+	// 存量私有行与 NULL 归属归正为 user_id=0。
+	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
+	data.MigrateSharedConfigData()
+
 	//updateMultipleModel()
 
 	// 初始化 global_stock_index_cache 定时任务

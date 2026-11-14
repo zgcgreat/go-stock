@@ -20,11 +20,32 @@ import (
 
 type MCPServerApi struct{}
 
+// MCPServerSharedOwner MCP 服务器表的共享归属标记。
+//
+// 025 批次 F2 定性纠正：mcp_servers 是**共享型数据**，不是私有型。
+// 依据（与 skills 同源的三处独立证据）：
+//  1. 路由注释明写「MCP 服务器管理（全局共享配置，写操作需管理员）」——
+//     internal/webserver/server.go:431；
+//  2. Web 写操作全部挂 AdminRequired（server.go:468-479）；
+//  3. Agent 运行时按全局 MCP 池消费：backend/agent/agent.go:943 装配
+//     GetMCPServerTools()，工具内部读 mcp_servers 不带用户过滤。
+//
+// 共享型的正确落库值是 user_id=0（物理只存一份，全员可见；
+// 凭据字段靠 internal/handlers/mcp_redact.go 对非管理员脱敏）。
+const MCPServerSharedOwner = 0
+
 func NewMCPServerApi() *MCPServerApi {
 	return &MCPServerApi{}
 }
 
+// Create 创建 MCP 服务器（共享型：强制落 user_id=0）。
+//
+// 025 批次 F2：与 SkillApi.Create 同理，防止客户端伪造归属写出无主行。
 func (a *MCPServerApi) Create(server *models.MCPServer) error {
+	if server == nil {
+		return fmt.Errorf("MCP 服务器数据不能为空")
+	}
+	server.UserID = MCPServerSharedOwner
 	return db.Dao.Create(server).Error
 }
 
@@ -44,6 +65,8 @@ func (a *MCPServerApi) Update(server *models.MCPServer) error {
 		"enable":      server.Enable,
 		"status":      server.Status,
 		"auth_type":   server.AuthType,
+		// 025 批次 F2：共享型数据的归属恒为 0，更新时一并归正。
+		"user_id": MCPServerSharedOwner,
 	}
 	// 注意：auth_config / token_expire_at 仅由 OAuth 流程内部写入，
 	// 前端 Update 不透传，防止明文或空值覆盖加密凭证

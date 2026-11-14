@@ -619,7 +619,7 @@ func okxSignalTradeOne(r models.SignalRecord, cfg okxSignalTradeConf, amountUSDT
 
 	// 开仓门控（只拦开仓、不拦平仓）：方向模式 / 标的 1H 趋势态 / Mass Index 反转窗口 / 单日开仓上限。
 	// 放在反向平仓之后——被门控拦下的信号仍应把逆势持仓平掉，只是不再反手开新仓。
-	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated); reason != "" {
+	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated, r.UserID); reason != "" {
 		logger.SugaredLogger.Infof("OKX信号自动交易跳过[%s]: code=%s kind=%s %s", envLabel, r.Code, r.Kind, reason)
 		return
 	}
@@ -1029,7 +1029,9 @@ func okxSignalTpOutOfRange(tp, minTp, maxTp float64) string {
 // okxSignalOpenBlock 判断该信号是否允许开新仓，返回拒绝原因（空串=放行）。
 // 各道门控（方向模式 / 顺大势 / Mass 反转窗口 / 单日笔数）只作用于「开仓」：
 // 平仓（反向信号平掉逆势持仓）永远放行，否则只做多模式下遇到卖出信号会把持仓永久锁死。
-func okxSignalOpenBlock(cfg okxSignalTradeConf, kind, instId string, simulated bool) string {
+// okxSignalOpenBlock 开仓门控（方向模式 / 趋势态 / Mass Index / 单日开仓上限）。
+// 025 批次 F4：新增 userID 参数，用于把「单日开仓上限」限定为本用户额度。
+func okxSignalOpenBlock(cfg okxSignalTradeConf, kind, instId string, simulated bool, userID uint) string {
 	if kind != "buy" && kind != "sell" {
 		return ""
 	}
@@ -1062,7 +1064,7 @@ func okxSignalOpenBlock(cfg okxSignalTradeConf, kind, instId string, simulated b
 		}
 	}
 	if cfg.MaxPerDay > 0 {
-		if n := okxSignalEntriesToday(simulated, instId); n >= cfg.MaxPerDay {
+		if n := okxSignalEntriesToday(simulated, instId, userID); n >= cfg.MaxPerDay {
 			return fmt.Sprintf("该合约今日已开仓 %d 笔（上限 %d），不再新开", n, cfg.MaxPerDay)
 		}
 	}
