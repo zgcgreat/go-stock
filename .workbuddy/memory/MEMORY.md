@@ -109,8 +109,13 @@
 - ~~021 遗留~~ → 022 已关闭（私有 AI 配置运行时可解析 / `ai_config.user_id` NULL 归一 / 共享配置去复制 89→24 行）。
 - ~~023 遗留~~ → 024 已关闭（可见性谓词统一 / `custom_strategies` 定为共享型 / 模板反查加用户维度 / `applySignalUserFilter` 收敛 / 回测引用按可见性解析）。
 - ~~025 三类缺陷~~ → 025 已关闭（skills/mcp 定性 + Agent 工具越权写 + OKX 归属）。
-- **025 遗留（结构脆弱类，当前不越权但迟早出事）**：`agent_feedback` Web 读路径是**空实现**（能写不能读，需补 `ListFeedbackForUser`/`FeedbackStatsForUser`）｜`followed_fund` data 层 `GetFollowedFund`/`GetFollowedFundPaged` **无 userID 参数**（handler 直查兜住，未来新调用点会泄露）｜`models.OldSettings` 与 `data.Settings` 同表但**无 UserID 字段**（当前只读迁移用，未来误写会清空整行含归属）｜`ai_config` 的 `db.Dao.Save(cfg)` 全列覆盖（隐式依赖前端不回写 `deletedAt`）。
-- **024 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **语义重构**（只统一了可见性谓词，未动字段语义）｜`custom_strategies` 若要私有化 → 需同步改**读路径 + 前端**（**产品决策**）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`chat_memory` 71 行 NULL 归属认领（私有对话历史，无法可靠反推，**需产品决策**）｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空｜`ai_config` 4 对「同 key 不同名」保留｜`ai-assistant-web/` 独立服务仍用不过滤的 `GetPromptTemplateByID`（单用户，不在范围）。
+- ~~025 遗留（结构脆弱类）~~ → **026 已关闭**：`agent_feedback` Web 读路径空实现（→ 补 `ListFeedbackForUser`/`FeedbackStatsForUser`）｜`followed_fund` data 层无 userID（→ 加参数 + `applyFollowedFundUserScope` 助手）｜`OldSettings` 无 UserID（→ 补字段）｜`ai_config` Save 全列覆盖（→ Save 前回填 CreatedAt/DeletedAt）。
+  ⚠️ **`agent_feedback` 是私有型**（question/response 原文入库）→ **绝不能**接桌面端全表版（`app.go:4245/4250` Wails 绑定，保留但 Web 不用）。
+- **026 新发现（须记住的两条语义）**：
+  ① **`data.Settings` 不映射 `open_ai_api_key`/`open_ai_base_url`** —— 密钥已迁到 `ai_config` 表，`Settings` 有意不承载凭据；旧版密钥列**只有 `models.OldSettings` 映射** → 它**不是死模型**，别当死代码删。
+  ② **`updateMultipleModel()`（`main.go`，调用点已注释）读 settings/ai_config 必须带 `user_id=0`** —— `settings` 表多用户（实测 4 行），`First()` 首行不保证是 user_id=0 → 否则会把 Web 用户 OpenAI 密钥提升为全局共享 ai_config。
+- **026 遗留（不在本批范围）**：`prompt_templates` 语义重构｜`signal_record` 拆分｜`chat_memory` 71 行 NULL 归属认领｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空｜`ai_config` 4 对「同 key 不同名」保留｜`ai-assistant-web/` 独立服务仍用不过滤的 `GetPromptTemplateByID`（单用户，不在范围）。
+- **024 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **语义重构**（只统一了可见性谓词，未动字段语义）｜`custom_strategies` 若要私有化 → 需同步改**读路径 + 前端**（**产品决策**）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`chat_memory` 71 行 NULL 归属认领（私有对话历史，无法可靠反推，**需产品决策**）。
 - **前端既有缺陷（023 实机发现，非当批引入）**：`frontend/src/components/FloatingAgentAssistant.vue:708` 调用 `modelLabelForConfig` 但该文件未定义它 → Agent 助手浮窗 ReferenceError（014 组件级欠账）。
 - **013** — 24 项端点级三层接线欠账 + 16 业务型假 stub（模板 `.devflow/012-.../alignment-matrix.md` §7.2）。待确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014** — 组件级大改：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
@@ -118,4 +123,4 @@
 - 工作区有大量与批次无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等）**仍未提交、勿 `git add -A`**。
 
 ## 批次提交记录
-- 017 `3bd8028`｜018 `d915caf`｜019 `e826dd0`｜020 `befb35d`｜021 `c3063f4`｜022 `887aed3`（共享/私有边界）｜023 `97f9934`（隔离越权修复 5 处 P0 + 副本收敛 + 缓存 userID 维度）｜024 `50d8b16`（可见性口径统一 + custom_strategies 拉回共享型 + 反查加用户维度）｜**025 `4256577`**（全表隔离审计：skills/mcp_servers 定性纠正为共享型 + json tag 阻断伪造归属 + **Agent 工具层越权写收口** + OKX TP/SL 归属反查 + 单日开仓额度加用户维度）。
+- 017 `3bd8028`｜018 `d915caf`｜019 `e826dd0`｜020 `befb35d`｜021 `c3063f4`｜022 `887aed3`（共享/私有边界）｜023 `97f9934`（隔离越权修复 5 处 P0 + 副本收敛 + 缓存 userID 维度）｜024 `50d8b16`（可见性口径统一 + custom_strategies 拉回共享型 + 反查加用户维度）｜**025 `4256577`**（全表隔离审计：skills/mcp_servers 定性纠正为共享型 + json tag 阻断伪造归属 + **Agent 工具层越权写收口** + OKX TP/SL 归属反查 + 单日开仓额度加用户维度）。｜**026 `dbf979c`**（隔离结构脆弱点收口：agent_feedback Web 读路径接线 + followed_fund data 层加 userID + OldSettings 补 UserID + ai_config Save 回填 created_at + updateMultipleModel 读 settings 加 user_id=0）。
