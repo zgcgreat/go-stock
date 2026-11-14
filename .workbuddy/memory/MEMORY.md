@@ -69,7 +69,7 @@
 - ⚠️ **同名近似文件极多**：`FloatingAiAssistant.vue`(旧) vs `FloatingAgentAssistant.vue`(新)｜`backend/services/settings_service.go` vs `backend/data/settings_api.go` → **改前按路径精确定位**。
 
 ## DevFlow 陷阱索引
-- 全文见 `.devflow/memory/LESSONS.md`（git 跟踪可 grep）。**L-53~L-63**（027~029）：负向脚本污染｜行为级断言须证明路径被走过｜文件死≠包死｜内存态副产物也要分片｜列表可见≠内容可读｜全文件子串被同族逃逸｜前端信封隐式契约｜双端共用 bridge｜**元数据空结果→断言恒真**｜**UI 断言要落到改动边界**｜**别按事件名批量解绑**。
+- 全文见 `.devflow/memory/LESSONS.md`（git 跟踪可 grep）。**L-53~L-64**（027~029）：负向脚本污染｜行为级断言须证明路径被走过｜文件死≠包死｜内存态副产物也要分片｜列表可见≠内容可读｜全文件子串被同族逃逸｜前端信封隐式契约｜双端共用 bridge｜**元数据空结果→断言恒真**｜**UI 断言要落到改动边界**｜**别按事件名批量解绑**｜**守卫别依赖未提交态**。
 - 每批必查三条：**提取失败→空串→断言恒真**（带提取非空自检 G00）｜**弱断言/裸子串误命中**（落到具体函数体、剥注释后判定）｜**空破坏=假绿**（校验内容真变了、负向脚本用守卫名字定位）。
 - **工具链**：`devflow init --mode strict` 不清空历史 gates/outputs → 新批次假 PASS（入场备份 `state.json` 后清零）；`gates --ac` 不带目录参数会统计旧批次 → 分母造假；本机 Python shim 与 `os.path` 有确定性互作 → 脚本一律**字符串拼路径**。
 
