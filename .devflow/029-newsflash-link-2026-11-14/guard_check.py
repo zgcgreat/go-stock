@@ -340,9 +340,11 @@ def main():
           git_diff_empty(["backend/agent/cron_task_guard.go"]))
     check("G7.3 server.go 零 diff（HTTP 方法与路由未改）",
           git_diff_empty(["internal/webserver/server.go"]))
-    lines = git_diff_changed_lines("internal/handlers/web_handler.go")
-    check("G7.4 web_handler.go 仅行内最小改动（未被 gofmt 全文件重排）",
-          0 < lines < 60, "numstat 行数=%d" % lines)
+    # ⚠️ 029 终检实测：不能依赖「工作区相对 HEAD 有 diff」——提交后 numstat=0 → 恒 FAIL。
+    # 改为内容级证据：web_handler.go import 区历史遗留的单空格缩进仍在 ⇒ 未跑 gofmt -w 全文件重排。
+    raw_wh = files["web_handler"]
+    check("G7.4 web_handler.go 未被 gofmt 全文件重排（import 区历史格式仍在）",
+          '\n "net/http"' in raw_wh and '\n "path/filepath"' in raw_wh)
     check("G7.5 设计文档存在且含 AC 与排除项",
           "## 7. 验收标准" in files["design"] and "## 6. 排除项" in files["design"])
 
