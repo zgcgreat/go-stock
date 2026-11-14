@@ -39,6 +39,9 @@ func ExportConfigHandler(c *gin.Context) {
 	cfg := data.GetSettingConfigByUserID(userID)
 	// 必须走脱敏投影，禁止直接 Marshal cfg（会带出明文密钥）。
 	publicCfg := data.ToPublicSettingConfig(cfg)
+	// 022 批次：AI 配置列表与「配置导出」语义一致 —— 导出的是用户能看到的全部
+	// AI 配置（私有 + 共享回落），共享配置以真实 ID 呈现（只存一份，不是复制品）。
+	publicCfg["aiConfigs"] = data.ToPublicAIConfigs(data.ListAIConfigsForUser(userID))
 
 	buf, err := json.MarshalIndent(publicCfg, "", "    ")
 	if err != nil {
@@ -225,22 +228,27 @@ func findStockAICronTask(cronApi *agent.CronTaskApi, userID uint, code string) *
 
 // buildStockAnalysisParams 组装 stock_analysis 任务参数。
 //
-// aiConfigId 的选取必须与**运行时可解析范围一致**：
-// data.NewDeepSeekOpenAi 用 data.GetSettingConfig() 取配置，而该函数只加载
-// **user_id=0 的全局 AI 配置**（014 批次 F09「只取全局 AI 配置」）。
-// 因此这里优先取全局非 embedding 配置（运行时一定能解析），
-// 全局没有时再退回用户自己的配置（真实 ID > 0）。
+// 022 批次：aiConfigId 的选取口径必须与**运行时可解析范围完全一致**
+// （021 批次 L-26 教训）。
 //
-// 注意：GetSettingConfigByUserID 给「无配置用户」复制的是 ID=0 的空壳默认配置，
-// 这类行没有真实主键，不能作为 aiConfigId（否则任务执行时拿到空配置必然失败）。
+// 运行时解析 = data.NewDeepSeekOpenAi(ctx, id, userID) → data.ResolveAIConfigForUser：
+// **私有优先 → 共享回落**。因此这里也按同一顺序取：
+//
+//  1. 用户私有配置：GetSettingConfigByUserID(userID) 的列表按 ListAIConfigsForUser
+//     排序，私有在前、共享在后 —— 私有配置优先被选中；
+//  2. 共享配置回落：data.GetSettingConfig() 是实例级（user_id=0）的那一份。
+//
+// 注意两点：
+//   - ID=0 的行没有真实主键，不能作为 aiConfigId（任务执行时拿到空配置必然失败）；
+//   - embedding 类型是向量模型，不能用于对话分析。
 //
 // 找不到任何可用配置时返回错误：**不创建注定失败的任务**。
 func buildStockAnalysisParams(userID uint, code, name string) (string, error) {
 	aiConfigID := 0
 	thinking := false
 
-	// 1) 全局配置（运行时同源）
-	for _, ac := range data.GetSettingConfig().AiConfigs {
+	// 1) 用户私有配置优先（列表内私有在前、共享在后）
+	for _, ac := range data.GetSettingConfigByUserID(userID).AiConfigs {
 		if ac == nil || ac.ID == 0 || ac.ModelType == "embedding" {
 			continue
 		}
@@ -249,9 +257,9 @@ func buildStockAnalysisParams(userID uint, code, name string) (string, error) {
 		break
 	}
 
-	// 2) 回退：用户自己的真实配置行
+	// 2) 共享配置回落（实例级的那一份，所有用户都能看到）
 	if aiConfigID == 0 {
-		for _, ac := range data.GetSettingConfigByUserID(userID).AiConfigs {
+		for _, ac := range data.GetSettingConfig().AiConfigs {
 			if ac == nil || ac.ID == 0 || ac.ModelType == "embedding" {
 				continue
 			}

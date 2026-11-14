@@ -323,6 +323,10 @@ func AutoMigrate() {
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则索引状态随启动顺序漂移。
 	data.MigrateUserIsolationSchema()
 
+	// 022 批次：共享/私有边界的存量治理（NULL user_id 归一 + 重复 AI 配置收敛）。
+	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
+	data.MigrateSharedAIConfigData()
+
 	//updateMultipleModel()
 
 	// 初始化 global_stock_index_cache 定时任务

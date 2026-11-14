@@ -261,14 +261,12 @@ func DeleteAIResponse(c *gin.Context) {
 // 支持可选认证：登录用户获取自己的配置，未登录用户获取默认配置
 func GetAIConfigs(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
-	settingConfig := data.GetSettingConfigByUserID(userID)
-	if settingConfig == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"code":    0,
-			"message": "success",
-			"data":    []interface{}{},
-		})
-		return
+	// 022 批次：走 data.ListAIConfigsForUser（私有 + 共享回落），
+	// 不受 openAiEnable 开关门控 —— 开关管的是「是否发起 AI 调用」，
+	// 不是「用户能否管理自己的 AI 配置」；被门控会造成「保存设置清空 AI 配置」。
+	aiConfigs := data.ListAIConfigsForUser(userID)
+	if aiConfigs == nil {
+		aiConfigs = make([]*data.AIConfig, 0)
 	}
 
 	// 014 批次 T07（D1）：AI 配置同样经白名单投影——apiKey / extraHeaders 不出响应体，
@@ -276,7 +274,7 @@ func GetAIConfigs(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "success",
-		"data":    data.ToPublicAIConfigs(settingConfig.AiConfigs),
+		"data":    data.ToPublicAIConfigs(aiConfigs),
 	})
 }
 

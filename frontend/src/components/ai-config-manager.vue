@@ -248,9 +248,31 @@ function removeConfig(row) {
   }
 }
 
+// 共享配置判定（022 批次：私有才隔离 / 共享只存一份）
+//
+// user_id = 0 的 AI 配置是**实例级共享配置**：所有用户都能看到、都能选用，
+// 但物理上只存一份，任何单个用户都不能改写或删除它。
+// 需要自己的版本时用「复制」派生一条私有配置（私有配置只有本人能改能删）。
+//
+// 注意：本地新建（尚未保存）的配置没有 ID，也不会被误判为共享。
+function isSharedConfig(c) {
+  return !!c && !!c.ID && Number(c.userId || 0) === 0
+}
+
 // 表格列定义
 const columns = [
   {title: '配置名称', key: 'name', resizable: true, minWidth: 160},
+  {
+    title: '归属',
+    key: 'userId',
+    width: 90,
+    align: 'center',
+    render(row) {
+      return isSharedConfig(row)
+        ? h(NTag, {type: 'warning', size: 'small', bordered: false}, () => '共享')
+        : h(NTag, {type: 'default', size: 'small', bordered: false}, () => '我的')
+    }
+  },
   {
     title: '接口平台',
     key: 'baseUrl',
@@ -294,23 +316,29 @@ const columns = [
     width: 200,
     fixed: 'right',
     render(row) {
+      const shared = isSharedConfig(row)
       return h(NSpace, {size: 4}, () => [
         h(NButton, {
           size: 'small',
           type: 'primary',
           ghost: true,
+          disabled: shared,
+          title: shared ? '共享配置不可编辑，请用「复制」派生自己的配置' : '',
           onClick: () => openEditDrawer(row)
         }, () => '编辑'),
         h(NButton, {
           size: 'small',
           type: 'info',
           ghost: true,
+          title: shared ? '复制为你的私有配置' : '',
           onClick: () => openCopyDrawer(row)
         }, () => '复制'),
         h(NButton, {
           size: 'small',
           type: 'error',
           ghost: true,
+          disabled: shared,
+          title: shared ? '共享配置不可删除' : '',
           onClick: () => removeConfig(row)
         }, () => '删除')
       ])
@@ -391,6 +419,8 @@ onMounted(() => {
           <n-space vertical size="medium">
             <n-text depth="3" style="font-size: 12px;">
               管理 AI 模型服务接口配置（可添加多个，用于 AI 诊股、飞书机器人、AI 助手等功能）。支持按名称/模型/接口地址搜索，分页展示。修改后请点击「保存配置」。
+              <br>
+              标记为「共享」的配置由系统统一维护，所有用户共用同一份，不可编辑、不可删除；如需调整参数，请用「复制」派生一份属于你自己的配置。
             </n-text>
             <n-input
               v-model:value="searchKeyword"

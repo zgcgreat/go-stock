@@ -288,6 +288,19 @@ func DeleteUserSetting(c *gin.Context) {
 func GetAppConfig(c *gin.Context) {
 	userID, _ := middleware.GetUserIDFromContext(c)
 	config := data.GetSettingConfigByUserID(userID)
+	// 022 批次：AI 配置列表**不受 openAiEnable 开关影响**。
+	//
+	// 开关的语义是「是否发起 AI 调用」，不是「用户能否管理自己的 AI 配置」。
+	// 若读路径被开关门控而写路径不受门控，就会出现数据丢失：
+	// 用户 openAiEnable=false → 读回来的 aiConfigs 为空 → 保存设置时
+	// UpdateConfigByUserID 收到空列表 → updateAiConfigsByUserID 把该用户的
+	// 私有 AI 配置**整体删除**（用户只是改了别的设置，AI 配置却全没了）。
+	//
+	// 因此管理面（读 AI 配置列表）统一走 data.ListAIConfigsForUser：
+	// 私有配置 + 共享配置回落，共享配置以真实 ID 返回（只存一份）。
+	if config != nil {
+		config.AiConfigs = data.ListAIConfigsForUser(userID)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "success",

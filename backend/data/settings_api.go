@@ -36,50 +36,50 @@ func PromptPlazaApiBases(primary string) []string {
 
 type Settings struct {
 	gorm.Model
-	UserID                uint   `gorm:"column:user_id;index" json:"userId"`
-	TushareToken          string `json:"tushareToken"`
-	LocalPushEnable       bool   `json:"localPushEnable"`
-	DingPushEnable        bool   `json:"dingPushEnable"`
-	DingRobot             string `json:"dingRobot"`
-	FeishuPushEnable       bool   `json:"feishuPushEnable"`
-	FeishuRobot            string `json:"feishuRobot"`
-	FeishuSecret           string `json:"feishuSecret" gorm:"column:feishu_secret"`
+	UserID           uint   `gorm:"column:user_id;index" json:"userId"`
+	TushareToken     string `json:"tushareToken"`
+	LocalPushEnable  bool   `json:"localPushEnable"`
+	DingPushEnable   bool   `json:"dingPushEnable"`
+	DingRobot        string `json:"dingRobot"`
+	FeishuPushEnable bool   `json:"feishuPushEnable"`
+	FeishuRobot      string `json:"feishuRobot"`
+	FeishuSecret     string `json:"feishuSecret" gorm:"column:feishu_secret"`
 	// 飞书应用机器人（接收消息+AI回复，长连接模式，与 FeishuPush 自定义机器人推送独立）
-	FeishuBotEnable        bool   `json:"feishuBotEnable"`
-	FeishuAppID            string `json:"feishuAppId" gorm:"column:feishu_app_id"`
-	FeishuAppSecret        string `json:"feishuAppSecret" gorm:"column:feishu_app_secret"`
-	FeishuBotAiConfigId    int    `json:"feishuBotAiConfigId" gorm:"column:feishu_bot_ai_config_id"`
-	FeishuBotSysPromptId   int    `json:"feishuBotSysPromptId" gorm:"column:feishu_bot_sys_prompt_id"`
-	FeishuBotEnableTools   bool   `json:"feishuBotEnableTools"`
-	FeishuBotThinking      bool   `json:"feishuBotThinking"`
-	FeishuBotAgentMode     string `json:"feishuBotAgentMode" gorm:"column:feishu_bot_agent_mode"`
-	FeishuBotMemoryEnable  bool   `json:"feishuBotMemoryEnable" gorm:"column:feishu_bot_memory_enable"`
+	FeishuBotEnable       bool   `json:"feishuBotEnable"`
+	FeishuAppID           string `json:"feishuAppId" gorm:"column:feishu_app_id"`
+	FeishuAppSecret       string `json:"feishuAppSecret" gorm:"column:feishu_app_secret"`
+	FeishuBotAiConfigId   int    `json:"feishuBotAiConfigId" gorm:"column:feishu_bot_ai_config_id"`
+	FeishuBotSysPromptId  int    `json:"feishuBotSysPromptId" gorm:"column:feishu_bot_sys_prompt_id"`
+	FeishuBotEnableTools  bool   `json:"feishuBotEnableTools"`
+	FeishuBotThinking     bool   `json:"feishuBotThinking"`
+	FeishuBotAgentMode    string `json:"feishuBotAgentMode" gorm:"column:feishu_bot_agent_mode"`
+	FeishuBotMemoryEnable bool   `json:"feishuBotMemoryEnable" gorm:"column:feishu_bot_memory_enable"`
 	// LongTermMemoryAiConfigId 长期记忆向量检索绑定的 AIConfig ID。
 	LongTermMemoryAiConfigId int `json:"longTermMemoryAiConfigId" gorm:"column:long_term_memory_ai_config_id;default:0"`
 	// ProfileLearnAiConfigId 用户画像学习绑定的 AIConfig ID。
 	// 0=自动模式（取第一个可用的对话模型）；>0=用指定 AIConfig。
 	// 画像学习涉及归纳与增量调和，建议指定能力较强的模型。
-	ProfileLearnAiConfigId int `json:"profileLearnAiConfigId" gorm:"column:profile_learn_ai_config_id;default:0"`
+	ProfileLearnAiConfigId int    `json:"profileLearnAiConfigId" gorm:"column:profile_learn_ai_config_id;default:0"`
 	UpdateBasicInfoOnStart bool   `json:"updateBasicInfoOnStart"`
-	RefreshInterval       int64  `json:"refreshInterval"`
-	OpenAiEnable          bool   `json:"openAiEnable"`
-	Prompt                string `json:"prompt"`
-	CheckUpdate           bool   `json:"checkUpdate"`
-	UpdateChannel         string `json:"updateChannel"`
-	QuestionTemplate      string `json:"questionTemplate"`
-	CrawlTimeOut          int64  `json:"crawlTimeOut"`
-	KDays                 int64  `json:"kDays"`
-	EnableDanmu           bool   `json:"enableDanmu"`
-	BrowserPath           string `json:"browserPath"`
-	EnableNews            bool   `json:"enableNews"`
-	DarkTheme             bool   `json:"darkTheme"`
-	BrowserPoolSize       int    `json:"browserPoolSize"`
-	EnableFund            bool   `json:"enableFund"`
-	EnablePushNews        bool   `json:"enablePushNews"`
-	EnableOnlyPushRedNews bool   `json:"enableOnlyPushRedNews"`
-	SponsorCode           string `json:"sponsorCode"`
-	HttpProxy             string `json:"httpProxy"`
-	HttpProxyEnabled      bool   `json:"httpProxyEnabled"`
+	RefreshInterval        int64  `json:"refreshInterval"`
+	OpenAiEnable           bool   `json:"openAiEnable"`
+	Prompt                 string `json:"prompt"`
+	CheckUpdate            bool   `json:"checkUpdate"`
+	UpdateChannel          string `json:"updateChannel"`
+	QuestionTemplate       string `json:"questionTemplate"`
+	CrawlTimeOut           int64  `json:"crawlTimeOut"`
+	KDays                  int64  `json:"kDays"`
+	EnableDanmu            bool   `json:"enableDanmu"`
+	BrowserPath            string `json:"browserPath"`
+	EnableNews             bool   `json:"enableNews"`
+	DarkTheme              bool   `json:"darkTheme"`
+	BrowserPoolSize        int    `json:"browserPoolSize"`
+	EnableFund             bool   `json:"enableFund"`
+	EnablePushNews         bool   `json:"enablePushNews"`
+	EnableOnlyPushRedNews  bool   `json:"enableOnlyPushRedNews"`
+	SponsorCode            string `json:"sponsorCode"`
+	HttpProxy              string `json:"httpProxy"`
+	HttpProxyEnabled       bool   `json:"httpProxyEnabled"`
 	// HttpProxyMode 全局 HttpProxy 的作用范围：overseas=仅国外站点与数据走代理（默认，
 	// 国内数据源保持直连）；global=所有请求走代理（旧行为）。空值按 overseas 处理。
 	HttpProxyMode string `json:"httpProxyMode" gorm:"column:http_proxy_mode"`
@@ -93,8 +93,8 @@ type Settings struct {
 	BitgetProxy string `json:"bitgetProxy" gorm:"column:bitget_proxy"`
 	// EnableContracts 控制「合约行情」独立页面与菜单项的显隐：展示币安 USDT-M 永续（加密）
 	// 与 Bitget 美股永续（RWA）全部合约。默认开启，可在设置页关闭。
-	EnableContracts bool   `json:"enableContracts" gorm:"column:enable_contracts;default:true"`
-	EnableAgent     bool   `json:"enableAgent"`
+	EnableContracts bool `json:"enableContracts" gorm:"column:enable_contracts;default:true"`
+	EnableAgent     bool `json:"enableAgent"`
 	// OKX 交易 API 凭证（欧易）。签名认证需要 APIKey + SecretKey + Passphrase（创建密钥时设置的「口令」，
 	// 非备注名）。密钥需在 OKX 后台绑定本机出口 IP 白名单，否则私有接口会返回 IP 不可用错误。
 	OKXApiKey     string `json:"okxApiKey" gorm:"column:okx_api_key"`
@@ -243,9 +243,9 @@ type Settings struct {
 	// DeepSeekSearchApiKey DeepSeek 联网搜索/网页抓取 API Key（api.deepseek.com），
 	// 为 Agent 的 WebSearch/WebFetch 工具提供鉴权，按次计费。
 	DeepSeekSearchApiKey string `json:"deepSeekSearchApiKey" gorm:"column:deepseek_search_api_key"`
-	WindowWidth           int    `json:"windowWidth"`
-	WindowHeight          int    `json:"windowHeight"`
-	PromptPlazaApiBase    string `json:"promptPlazaApiBase" gorm:"column:prompt_plaza_api_base"`
+	WindowWidth          int    `json:"windowWidth"`
+	WindowHeight         int    `json:"windowHeight"`
+	PromptPlazaApiBase   string `json:"promptPlazaApiBase" gorm:"column:prompt_plaza_api_base"`
 }
 
 func (receiver Settings) TableName() string {
@@ -276,19 +276,19 @@ func SetSignalScanIntervalSec(sec int) error {
 }
 
 type AIConfig struct {
-	ID               uint    `gorm:"primarykey"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
-	UserID           uint    `gorm:"column:user_id;index" json:"userId"`
-	Name             string  `json:"name"`
-	BaseUrl          string  `json:"baseUrl"`
-	ApiKey           string  `json:"apiKey"`
-	ModelName        string  `json:"modelName"`
+	ID        uint `gorm:"primarykey"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+	UserID    uint           `gorm:"column:user_id;index" json:"userId"`
+	Name      string         `json:"name"`
+	BaseUrl   string         `json:"baseUrl"`
+	ApiKey    string         `json:"apiKey"`
+	ModelName string         `json:"modelName"`
 	// ModelType 模型类型："chat"=文本对话模型（默认），"embedding"=向量模型。
 	// type=embedding 时，ModelName 即向量模型名（如 text-embedding-3-small / BAAI/bge-m3）。
-	ModelType        string  `json:"modelType" gorm:"column:model_type;default:'chat'"`
-	MaxTokens        int     `json:"maxTokens"`
+	ModelType string `json:"modelType" gorm:"column:model_type;default:'chat'"`
+	MaxTokens int    `json:"maxTokens"`
 	// ContextWindow 模型上下文窗口大小（输入+输出总容量）。
 	// 为 0 时运行时按内置表/MaxTokens/默认值兜底（向后兼容旧配置）。
 	ContextWindow    int     `json:"contextWindow" gorm:"column:context_window"`
@@ -356,56 +356,56 @@ func UpdateConfig(s *SettingConfig) string {
 	db.Dao.Model(&Settings{}).Count(&count)
 	if count > 0 {
 		result := db.Dao.Model(&Settings{}).Where("id=?", s.ID).Updates(map[string]any{
-			"local_push_enable":          s.LocalPushEnable,
-			"ding_push_enable":           s.DingPushEnable,
-			"ding_robot":                 s.DingRobot,
-			"feishu_push_enable":         s.FeishuPushEnable,
-			"feishu_robot":               s.FeishuRobot,
-			"feishu_secret":              s.FeishuSecret,
-			"feishu_bot_enable":          s.FeishuBotEnable,
-			"feishu_app_id":              s.FeishuAppID,
-			"feishu_app_secret":          s.FeishuAppSecret,
-			"feishu_bot_ai_config_id":    s.FeishuBotAiConfigId,
-			"feishu_bot_sys_prompt_id":   s.FeishuBotSysPromptId,
-			"feishu_bot_enable_tools":    s.FeishuBotEnableTools,
-			"feishu_bot_thinking":        s.FeishuBotThinking,
-			"feishu_bot_agent_mode":      s.FeishuBotAgentMode,
-			"update_basic_info_on_start": s.UpdateBasicInfoOnStart,
-			"refresh_interval":           s.RefreshInterval,
-			"open_ai_enable":             s.OpenAiEnable,
-			"tushare_token":              s.TushareToken,
-			"prompt":                     s.Prompt,
-			"check_update":               s.CheckUpdate,
-			"update_channel":             s.UpdateChannel,
-			"question_template":          s.QuestionTemplate,
-			"crawl_time_out":             s.CrawlTimeOut,
-			"k_days":                     s.KDays,
-			"enable_danmu":               s.EnableDanmu,
-			"browser_path":               s.BrowserPath,
-			"enable_news":                s.EnableNews,
-			"dark_theme":                 s.DarkTheme,
-			"enable_fund":                s.EnableFund,
-			"enable_push_news":           s.EnablePushNews,
-			"enable_only_push_red_news":  s.EnableOnlyPushRedNews,
-			"sponsor_code":               s.SponsorCode,
-			"http_proxy":                 s.HttpProxy,
-			"http_proxy_enabled":         s.HttpProxyEnabled,
-			"http_proxy_mode":            s.HttpProxyMode,
-			"binance_proxy":              s.BinanceProxy,
-			"bitget_proxy":               s.BitgetProxy,
-			"enable_contracts":           s.EnableContracts,
-			"okx_api_key":                s.OKXApiKey,
-			"okx_secret_key":             s.OKXSecretKey,
-			"okx_passphrase":             s.OKXPassphrase,
-			"okx_live_api_key":           s.OKXLiveApiKey,
-			"okx_live_secret_key":        s.OKXLiveSecretKey,
-			"okx_live_passphrase":        s.OKXLivePassphrase,
-			"okx_enable_trade":           s.OKXEnableTrade,
-			"okx_simulated":              s.OKXSimulated,
-			"okx_signal_trade_enable":    s.OKXSignalTradeEnable,
-			"okx_signal_trade_usdt":      s.OKXSignalTradeUSDT,
-			"okx_signal_trade_live":      s.OKXSignalTradeLive,
-			"okx_signal_trade_live_usdt": s.OKXSignalTradeLiveUSDT,
+			"local_push_enable":             s.LocalPushEnable,
+			"ding_push_enable":              s.DingPushEnable,
+			"ding_robot":                    s.DingRobot,
+			"feishu_push_enable":            s.FeishuPushEnable,
+			"feishu_robot":                  s.FeishuRobot,
+			"feishu_secret":                 s.FeishuSecret,
+			"feishu_bot_enable":             s.FeishuBotEnable,
+			"feishu_app_id":                 s.FeishuAppID,
+			"feishu_app_secret":             s.FeishuAppSecret,
+			"feishu_bot_ai_config_id":       s.FeishuBotAiConfigId,
+			"feishu_bot_sys_prompt_id":      s.FeishuBotSysPromptId,
+			"feishu_bot_enable_tools":       s.FeishuBotEnableTools,
+			"feishu_bot_thinking":           s.FeishuBotThinking,
+			"feishu_bot_agent_mode":         s.FeishuBotAgentMode,
+			"update_basic_info_on_start":    s.UpdateBasicInfoOnStart,
+			"refresh_interval":              s.RefreshInterval,
+			"open_ai_enable":                s.OpenAiEnable,
+			"tushare_token":                 s.TushareToken,
+			"prompt":                        s.Prompt,
+			"check_update":                  s.CheckUpdate,
+			"update_channel":                s.UpdateChannel,
+			"question_template":             s.QuestionTemplate,
+			"crawl_time_out":                s.CrawlTimeOut,
+			"k_days":                        s.KDays,
+			"enable_danmu":                  s.EnableDanmu,
+			"browser_path":                  s.BrowserPath,
+			"enable_news":                   s.EnableNews,
+			"dark_theme":                    s.DarkTheme,
+			"enable_fund":                   s.EnableFund,
+			"enable_push_news":              s.EnablePushNews,
+			"enable_only_push_red_news":     s.EnableOnlyPushRedNews,
+			"sponsor_code":                  s.SponsorCode,
+			"http_proxy":                    s.HttpProxy,
+			"http_proxy_enabled":            s.HttpProxyEnabled,
+			"http_proxy_mode":               s.HttpProxyMode,
+			"binance_proxy":                 s.BinanceProxy,
+			"bitget_proxy":                  s.BitgetProxy,
+			"enable_contracts":              s.EnableContracts,
+			"okx_api_key":                   s.OKXApiKey,
+			"okx_secret_key":                s.OKXSecretKey,
+			"okx_passphrase":                s.OKXPassphrase,
+			"okx_live_api_key":              s.OKXLiveApiKey,
+			"okx_live_secret_key":           s.OKXLiveSecretKey,
+			"okx_live_passphrase":           s.OKXLivePassphrase,
+			"okx_enable_trade":              s.OKXEnableTrade,
+			"okx_simulated":                 s.OKXSimulated,
+			"okx_signal_trade_enable":       s.OKXSignalTradeEnable,
+			"okx_signal_trade_usdt":         s.OKXSignalTradeUSDT,
+			"okx_signal_trade_live":         s.OKXSignalTradeLive,
+			"okx_signal_trade_live_usdt":    s.OKXSignalTradeLiveUSDT,
 			"okx_auto_pool_enable":          s.OKXAutoPoolEnable,
 			"okx_auto_pool_live":            s.OKXAutoPoolLive,
 			"okx_signal_trade_amount_mode":  s.OKXSignalTradeAmountMode,
@@ -439,14 +439,14 @@ func UpdateConfig(s *SettingConfig) string {
 			"okx_tpsl_vol_bars":             s.OKXTPSLVolBars,
 			"okx_tpsl_tp_mult":              s.OKXTPSLTpMult,
 			"okx_tpsl_sl_mult":              s.OKXTPSLSlMult,
-			"enable_agent":               s.EnableAgent,
-			"qgqp_b_id":                  s.QgqpBId,
-			"iwencai_api_key":            s.IwencaiApiKey,
-			"em_api_key":                 s.EmApiKey,
-			"deepseek_search_api_key":    s.DeepSeekSearchApiKey,
-			"window_width":               s.WindowWidth,
-			"window_height":              s.WindowHeight,
-			"prompt_plaza_api_base":      s.PromptPlazaApiBase,
+			"enable_agent":                  s.EnableAgent,
+			"qgqp_b_id":                     s.QgqpBId,
+			"iwencai_api_key":               s.IwencaiApiKey,
+			"em_api_key":                    s.EmApiKey,
+			"deepseek_search_api_key":       s.DeepSeekSearchApiKey,
+			"window_width":                  s.WindowWidth,
+			"window_height":                 s.WindowHeight,
+			"prompt_plaza_api_base":         s.PromptPlazaApiBase,
 		})
 		if result.Error != nil {
 			logger.SugaredLogger.Errorf("更新配置失败: %v", result.Error)
@@ -645,6 +645,13 @@ func GetSettingConfigByUserID(userID uint) *SettingConfig {
 	// 014 批次 T06（D3）：原实现是 `*settings = *defaultSettings` 整行浅拷贝，
 	// 会把全局行（user_id=0）的 13 个密钥原样复制给新用户——这是 013 审计确认的
 	// P0 泄露直接成因。改为**只复制公开字段**，机密字段一律留空。
+	//
+	// 022 批次：**这里不再复制 AI 配置**。
+	// 原实现在同一位置把全局 AI 配置复制成 ID=0 的内存副本交给前端；前端整份回写时，
+	// 写入层又把这些 ID=0 的副本当成「新配置」逐条 Create —— 每保存一次设置，
+	// 库里就多出一份共享配置的私有副本（实测单用户累积 80 行，11 个配置各重复 8 次）。
+	// 这与「所有用户都能看到的数据只存一份」直接冲突。
+	// 现在共享配置以**真实 ID** 直接引用（物理上只存一份），私有配置才落 user_id=用户。
 	if result.Error != nil || settings.ID == 0 {
 		if userID > 0 {
 			// 尝试获取系统默认配置作为模板（只取公开字段）
@@ -654,29 +661,19 @@ func GetSettingConfigByUserID(userID uint) *SettingConfig {
 				CopyPublicSettingValues(settings, defaultSettings)
 				settings.ID = 0 // 新建时不使用原ID
 				settings.UserID = userID
-
-				// 复制默认AI配置（同样只复制非机密字段：apiKey / extraHeaders 不复制）
-				defaultAiConfigs := make([]*AIConfig, 0)
-				db.Dao.Model(&AIConfig{}).Where("user_id = ?", 0).Find(&defaultAiConfigs)
-				for _, cfg := range defaultAiConfigs {
-					newCfg := &AIConfig{}
-					CopyPublicAIConfigValues(newCfg, cfg)
-					newCfg.ID = 0
-					newCfg.UserID = userID
-					aiConfigs = append(aiConfigs, newCfg)
-				}
 			}
 		}
 	}
 
 	if settings.OpenAiEnable {
-		// 如果还没有AI配置，再查询该用户的
-		if len(aiConfigs) == 0 {
-			result = db.Dao.Model(&AIConfig{}).Where("user_id = ?", userID).Find(&aiConfigs)
-			if result.Error != nil {
-				logger.SugaredLogger.Errorf("查询AI配置失败 userID=%d: %v", userID, result.Error)
-			}
-		}
+		// 022 批次：AI 配置列表 = 私有配置 + 共享配置回落（私有在前、共享在后）。
+		//
+		// 与 014 的区别：014 这里查的是「只看 user_id=userID」，
+		// 导致①新用户看不到任何可用配置（共享配置被复制成 ID=0 的空壳，选中也用不了），
+		// ②有私有配置的用户反而看不到共享配置。
+		// 现在共享配置以真实 ID 参与列表，用户可直接选用；能不能被解析由
+		// ResolveAIConfigForUser（私有优先 → 共享回落）这个唯一口径决定。
+		aiConfigs = ListAIConfigsForUser(userID)
 		if len(aiConfigs) > 0 {
 			lo.ForEach(aiConfigs, func(item *AIConfig, index int) {
 				if item.TimeOut <= 0 {
@@ -891,6 +888,14 @@ func UpdateConfigByUserID(userID uint, s *SettingConfig) error {
 //   - **机密字段留空 = 不修改**：响应里 apiKey / extraHeaders 已脱敏，
 //     前端整份回写时若照单全收会清空用户自己的密钥。
 //   - **归属校验**：只按本用户的既有行继承机密值，引用他人 ID 一律视为新建。
+//
+// 022 批次（私有才隔离 / 共享只存一份）：
+//   - **共享配置（user_id=0）对用户只读**。前端整份回写时会把共享配置一并带上来，
+//     照单全收会①把共享配置改写成用户的私有副本（共享数据被复制成 N 份）、
+//     ②把共享行从库里删掉（共享数据被单个用户删掉）。
+//     现在：共享行内容未变 → **跳过**（幂等，不产生副本）；有实质变更 → 落成
+//     **私有覆盖行**（凭据不继承，用户需自行填写自己的 key）。
+//   - **删除只作用于本用户的私有行**，共享行绝不被删。
 func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 	if db.Dao == nil {
 		return errors.New("数据库未初始化")
@@ -906,11 +911,25 @@ func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 		existing[r.ID] = r
 	}
 
+	// 022 批次：索引共享配置（user_id=0），用于识别「这条其实不是用户的私有配置」。
+	shared := SharedAIConfigsByID()
+
 	kept := make(map[uint]bool, len(aiConfigs))
 	for _, cfg := range aiConfigs {
 		if cfg == nil {
 			continue
 		}
+
+		// 共享行：绝不修改、绝不删除。
+		if sharedCfg, isShared := shared[cfg.ID]; isShared {
+			if !aiConfigContentEqual(cfg, sharedCfg) {
+				if err := saveAIConfigOverride(userID, cfg, sharedCfg, existing); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
 		cfg.UserID = userID
 
 		old, isExisting := existing[cfg.ID]
@@ -939,6 +958,9 @@ func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 	}
 
 	// 删除本轮未出现的行（硬删：AI 配置是配置项不是历史，软删只会在库里堆积）
+	//
+	// 022 批次：删除条件必须带 user_id = userID —— 共享行（user_id=0）不是任何
+	// 单个用户的私有数据，绝不能被某个用户的「保存」动作连带删掉。
 	for id := range existing {
 		if kept[id] {
 			continue
@@ -946,6 +968,79 @@ func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 		if err := db.Dao.Unscoped().Where("id = ? AND user_id = ?", id, userID).Delete(&AIConfig{}).Error; err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// saveAIConfigOverride 把「用户对共享配置的改动」落成一条私有覆盖行。
+//
+// 规则：
+//   - 若该用户已有一条针对同一共享配置的私有覆盖行（name/baseUrl/modelName 一致），
+//     就地更新它，避免覆盖行越改越多；
+//   - 否则新建一条（ID 归零，归属 userID）。
+//
+// 机密字段**不继承共享行**：014 批次确立「共享密钥不得复制进用户私有行」，
+// 且这正是「共享数据只存一份」的要求 —— 凭据留在共享那一行，用户用自己的 key 时自行填写。
+func saveAIConfigOverride(userID uint, cfg, sharedCfg *AIConfig, existing map[uint]*AIConfig) error {
+	var target *AIConfig
+	for id, row := range existing {
+		if row == nil {
+			continue
+		}
+		if row.Name == sharedCfg.Name && row.BaseUrl == sharedCfg.BaseUrl && row.ModelName == sharedCfg.ModelName {
+			target = row
+			_ = id
+			break
+		}
+	}
+
+	if target != nil {
+		target.Name = cfg.Name
+		target.BaseUrl = cfg.BaseUrl
+		target.ModelName = cfg.ModelName
+		target.ModelType = cfg.ModelType
+		target.MaxTokens = cfg.MaxTokens
+		target.ContextWindow = cfg.ContextWindow
+		target.Temperature = cfg.Temperature
+		target.TimeOut = cfg.TimeOut
+		target.HttpProxy = cfg.HttpProxy
+		target.HttpProxyEnabled = cfg.HttpProxyEnabled
+		target.Thinking = cfg.Thinking
+		target.SupportVision = cfg.SupportVision
+		target.EmbeddingModel = cfg.EmbeddingModel
+		// 机密字段留空 = 保留该私有行原值
+		if strings.TrimSpace(cfg.ApiKey) != "" {
+			target.ApiKey = cfg.ApiKey
+		}
+		if strings.TrimSpace(cfg.ExtraHeaders) != "" {
+			target.ExtraHeaders = cfg.ExtraHeaders
+		}
+		if err := db.Dao.Save(target).Error; err != nil {
+			return err
+		}
+		return nil
+	}
+
+	override := &AIConfig{
+		UserID:           userID,
+		Name:             cfg.Name,
+		BaseUrl:          cfg.BaseUrl,
+		ApiKey:           strings.TrimSpace(cfg.ApiKey),
+		ModelName:        cfg.ModelName,
+		ModelType:        cfg.ModelType,
+		MaxTokens:        cfg.MaxTokens,
+		ContextWindow:    cfg.ContextWindow,
+		Temperature:      cfg.Temperature,
+		TimeOut:          cfg.TimeOut,
+		HttpProxy:        cfg.HttpProxy,
+		HttpProxyEnabled: cfg.HttpProxyEnabled,
+		Thinking:         cfg.Thinking,
+		SupportVision:    cfg.SupportVision,
+		ExtraHeaders:     strings.TrimSpace(cfg.ExtraHeaders),
+		EmbeddingModel:   cfg.EmbeddingModel,
+	}
+	if err := db.Dao.Create(override).Error; err != nil {
+		return err
 	}
 	return nil
 }

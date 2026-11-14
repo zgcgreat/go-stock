@@ -58,13 +58,43 @@ func (o OpenAi) String() string {
 // NewDeepSeekOpenAi 构造对话实例。
 // 014 批次 F12：userID 变参 —— 传入时，工具链的私有数据查询按该用户过滤。
 // 不传（桌面端、服务端级飞书机器人）时保持 0 = 不过滤。
+//
+// 022 批次（私有才隔离 / 共享只存一份）：
+//
+// 原实现固定用 GetSettingConfig() 取配置，而该函数**只加载 user_id=0 的全局配置**，
+// 于是 Web 用户的**私有** AI 配置在定时任务 / Agent 链路永远解析不到
+// （021 遗留①）。现在按「私有优先 → 共享回落」解析：
+//
+//	userID > 0 ：AI 配置走 ResolveAIConfigForUser（先查该用户的私有行，
+//	              查不到再回落共享行）；设置项（prompt / questionTemplate 等）
+//	              走 GetSettingConfigByUserID，用**该用户自己的**设置。
+//	userID == 0：桌面端 / 服务端级任务，行为与改造前完全一致（全局语义）。
 func NewDeepSeekOpenAi(ctx context.Context, aiConfigId int, userID ...uint) *OpenAi {
-	settingConfig := GetSettingConfig()
-	aiConfig, find := lo.Find(settingConfig.AiConfigs, func(item *AIConfig) bool {
-		return uint(aiConfigId) == item.ID
-	})
-	if !find {
+	uid := firstUserID(userID)
+
+	var settingConfig *SettingConfig
+	var aiConfig *AIConfig
+
+	if uid > 0 {
+		// Web 端：设置项用用户私有配置，AI 配置按私有优先 → 共享回落解析。
+		settingConfig = GetSettingConfigByUserID(uid)
+		if found, ok := ResolveAIConfigForUser(uid, aiConfigId); ok {
+			aiConfig = found
+		}
+	} else {
+		// 桌面端：全局语义，行为保持不变。
+		settingConfig = GetSettingConfig()
+		if found, ok := lo.Find(settingConfig.AiConfigs, func(item *AIConfig) bool {
+			return uint(aiConfigId) == item.ID
+		}); ok {
+			aiConfig = found
+		}
+	}
+	if aiConfig == nil {
 		aiConfig = &AIConfig{}
+	}
+	if settingConfig == nil {
+		settingConfig = &SettingConfig{}
 	}
 
 	if settingConfig.OpenAiEnable {
@@ -96,7 +126,7 @@ func NewDeepSeekOpenAi(ctx context.Context, aiConfigId int, userID ...uint) *Ope
 		CrawlTimeOut:     settingConfig.CrawlTimeOut,
 		KDays:            settingConfig.KDays,
 		BrowserPath:      settingConfig.BrowserPath,
-		UserID:           firstUserID(userID),
+		UserID:           uid,
 	}
 	return o
 }

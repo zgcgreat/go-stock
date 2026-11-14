@@ -47,6 +47,13 @@ func ApplyWebCompatibilityMigrations() error {
 		log.Printf("[WARN] 用户隔离迁移功能降级：%s", d)
 	}
 
+	// 022 批次：共享/私有边界的存量治理（NULL user_id 归一 + 重复 AI 配置收敛）。
+	// 桌面 main.go 同步调用，保证共用同一 stock.db 的两侧数据状态一致。
+	sharedReport := data.MigrateSharedAIConfigData()
+	if summary := sharedReport.Summary(); summary != "" {
+		log.Printf("[INFO] %s", summary)
+	}
+
 	migrateFollowedFundLegacyFields()
 
 	if report.HasFatal() {
