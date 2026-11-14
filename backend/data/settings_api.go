@@ -941,6 +941,13 @@ func updateAiConfigsByUserID(userID uint, aiConfigs []*AIConfig) error {
 			if strings.TrimSpace(cfg.ExtraHeaders) == "" {
 				cfg.ExtraHeaders = old.ExtraHeaders
 			}
+			// 026 批次 F4：Save 是全列覆盖，会把请求体里没带的列写成零值。
+			// CreatedAt / DeletedAt 属于库侧元信息，不能由客户端决定 —— 从旧行回填，
+			// 使正确性不再依赖「前端恰好回传了 createdAt」。
+			// （实测：GORM Save 会把 created_at 抹成 0001-01-01；此前之所以没暴露，
+			//   是因为脱敏投影的公开字段白名单恰好含 "CreatedAt"。）
+			cfg.CreatedAt = old.CreatedAt
+			cfg.DeletedAt = old.DeletedAt
 			// 就地更新：Save 会写入全部列（含零值），避免 struct Updates 跳过零值
 			if err := db.Dao.Save(cfg).Error; err != nil {
 				return err

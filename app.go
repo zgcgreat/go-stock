@@ -2356,7 +2356,9 @@ func (a *App) GetfundList(key string) []data.FundBasic {
 	return data.NewFundApi().GetFundList(key)
 }
 func (a *App) GetFollowedFund() []data.FollowedFund {
-	return data.NewFundApi().GetFollowedFund()
+	// 026 批次 F2：userID=0 = 桌面端单用户上下文 → 不过滤（与改前行为一致）。
+	// Wails 对外签名不变，无需重新生成 frontend/wailsjs。
+	return data.NewFundApi().GetFollowedFund(0)
 }
 func (a *App) FollowFund(fundCode string) string {
 	return data.NewFundApi().FollowFund(fundCode, 0)
@@ -2392,7 +2394,8 @@ func (a *App) SearchFundCodes(keyword string) []data.FundSearchItem {
 	return data.NewFundApi().SearchFundCodes(keyword)
 }
 func (a *App) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) *data.FollowedFundPagedResult {
-	return data.NewFundApi().GetFollowedFundPaged(pageIndex, pageSize, keyword)
+	// 026 批次 F2：userID=0 = 桌面端单用户上下文 → 不过滤（与改前行为一致）。
+	return data.NewFundApi().GetFollowedFundPaged(pageIndex, pageSize, keyword, 0)
 }
 func (a *App) SaveAsMarkdown(stockCode, stockName string) string {
 	res := data.NewDeepSeekOpenAi(a.ctx, 0).GetAIResponseResult(stockCode)

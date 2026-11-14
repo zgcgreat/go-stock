@@ -487,9 +487,28 @@ func (f *FundApi) searchFundOnline(key string) {
 	}
 }
 
-func (f *FundApi) GetFollowedFund() []FollowedFund {
+// applyFollowedFundUserScope 给 followed_fund 查询追加 user_id 条件（026 批次 F2）。
+//
+// followed_fund 是私有型数据。userID == 0 = 桌面端单用户上下文 → 不过滤。
+// 统一走这一个助手，避免多处查询各自遗漏过滤条件。
+func applyFollowedFundUserScope(q *gorm.DB, userID uint) *gorm.DB {
+	if userID > 0 {
+		return q.Where("user_id = ?", userID)
+	}
+	return q
+}
+
+// GetFollowedFund 获取关注的基金列表（026 批次 F2：补 userID 维度）。
+//
+// followed_fund 是**私有型**数据（每个用户关注不同的基金）。
+// 之前本方法是全表读，Web handler 绕过本方法自行直查 db 并加 user_id 条件；
+// 但本方法是 data 层**公开 API**，未来任何新调用点直接调用都会泄露全体用户的关注列表。
+//
+// userID == 0 表示桌面端单用户上下文 → 不过滤（行为与改前完全一致）。
+func (f *FundApi) GetFollowedFund(userID uint) []FollowedFund {
 	var funds []FollowedFund
-	db.Dao.Preload("FundBasic").Find(&funds)
+	q := applyFollowedFundUserScope(db.Dao.Model(&FollowedFund{}), userID)
+	q.Preload("FundBasic").Find(&funds)
 	for i, fund := range funds {
 		if fund.FundBasic.Code != "" && (fund.FundBasic.Company == "" || fund.FundBasic.NetGrowthYTD == nil) {
 			if crawled, err := f.CrawlFundBasic(fund.Code); err == nil && crawled != nil {
@@ -501,7 +520,8 @@ func (f *FundApi) GetFollowedFund() []FollowedFund {
 		for i2 := range funds {
 			if funds[i2].Code == fund.Code {
 				var updated FollowedFund
-				db.Dao.Where("code=?", fund.Code).First(&updated)
+				updatedQuery := applyFollowedFundUserScope(db.Dao.Where("code=?", fund.Code), userID)
+				updatedQuery.First(&updated)
 				if updated.NetUnitValue != nil {
 					funds[i2].NetUnitValue = updated.NetUnitValue
 				}
@@ -852,7 +872,10 @@ func mergeFundBasicDefaults(fund *FollowedFund) {
 	}
 }
 
-func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) *FollowedFundPagedResult {
+// GetFollowedFundPaged 分页获取关注的基金列表（026 批次 F2：补 userID 维度）。
+//
+// userID == 0 = 桌面端单用户上下文 → 不过滤（行为与改前完全一致）。
+func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string, userID uint) *FollowedFundPagedResult {
 	if pageIndex <= 0 {
 		pageIndex = 1
 	}
@@ -860,7 +883,7 @@ func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) 
 		pageSize = 4
 	}
 
-	query := db.Dao.Model(&FollowedFund{})
+	query := applyFollowedFundUserScope(db.Dao.Model(&FollowedFund{}), userID)
 	if keyword != "" {
 		kw := "%" + keyword + "%"
 		query = query.Joins("LEFT JOIN fund_basic ON fund_basic.code = followed_fund.code").
@@ -879,12 +902,13 @@ func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) 
 	offset := (pageIndex - 1) * pageSize
 	if keyword != "" {
 		kw := "%" + keyword + "%"
-		db.Dao.Preload("FundBasic").
+		applyFollowedFundUserScope(db.Dao.Preload("FundBasic"), userID).
 			Joins("LEFT JOIN fund_basic ON fund_basic.code = followed_fund.code").
 			Where("followed_fund.code LIKE ? OR followed_fund.name LIKE ? OR fund_basic.full_name LIKE ?", kw, kw, kw).
 			Offset(offset).Limit(pageSize).Find(&funds)
 	} else {
-		db.Dao.Preload("FundBasic").Offset(offset).Limit(pageSize).Find(&funds)
+		applyFollowedFundUserScope(db.Dao.Preload("FundBasic"), userID).
+			Offset(offset).Limit(pageSize).Find(&funds)
 	}
 
 	if len(funds) > 0 {
@@ -895,7 +919,8 @@ func (f *FundApi) GetFollowedFundPaged(pageIndex, pageSize int, keyword string) 
 			codes = append(codes, fund.Code)
 		}
 		var updatedFunds []FollowedFund
-		db.Dao.Preload("FundBasic").Where("code IN ?", codes).Find(&updatedFunds)
+		applyFollowedFundUserScope(db.Dao.Preload("FundBasic"), userID).
+			Where("code IN ?", codes).Find(&updatedFunds)
 
 		for i := range updatedFunds {
 			mergeFundBasicDefaults(&updatedFunds[i])

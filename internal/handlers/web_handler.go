@@ -2342,22 +2342,45 @@ func ClearUserProfile(c *gin.Context) {
  c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
 }
 
-// GetAgentFeedbackStats 反馈统计（Web端：agent 反馈未落库，返回空统计）
+// GetAgentFeedbackStats 反馈统计（Web 端隔离读路径，026 批次 F1）
+//
+// 026 批次之前这里是**硬编码空统计**，注释称「agent 反馈未落库」—— 但写路径
+// SubmitAgentFeedbackHandler 一直正常落库（服务端注入 user_id），因此该注释与事实矛盾：
+// 用户提交反馈后，「Agent 对我的了解」页永远显示 0 条，提交是**假成功**。
+//
+// 现在接 data 层隔离变体 FeedbackStatsForUser：按当前登录用户的 user_id 过滤，
+// **不能**直接复用桌面端的全表版 FeedbackStats（app.go:4250 的 Wails 绑定），
+// 否则会统计到全体用户的反馈。
 func GetAgentFeedbackStats(c *gin.Context) {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": map[string]any{"total": 0, "upCount": 0, "downCount": 0, "upRate": 0}})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	stats, err := agent.NewAgentFeedbackApi().FeedbackStatsForUser(userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": stats})
 }
 
-// ListAgentFeedbackPaged 反馈列表（Web端：agent 反馈未落库，返回空列表）
+// ListAgentFeedbackPaged 反馈列表（Web 端隔离读路径，026 批次 F1）
+//
+// 同 GetAgentFeedbackStats：接线前是硬编码空列表。
+// agent_feedback 的 question / response 是**用户原文**，属私有型数据 → 读路径必须按 user_id 过滤。
 func ListAgentFeedbackPaged(c *gin.Context) {
- page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
- pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
- if page <= 0 {
- page = 1
- }
- if pageSize <= 0 {
- pageSize = 20
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": map[string]any{"list": []interface{}{}, "total": 0}})
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	data, err := agent.NewAgentFeedbackApi().ListFeedbackForUser(userID, page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 1, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": data})
 }
 
 // GetUserManual 获取用户手册（Web端：读取 docs/go-stock使用手册.md，兼容多种工作目录）

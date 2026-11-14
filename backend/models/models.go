@@ -791,8 +791,21 @@ type PMIResp struct {
 	PMIResult PMIResult `json:"result"`
 }
 
+// OldSettings 历史 settings 结构体（上游遗留）。
+//
+// ⚠️ **仅供迁移读取，禁止用于写入**（026 批次 F3）：
+// 本结构体与 data.Settings 指向同一张 settings 表，但字段是旧版的子集 ——
+// 缺 user_id 等列。任何 Save/Create 都会把该行「除结构体内字段外」的列写成零值，
+// 造成数据损坏。原实现缺 UserID 字段，若误用会写出 user_id 为 NULL 的无主行。
+//
+// 全仓唯一使用点是 main.go 的 updateMultipleModel()（桌面端历史迁移，且调用点已注释）。
+// 026 批次为它补上 UserID 字段，使归属可被显式管理；读写仍必须走 data.Settings。
 type OldSettings struct {
 	gorm.Model
+	// ⚠️ 禁止用于写入（本结构体仅供迁移读取）—— 详见本类型上方的说明。
+	// UserID 用户归属（026 批次 F3 补齐）：settings 表已有该列，
+	// 补齐后本结构体与表结构对齐，避免误写时留下 NULL 无主行。
+	UserID                uint   `gorm:"column:user_id;index" json:"userId"`
 	TushareToken           string `json:"tushareToken"`
 	LocalPushEnable        bool   `json:"localPushEnable"`
 	DingPushEnable         bool   `json:"dingPushEnable"`

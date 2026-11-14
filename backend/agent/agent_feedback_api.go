@@ -21,6 +21,7 @@ import (
 	"go-stock/backend/db"
 	"go-stock/backend/machineid"
 	"go-stock/backend/models"
+	"gorm.io/gorm"
 )
 
 // AgentFeedbackApi 反馈 API（Wails 绑定）
@@ -152,6 +153,51 @@ func (a *AgentFeedbackApi) ListFeedback(page, pageSize int) (FeedbackPageData, e
 	return FeedbackPageData{List: items, Total: total}, nil
 }
 
+// ListFeedbackForUser 分页查询反馈记录（Web 端隔离变体，026 批次 F1）。
+//
+// agent_feedback 是**私有型**数据：question / response 原文入库，
+// Web 端读路径必须按 user_id 过滤，否则会泄露全体用户的反馈原文。
+// userID == 0 表示桌面端单用户上下文 → 不过滤（与 ListFeedback 等价）。
+//
+// 写/删/清空的隔离变体见 ClearFeedbackForUser / DeleteFeedbackForUser，
+// 四个方法共用同一 user_id 维度，口径一致。
+func (a *AgentFeedbackApi) ListFeedbackForUser(userID uint, page, pageSize int) (FeedbackPageData, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	base := db.Dao.Model(&models.AgentFeedback{})
+	if userID > 0 {
+		base = base.Where("user_id = ?", userID)
+	}
+
+	// Session(&gorm.Session{}) 克隆 statement：Count 会污染共享条件，
+	// 计数与取数必须各自独立，否则分页总数与列表可能对不上。
+	var total int64
+	if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return FeedbackPageData{}, err
+	}
+
+	var list []models.AgentFeedback
+	if err := base.Session(&gorm.Session{}).
+		Offset((page - 1) * pageSize).Limit(pageSize).
+		Order("feedback_at DESC").Find(&list).Error; err != nil {
+		return FeedbackPageData{}, err
+	}
+
+	items := make([]FeedbackItem, 0, len(list))
+	for _, f := range list {
+		items = append(items, FeedbackItem{
+			AgentFeedback: f,
+			FeedbackAtStr: f.FeedbackAt.Format("2006-01-02 15:04:05"),
+		})
+	}
+	return FeedbackPageData{List: items, Total: total}, nil
+}
+
 // FeedbackStats 反馈聚合统计（前端"Agent 对我的了解"页展示）。
 type FeedbackStats struct {
 	Total     int `json:"total"`     // 总反馈数
@@ -166,6 +212,37 @@ func (a *AgentFeedbackApi) FeedbackStats() (*FeedbackStats, error) {
 	var total, up int64
 	db.Dao.Model(&models.AgentFeedback{}).Count(&total)
 	db.Dao.Model(&models.AgentFeedback{}).Where("rating = ?", 1).Count(&up)
+	down := total - up
+	rate := 0.0
+	if total > 0 {
+		rate = float64(up) / float64(total) * 100
+	}
+	return &FeedbackStats{
+		Total:     int(total),
+		UpCount:   int(up),
+		DownCount: int(down),
+		UpRate:    rate,
+	}, nil
+}
+
+// FeedbackStatsForUser 反馈统计（Web 端隔离变体，026 批次 F1）。
+//
+// 与 ListFeedbackForUser 同口径：userID == 0 桌面端不过滤，userID > 0 按 user_id 过滤。
+// 注意：**不能**直接复用全表版 FeedbackStats —— 那是桌面端 Wails 绑定
+// （app.go:4245/4250），Web 端调用会统计到全体用户的反馈。
+func (a *AgentFeedbackApi) FeedbackStatsForUser(userID uint) (*FeedbackStats, error) {
+	base := db.Dao.Model(&models.AgentFeedback{})
+	if userID > 0 {
+		base = base.Where("user_id = ?", userID)
+	}
+
+	var total, up int64
+	if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, err
+	}
+	if err := base.Session(&gorm.Session{}).Where("rating = ?", 1).Count(&up).Error; err != nil {
+		return nil, err
+	}
 	down := total - up
 	rate := 0.0
 	if total > 0 {

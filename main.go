@@ -250,11 +250,21 @@ func cacheCookies(url string) {
 	}
 }
 
+// updateMultipleModel 历史迁移：把旧版 settings 里的 OpenAI 配置搬到 ai_config 表。
+//
+// 026 批次 F5：两处 First **必须**带 user_id = 0 过滤。
+// settings 表是多用户的（每用户一行），First() 按主键升序取首行 —— 不保证是 user_id=0 那行。
+// 若首行是某 Web 用户的私有行，下面的拷贝会把**该用户的 OpenAI 密钥**复制成一条
+// user_id=0 的**全局共享** ai_config → 之后所有用户的 AI 请求都回落到这条共享配置，
+// 等于一个用户的密钥被全体用户间接使用。
+//
+// 调用点当前是注释状态（见 main.go 的 //updateMultipleModel()），但函数体保持可用的正确实现，
+// 避免将来有人取消注释时直接引入越权。
 func updateMultipleModel() {
 	oldSettings := &models.OldSettings{}
-	db.Dao.Model(oldSettings).First(oldSettings)
+	db.Dao.Model(oldSettings).Where("user_id = ?", 0).First(oldSettings)
 	aiConfig := &data.AIConfig{}
-	db.Dao.Model(aiConfig).First(aiConfig)
+	db.Dao.Model(aiConfig).Where("user_id = ?", 0).First(aiConfig)
 	if oldSettings.OpenAiEnable && oldSettings.OpenAiApiKey != "" && aiConfig.ID == 0 {
 		aiConfig.Name = oldSettings.OpenAiModelName
 		aiConfig.ApiKey = oldSettings.OpenAiApiKey
@@ -336,6 +346,10 @@ func AutoMigrate() {
 	// 桌面与 WEB 共用同一个 stock.db，必须两侧都执行，否则数据状态随启动顺序漂移。
 	data.MigrateSharedConfigData()
 
+	// updateMultipleModel() —— 保持注释（026 批次 F5）。
+	// 该历史迁移只在「旧 settings 有 OpenAI 配置且 ai_config 表为空」时才需要；
+	// 现代安装流程已由 data.Settings / data.AIConfig 直接管理，无需再跑。
+	// 函数体已修正为只读 user_id=0 的行，取消注释也不会引入跨用户密钥提升。
 	//updateMultipleModel()
 
 	// 初始化 global_stock_index_cache 定时任务
