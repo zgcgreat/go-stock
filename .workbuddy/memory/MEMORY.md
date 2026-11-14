@@ -76,4 +76,4 @@
 - 工作区有大量与批次无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等）**仍未提交、勿 `git add -A`**。
 
 ## 批次提交记录
-- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜**022**（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）。
+- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜**022 `887aed3`**（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）。
