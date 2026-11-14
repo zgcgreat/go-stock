@@ -108,4 +108,4 @@
 | UI 验证 | `.../ui_check.js` |
 | 归档 | `.../08-archive.md` |
 
-**提交**：待回填（提交后由 `08-archive.md` 与 MEMORY.md 记录哈希，用 `git log` 实测确认）。
+**提交**：`4c5b91a`（`dev-web` 分支，17 文件，+1754/-43；已用 `git log` 实测确认）。
