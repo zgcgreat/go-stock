@@ -147,6 +147,8 @@ func kbOwnerUserID(userID uint, kbName string) uint  // 共享 → 0；私有 �
 
 ## 5. 提交与产物
 
+**提交**：`b65653c`（`dev-web` 分支，21 个文件，+3635/-429；已用 `git log` 实测确认）。
+
 | 产物 | 路径 |
 |---|---|
 | 方案设计 | `.devflow/028-kb-graph-isolation-2026-11-14/00-design.md` |
