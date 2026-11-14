@@ -570,3 +570,30 @@ knowledge-base-manager.vue 等约 20 个**既有**订阅点稀释，出现假 FA
   后者降级为 SKIP/软断言并在输出里标注原因 —— 否则要么假 FAIL（环境缺依赖），
   要么为迁就环境**把断言改松到失去意义**（031 保留 L4「文件到达 handler」硬断言 +
   接受 summary 携带 per-file 错误结构即视为链路贯通）。
+
+### L-70 缓存层是独立的鉴权面；守卫须覆盖「完整失效面」而非只覆盖自己实现的那一层
+032 实测两个真实缺陷：
+① **信号工具硬编码 `userID=0`**（`data_tools_wrapper.go` 用无 ctx 的 `NewDataToolWrapper`
+构造，`GetSignalRecordPage(*query, 0)`）→ `ApplyUserFilter(q, 0)` 跳过过滤
+→ `/api/v1/ai/agent-chat` 全体可访问，任意登录用户经 AI 对话可读**全库**信号流水。
+② **工具结果缓存键不含 userID**（`data_tools_cache.go` 的 `buildCacheKey` 修复前为
+`fmt.Sprintf("%s|%s", toolName, args)`，而 `InvokableRun` 读/写**无条件**走缓存）
+→ 工具本身**已正确按 userID 隔离**，但用户 A 调过一次进缓存后，用户 B 用**同样参数**再调
+→ **命中 A 的条目** → 直接拿到 A 的私有数据。**data 层的隔离在缓存层被击穿。**
+**规则**：
+- **隔离的每一层都要独立成立**：data 层过滤正确 ≠ 缓存层也正确 ≠ 工具层也正确。
+  排查隔离缺陷时，必须把「请求 → 工具 → data → 缓存 → 存储」**逐层列一遍**，
+  找出哪些层**没有**接收到 userID，而不是只看 data 层；
+- **缓存键必须含 userID**（串味 = 越权）。修法上只给**私有工具**加用户段
+  （`privateCacheScopeTools` + `userScopeSegment`：`0`→`u:shared`，`>0`→`u:<id>`），
+  **全局共享工具的 key 格式必须保持不变** —— 否则公共数据按用户各存一份，内存 ×N、命中率塌；
+- **判定「哪些工具算私有」时不能只扫精确 TTL 表**：TTL 有三级查找
+  （精确表 → 组默认 → 0），**私有工具的 TTL 可能来自组默认**
+  （`GetFollowedStocks` 在 `GroupBase:60`）→ 只扫 `cacheTTLByTool` 会漏掉它；
+- **守卫必须覆盖「完整失效面」**：032 初版守卫只断言「`buildCacheKey` 含隔离段」，
+  **负向验证发现它抓不到**「调用点硬编码 `userID=0`」这一破坏 —— 因为基于函数的断言仍全绿
+  → 必须**另锁调用点的实参**（`TestCacheCallSitesPassUserID`）后该破坏才被立即抓住。
+  这是 L-64/L-67 的同源变体：守卫只覆盖了自己实现的那一层，漏掉了调用层；
+- **集成测试要能证明「修复前确实会出事」**：`tool_cache_user_scope_integration_test.go`
+  走真实 `InvokableRun` 链路，**移除隔离段**后用户 2 拿到 `"uid=1"` → 测试变红
+  → 证明是真实缺陷而非理论推演。
