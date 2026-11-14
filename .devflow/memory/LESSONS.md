@@ -369,3 +369,48 @@ L-31 的同批问题：`Delete` 是 `DeletedAt` 的**子串**，
 误判「删除失败」。真相是 `AgentFeedback` 内嵌 `gorm.Model` → `Delete` 是**软删**，
 行还在表里但 `deleted_at` 非空。必须断言 `... AND deleted_at IS NULL`。
 （L-30 的软删残留陷阱在**实机断言**里同样成立，不只是统计重复时。）
+
+### L-53 负向验证脚本自身会污染工作区 —— 必须显式关闭文件 + 跑完做恢复校验
+027 批次实测踩中两次，危害等级**高于**普通脚本 bug：
+
+1. `io.open(path, "w").write(content)` 走 8KB 缓冲，**不 close 就不落盘**。
+   - 破坏内容可能根本没写进磁盘 → 守卫读到旧内容 → **假 PASS**；
+   - 恢复写回同样悬在缓冲区 → 脚本退出时才 flush，若中途有别的用例读了同一文件，
+     读到的仍是破坏版 → **工作区停留在破坏态**。
+   实测后果：负向脚本跑完后组件文件仍是破坏版，后续 `vite build` 直接构建出
+   带 `ReferenceError` 的产物 → **实机验证结论被整体反转**（修复版被判成有问题）。
+2. 辅助函数**命名与语义相反**：早期版本 `exists()` 的实现是「尝试删除并返回是否删成功」，
+   恢复校验里一句 `if not exists(target)` 直接把**源文件删了**。
+
+**规则**：
+- 读写文件一律 `with io.open(...) as f:`（显式关闭），禁止 `io.open(...).write(...)` 单行写法；
+- 辅助函数名字必须与语义**一字不差**（`file_exists()` / `remove_file()` 分名，禁止 `exists`/`del` 之类含糊词）；
+- **负向脚本跑完必须逐文件比对基线**，不一致即判失败 —— 脚本不仅要「能证明守卫会红」，
+  还必须「证明自己没留痕」。
+
+### L-54 行为级断言必须证明「路径确实被走过」
+027 批次的 UI 断言一度是**弱断言**：Agent 助手面板需 VIP2 才能打开（`togglePanel` 校验 `vipLevel < 2`），
+普通测试用户点开只弹警告 → 「切换模型」这一步**根本没发生** → 「无 ReferenceError」恒真。
+（这是 L-48「要证明工具真的被调起」在**前端交互层**的变体：前置条件不满足时，断言自动退化为空转。）
+
+**规则**：断言「没有出错」之前，先断言「出错的那条路确实被执行过」。
+本批用的证据链：`localStorage` 中 `go-stock-agent-last-model-id` 被写入
+→ `aiConfigId` 确实被赋值 → `watch(aiConfigId)` 确实执行。
+再用**负向实机**闭环：把代码改回缺陷版、重建 dist，**必须复现**该错误；改回修复版必须不复现。
+**推广**：任何「负向实机」都必须双向跑（break 必红 / fixed 必绿），单向跑无法排除「路径没走到」。
+
+### L-55 同名近似文件极多，必须按路径精确定位；「文件是死代码」≠「包是死代码」
+027 批次连续踩坑：
+- `FloatingAiAssistant.vue`（旧，1482 行，AI 资讯摘要通道）与
+  `FloatingAgentAssistant.vue`（新，2886 行，Agent 编排通道）只差一个词，
+  两者 `.edge-trigger` 的 CSS **逐字相同** → 后者把前者完全遮住 → 旧入口用户不可达；
+- `backend/services/settings_service.go` 与 `backend/data/settings_api.go` 是同名前缀的两套实现，
+  前者含全表 `DELETE FROM ai_config`；
+- `useAgentStream.js` 里的**内部局部函数** `modelLabelForConfig` 与组件作用域同名，
+  拆分 composable 后组件仍按名字调用 → ReferenceError。
+
+**规则**：
+- 改任何同名近似文件前，先用 `ls -la` + 逐行读取确认**完整路径**与行数，不凭名字认同一；
+- 判定「死代码」必须**全仓 grep 该包每个导出符号的调用方** ——
+  `backend/services` 整包看似死代码，实际被 4 处真实调用 `GetTradingService`；
+  只有 `settings_service.go` / `config_service.go` 零调用。

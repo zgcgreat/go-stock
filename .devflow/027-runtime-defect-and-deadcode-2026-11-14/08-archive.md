@@ -57,7 +57,7 @@ Go 守卫     TestMigrateCronTaskDanglingAIConfigRefs ×5      ✅ 5/5
 
 ## 四、新增教训（已回写 MEMORY.md）
 
-### L-49 负向验证脚本自身会污染工作区
+### L-53 负向验证脚本自身会污染工作区
 
 两次实测踩中：
 
@@ -71,7 +71,7 @@ Go 守卫     TestMigrateCronTaskDanglingAIConfigRefs ×5      ✅ 5/5
 修法：`with io.open(...) as f:` 显式关闭；`file_exists()` / `remove_file()` 语义分名；
 负向脚本跑完逐文件比对基线，不一致即判失败。
 
-### L-50 行为级断言必须证明「路径确实被走过」
+### L-54 行为级断言必须证明「路径确实被走过」
 
 本批 UI 断言一度是弱断言：Agent 面板因 **VIP2 门槛**打不开 → 切换模型根本没发生
 → 「无错误」恒真。
@@ -80,7 +80,7 @@ Go 守卫     TestMigrateCronTaskDanglingAIConfigRefs ×5      ✅ 5/5
   → `aiConfigId` 确实被赋值 → `watch(aiConfigId)` 确实执行过；
 - **负向实机**：破坏版 dist 必须复现 ReferenceError。
 
-### L-51 同名近似文件极多，必须按路径精确定位
+### L-55 同名近似文件极多，必须按路径精确定位
 
 `FloatingAiAssistant.vue`(旧,1482 行) vs `FloatingAgentAssistant.vue`(新,2886 行)｜
 `backend/services/settings_service.go` vs `backend/data/settings_api.go`｜

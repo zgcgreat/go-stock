@@ -98,7 +98,7 @@ cron_tasks.id=1  params: {"agentMode":"","aiConfigId":373,"promptId":27,"sysProm
 
 ## 5. 本批新增的工程教训
 
-**L-49：负向验证脚本自身会污染工作区 —— 必须显式关闭文件 + 跑完做恢复校验。**
+**L-53：负向验证脚本自身会污染工作区 —— 必须显式关闭文件 + 跑完做恢复校验。**
 
 本批实测踩中两次：
 
@@ -112,7 +112,7 @@ cron_tasks.id=1  params: {"agentMode":"","aiConfigId":373,"promptId":27,"sysProm
 修法：`with io.open(...) as f:` 显式关闭；`file_exists()` / `remove_file()` 语义分名；
 负向脚本跑完逐文件比对基线，不一致即判失败。
 
-**L-50：行为级断言必须证明「路径确实被走过」。**
+**L-54：行为级断言必须证明「路径确实被走过」。**
 本批 UI 断言一度是弱断言（面板因 VIP2 门槛打不开 → 切换模型根本没发生 → 「无错误」恒真）。
 最终用「`localStorage` 中 `go-stock-agent-last-model-id` 被写入」证明 `aiConfigId` 确实被赋值过
 → watch 确实执行过；再用**负向实机**（破坏版 dist 必须复现 ReferenceError）闭环。

@@ -42,7 +42,7 @@ GO_GUARD = {
 def read(rel):
     """读文件。
 
-    ⚠️ 必须显式关闭（L-49）：`io.open(...).read()` 不关句柄时，依赖 GC 才关闭；
+    ⚠️ 必须显式关闭（L-53）：`io.open(...).read()` 不关句柄时，依赖 GC 才关闭；
     在 Windows 上若中途抛异常，traceback 会持有引用 → 句柄迟迟不释放 →
     后续 write 覆盖同一文件时可能读到旧内容。
     """
@@ -53,7 +53,7 @@ def read(rel):
 def write(rel, content):
     """写文件。
 
-    ⚠️ 必须显式关闭（L-49，027 实测踩中）：`io.open(path,"w").write(content)`
+    ⚠️ 必须显式关闭（L-53，027 实测踩中）：`io.open(path,"w").write(content)`
     走的是 8KB 缓冲，**不 close 就不落盘** —— 于是：
       ① 破坏后的内容可能根本没写进磁盘 → 守卫读到的是旧内容 → 假 PASS；
       ② 恢复时的写回同样悬在缓冲区 → 脚本结束后才 flush，
@@ -68,7 +68,7 @@ def write(rel, content):
 def file_exists(rel):
     """判断文件是否存在（**不改动文件**）。
 
-    ⚠️ L-49（本批实测踩中）：本函数早期版本叫 exists()，但实现是「尝试删除并返回是否删成功」。
+    ⚠️ L-53（本批实测踩中）：本函数早期版本叫 exists()，但实现是「尝试删除并返回是否删成功」。
     命名与语义相反 → 恢复校验里一句 `if not exists(target)` 直接把**源文件删了**。
     教训：辅助函数的名字必须与语义**一字不差**，禁止用 exists/del 之类含糊词。
     """
@@ -178,7 +178,7 @@ def main():
 
     # 前置：确认所有守卫当前都是绿的
     print("\n[前置] 检查守卫基线（必须全绿）...")
-    # 记录工作区基线，供跑完后的恢复校验使用（L-49）
+    # 记录工作区基线，供跑完后的恢复校验使用（L-53）
     baseline = {}
     for name, target, old, new, expect_fail in CASES:
         baseline[target] = read(target)
@@ -282,7 +282,7 @@ def main():
             finally:
                 write(target, content)
 
-    # ── 恢复校验（L-49）：负向脚本自身不得污染工作区 ──────────────
+    # ── 恢复校验（L-53）：负向脚本自身不得污染工作区 ──────────────
     print("\n[恢复校验] 检查所有被破坏的文件是否已还原...")
     dirty = []
     for target, original in baseline.items():
