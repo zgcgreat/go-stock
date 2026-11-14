@@ -45,18 +45,27 @@ func GetTelegraphList(c *gin.Context) {
 }
 
 // RefreshTelegraphList 刷新新闻电报
+// 029：抓源前走统一 60s 节流（按 source 分键，与后台采集共用键），
+// 并接住「本次新入库的增量条目」广播给 SSE 订阅方；节流未放行仍照常读库返回。
 func RefreshTelegraphList(c *gin.Context) {
 	source := c.DefaultQuery("source", "")
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	newsApi := data.NewMarketNewsApi()
 	switch source {
 	case "财联社电报":
-		data.NewMarketNewsApi().TelegraphList(30)
+		if data.ShouldFetchNews(source) {
+			BroadcastNewsIncrement(source, newsApi.TelegraphList(30))
+		}
 	case "新浪财经":
-		data.NewMarketNewsApi().GetSinaNews(30)
+		if data.ShouldFetchNews(source) {
+			BroadcastNewsIncrement(source, newsApi.GetSinaNews(30))
+		}
 	case "外媒":
-		data.NewMarketNewsApi().TradingViewNews()
+		if data.ShouldFetchNews(source) {
+			BroadcastNewsIncrement(source, newsApi.TradingViewNews())
+		}
 	}
-	news := data.NewMarketNewsApi().GetTelegraphList(source)
+	news := newsApi.GetTelegraphList(source)
 	if news != nil && limit > 0 && len(*news) > limit {
 		*news = (*news)[:limit]
 	}
@@ -1297,8 +1306,13 @@ func GetHotWords(c *gin.Context) {
 		// 仅在显式 ?refresh=1 时主动爬取，避免 GET 请求产生对外请求/写副作用
 		logger.SugaredLogger.Info("[GetHotWords] DB无24h新闻且要求刷新，开始爬取...")
 		newsApi := data.NewMarketNewsApi()
-		newsApi.TelegraphList(30)
-		newsApi.GetSinaNews(30)
+		// 029：与后台采集共用节流键，并把新增条目广播给 SSE 订阅方。
+		if data.ShouldFetchNews("财联社电报") {
+			BroadcastNewsIncrement("财联社电报", newsApi.TelegraphList(30))
+		}
+		if data.ShouldFetchNews("新浪财经") {
+			BroadcastNewsIncrement("新浪财经", newsApi.GetSinaNews(30))
+		}
 		db.Dao.Model(&models.Telegraph{}).Where("created_at>?", time.Now().Add(-24*time.Hour)).Count(&newsCount)
 		logger.SugaredLogger.Infof("[GetHotWords] 爬取完成，当前24h新闻: %d条", newsCount)
 	}

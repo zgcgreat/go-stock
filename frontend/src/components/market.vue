@@ -221,11 +221,24 @@ onBeforeMount(() => {
 })
 
 
+// 029：Web 端 EventsOff 是 no-op（wails-bridge.js 的 CustomEvent 通道），
+// 必须保存 EventsOn 返回的 cleanup 才能在组件卸载时真正移除监听。
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
+
 onBeforeUnmount(() => {
   EventsOff("changeMarketTab")
   EventsOff("newTelegraph")
   EventsOff("newSinaNews")
   EventsOff("summaryStockNews")
+  // 029：补上此前漏掉的 tradingViewNews 解绑，并用 cleanup 真正移除 Web 端监听。
+  EventsOff("tradingViewNews")
+  eventCleanups.forEach(fn => fn())
+  eventCleanups.length = 0
   resetSummaryBuffer()
   stopTradingTimers()
   if (tradingCheckInterval.value) {
@@ -260,13 +273,13 @@ function stopTradingTimers() {
 onUnmounted(() => {
 
 });
-EventsOn("changeMarketTab", async (msg) => {
+onEvent("changeMarketTab", async (msg) => {
   //message.info(msg.name)
   console.log(msg.name)
   updateTab(msg.name)
 })
 
-EventsOn("newTelegraph", (data) => {
+onEvent("newTelegraph", (data) => {
   if (data!=null) {
     for (let i = 0; i < data.length; i++) {
       telegraphList.value.pop()
@@ -274,7 +287,7 @@ EventsOn("newTelegraph", (data) => {
     telegraphList.value.unshift(...data)
   }
 })
-EventsOn("newSinaNews", (data) => {
+onEvent("newSinaNews", (data) => {
   if (data!=null) {
   for (let i = 0; i < data.length; i++) {
     sinaNewsList.value.pop()
@@ -282,7 +295,7 @@ EventsOn("newSinaNews", (data) => {
   sinaNewsList.value.unshift(...data)
   }
 })
-EventsOn("tradingViewNews", (data) => {
+onEvent("tradingViewNews", (data) => {
   if (data!=null) {
     for (let i = 0; i < data.length; i++) {
       foreignNewsList.value.pop()
@@ -426,7 +439,7 @@ function resetSummaryBuffer() {
   summaryBuffer = ""
 }
 
-EventsOn("summaryStockNews", async (msg) => {
+onEvent("summaryStockNews", async (msg) => {
   if (msg === "DONE") {
     // 结束前先落盘缓冲区，保证保存/展示的内容完整
     flushSummaryBuffer()

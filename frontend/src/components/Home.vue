@@ -20,6 +20,8 @@ const updateTime = () => {
 }
 
 let timer = null
+// 029：Web 端 EventsOff 是 no-op，保存 EventsOn 的 cleanup 用于真正解绑。
+let newsEventCleanup = null
 
 onBeforeMount(() => {
   GetConfig().then(res => {
@@ -36,7 +38,7 @@ onMounted(() => {
   }).catch(err => {
     console.error('GetTelegraphList error:', err)
   })
-  EventsOn("newTelegraph", (data) => {
+  newsEventCleanup = EventsOn("newTelegraph", (data) => {
     if (data != null) {
       for (let i = 0; i < data.length; i++) {
         telegraphList.value.pop()
@@ -51,6 +53,9 @@ onBeforeUnmount(() => {
     clearInterval(timer)
   }
   EventsOff("newTelegraph")
+  // 029：Web 端 EventsOff 是 no-op，cleanup 才是真正解绑。
+  if (typeof newsEventCleanup === 'function') newsEventCleanup()
+  newsEventCleanup = null
 })
 
 function refreshTelegraph() {

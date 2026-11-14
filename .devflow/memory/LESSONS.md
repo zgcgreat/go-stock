@@ -467,3 +467,35 @@ L-31 的同批问题：`Delete` 是 `DeletedAt` 的**子串**，
 `grep -n "wailsjs" frontend/vite.config.js`（alias 指向谁）→
 `cat` 目标文件（是转发还是实现）→
 `grep -rn "export \*" frontend/src/`（转发链的终点在哪）。
+
+### L-61 「字段不存在」型断言会被空的元数据查询骗成恒真（L-42 的 DB 变体）
+029 实机验证踩坑：为证明快讯表没有 `user_id`，写了
+`cols = PRAGMA table_info(telegraphs)` → `"user_id" not in cols`。
+但真实表名是 `models.Telegraph.TableName()` 覆写的 **`telegraph_list`**（`models.go:465-466`），
+PRAGMA 对不存在的表**返回 0 行而不是报错** → 空列表让断言恒真（假 PASS）。
+**规则**：
+- 任何「某列/某字段不存在」型断言，**必须先断言元数据集合非空**（提取自检 G00 的 DB 版）；
+- 表名不能靠 GORM 默认复数猜，要查 `TableName()` 覆写或直接查 `sqlite_master`；
+- 「没有 X」永远不是证据，「有 N 个字段且其中没有 X」才是。
+同族：查错文件返回空串、查错函数返回空函数体、`sqlite_master` 条件写错返回空列表。
+
+### L-62 UI 行为断言必须精确度量「本批改动边界」，不能用全站指标当替身
+029 UI 验证首版失败：想证明「market.vue 的 cleanup 生效」，却用
+「全站 `web-event-*` 的 add / remove 差值」当指标 → 被 App.vue(4)、
+knowledge-base-manager.vue 等约 20 个**既有**订阅点稀释，出现假 FAIL。
+改为 `addInitScript` 里**按事件名分组计数**、只统计本批改动的 5 个事件名后，
+结论立刻清晰：本批 5 个监听卸载时 remove=5、二次往返差值 0（无泄漏）；
+全站其余 6 个是既有遗留，如实登记而不是混进本批结论。
+**规则**：行为级断言的**统计口径 = 改动边界**；指标里混入了未改动对象，
+就无法区分「本批没修好」和「别处本来就坏」。全站指标只配做 INFO，不配做 PASS/FAIL。
+
+### L-63 别用「让 EventsOff 按事件名批量解绑」来修全站监听泄漏
+029 发现全站约 20 个订阅点依赖 Web 端 no-op 的 `EventsOff`，第一反应是改 bridge：
+维护 `Map<eventName, Set<handler>>`，让 `EventsOff(name)` 按名字 remove 全部。
+**这是错的**：同一事件名可能有多个存活订阅方（`App.vue` 与 `Home.vue` 都订阅
+`newTelegraph`），Home 卸载时调 `EventsOff("newTelegraph")` 会把 **App.vue 仍存活的监听一起杀掉**
+→ 制造静默回归。
+**正确口径**：`EventsOn` 返回的 cleanup 精确到**单个 handler**（`wails-bridge.js:1100`），
+每个组件只解绑自己注册的那一个。既有 `EventsOff` no-op 是刻意设计，不要「顺手优化」。
+推论：泄漏要**逐个组件补 cleanup**，没有全局捷径；本批只修快讯三事件涉及的
+`market.vue` / `Home.vue`，其余登记遗留、单列批次。

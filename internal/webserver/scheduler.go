@@ -15,6 +15,7 @@ import (
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
+	"go-stock/internal/handlers"
 )
 
 type Scheduler struct {
@@ -60,6 +61,8 @@ func (s *Scheduler) Start() {
 	go s.runConceptFundFlowTask()
 	go s.runHotWordsTask()
 	go s.runPolicyNewsTask()
+	// [029] 快讯三源后台采集（013 欠账第 2/3 项的 Web 等价实现）
+	go s.runNewsFlashTask()
 
 	// 007 同步：OKX 持仓止盈止损监控守护（幂等；开关/阈值在设置页，关闭时循环空转）
 	data.StartOKXTPSLMonitor()
@@ -285,9 +288,62 @@ func (s *Scheduler) fetchHotWords() {
 	}()
 
 	newsApi := data.NewMarketNewsApi()
-	newsApi.TelegraphList(30)
-	newsApi.GetSinaNews(30)
+	// 029：保留 30min 抓取不删除（避免行为回归），但与 60s 后台任务共用同一组节流键，
+	// 重复请求被节流自然吸收；新增条目统一广播给 SSE 订阅方。
+	if data.ShouldFetchNews("财联社电报") {
+		handlers.BroadcastNewsIncrement("财联社电报", newsApi.TelegraphList(30))
+	}
+	if data.ShouldFetchNews("新浪财经") {
+		handlers.BroadcastNewsIncrement("新浪财经", newsApi.GetSinaNews(30))
+	}
 	logger.SugaredLogger.Debugf("[Scheduler] 热词采集成功")
+}
+
+// [029] runNewsFlashTask 快讯三源后台采集（013 欠账第 2/3 项的 Web 等价实现）。
+//
+// 桌面端 app.go:849-887 用三条 @every {interval+10}s cron 采集并 runtime.EventsEmit；
+// Web 端此处用 60s 单 ticker + 交易时段门控（用户确认口径），三源共用 ShouldFetchNews
+// 节流键，因此同一 source 全局最多 1 次/60s 抓源，外网请求约 14 次/分钟。
+//
+// ⚠️ 这是 webserver 内置 goroutine（与 runHotWordsTask 同型），
+// 不经过 SupportedCronTaskTypes 白名单 / executeTaskByType switch。
+func (s *Scheduler) runNewsFlashTask() {
+	s.fetchNewsFlash()
+
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stopChan:
+			log.Println("[Scheduler] 快讯三源采集任务已停止")
+			return
+		case <-ticker.C:
+			if isTradingTime() {
+				s.fetchNewsFlash()
+			}
+		}
+	}
+}
+
+func (s *Scheduler) fetchNewsFlash() {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.SugaredLogger.Errorf("[Scheduler] 快讯三源采集失败: %v", r)
+		}
+	}()
+
+	newsApi := data.NewMarketNewsApi()
+	if data.ShouldFetchNews("财联社电报") {
+		handlers.BroadcastNewsIncrement("财联社电报", newsApi.TelegraphList(30))
+	}
+	if data.ShouldFetchNews("新浪财经") {
+		handlers.BroadcastNewsIncrement("新浪财经", newsApi.GetSinaNews(30))
+	}
+	// 013 欠账核心：外媒此前在 Web 端只有手动刷新入口，无后台常态采集源。
+	if data.ShouldFetchNews("外媒") {
+		handlers.BroadcastNewsIncrement("外媒", newsApi.TradingViewNews())
+	}
 }
 
 // [012] runPolicyNewsTask 政策新闻定时入库（上游桌面端 app.go @every 5m 的 Web 等价实现）。
