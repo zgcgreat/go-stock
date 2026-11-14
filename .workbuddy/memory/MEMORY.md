@@ -30,6 +30,26 @@
 - 共享行**写保护**：未变跳过（幂等）、变更落私有覆盖行、删除只作用于私有行 → 连续保存不复制。
 - **迁移归一清单**：`ai_config` / `daily_reviews` / `morning_strategies`；**`chat_memory` 刻意不归一**（私有对话历史，归 0 = 越权）。
 
+## 025 共享型数据全表定性（2026-11-14 审计结论）
+- **全表审计 19 张带 `user_id` 的表**：私有型 12（读写口径一致）｜共享型 4｜**实现有缺陷 3**。
+- **`skills` / `mcp_servers` = 共享型**（025 定性纠正，023/024 未覆盖）：
+  三处独立证据 —— 路由注释「全局共享配置，写操作需管理员」(`server.go:431/435`)｜
+  写操作挂 `AdminRequired`(`server.go:442/468`)｜Agent 运行时 `GetEnabledSkills()` **不带用户过滤**
+  (`agent.go:857/1458/1491`)。**若按 user_id 过滤，多用户下技能会「凭空消失」。**
+- **共享型三表范式**（写路径恒落 0 + json tag `"-"` + 归并迁移）：
+  `custom_strategies`(`CustomStrategySharedOwner`)｜`skills`(`SkillSharedOwner`)｜`mcp_servers`(`MCPServerSharedOwner`)。
+- **共享型归属列的 json tag 必须是 `"-"`**：`ShouldBindJSON` 会绑定可导出字段 → 客户端可伪造 `userId` 写出无主行。
+  `models.Skill` / `models.MCPServer` 已改（025）；新增共享型表时**直接用 `"-"`**。
+- **共享型迁移**：`data.MigrateSharedConfigData()`（改归属 + NULL 归一 + 完全重复合并，幂等）。
+  ⚠️ **桌面 `main.go` 与 Web `internal/migrations/web_migrations.go` 两侧都调**（共用同一 stock.db）。
+- ⚠️ **Agent 工具层 = 第二套鉴权面**：Web 路由挂 `AdminRequired` ≠ 工具层也拦住。
+  `/api/v1/ai/agent-chat` 全体用户可访问 → 写类工具**必须** `NewDataToolWrapperWithCtx` +
+  门控（025 新增 `data.IsUserAdmin` + `tools.mcpWriteGuard`，fail-closed，桌面 userID=0 放行）。
+- **`backend/data/user_role.go`**：`IsUserAdmin(userID)` —— backend 层唯一的角色判定
+  （`internal/middleware.IsAdmin` 不能被 `backend/agent/tools` 反向依赖，会成环）。
+- **OKX 流水**：`signal_trade_record` 是私有型；TP/SL 监控是**全局单例**无用户上下文 →
+  归属靠 `okxTPSLOwnerUserID` 从最近成功开仓流水反查；所有「单日额度」类查询都要带 user_id。
+
 ## 014 用户隔离基础设施
 - `backend/data/user_filter.go`：`ApplyUserFilter(q,userID)`（全仓唯一过滤助手）+ `ToPublicSettingConfig/ToPublicAIConfigs` 脱敏投影 + `CopyPublicSettingValues/CopyPublicAIConfigValues` + `ApplySensitiveWritePolicy`（留空=不修改）。
 - `backend/data/user_isolation_migration.go`：`MigrateUserIsolationSchema()` 补 `user_id` 列 + 重建复合唯一索引（11 表）。缺列=Fatal（Web fail-closed）｜唯一索引降级=Degraded。
@@ -108,6 +128,7 @@
 - ~~**021 遗留**~~ → **022 已关闭**：① 私有 AI 配置运行时不可解析（`NewDeepSeekOpenAi` 只查全局池）→ `ResolveAIConfigForUser` 私有优先回落；② `ai_config.user_id` 为 NULL → 全局配置查不到 → 迁移归一 13 行后恢复可见；③ 共享 AI 配置被逐用户复制成 N 份 → 写路径幂等 + 去重收敛（89→24 行，引用重写 2 处）。
 - ~~**023 遗留（已由 024 关闭）~~：`prompt_templates` 双轨统一 → **024 F1 统一可见性谓词**（语义重构仍欠）｜`custom_strategies` 定性 → **024 F3 定为共享型**｜`promptTemplateNameMap`/`loadPromptTemplatesCached` 全表读 → **024 F4 加用户维度**｜`applySignalUserFilter` 重复实现 → **024 F5 收敛**｜回测模板引用全表读 → **024 F2 改按可见性解析**。
 - **024 遗留（须单列批次）**：`prompt_templates` 的 `is_public` 与 `user_id=0` **语义重构**（本批只统一了可见性谓词，未动字段语义）｜`custom_strategies` 若要私有化 → 需同步改**读路径 + 前端**（**产品决策**，本批按现状读路径定性对齐写路径）｜`signal_record` 拆「信号事实 vs 用户可见性」｜`chat_memory` 71 行 NULL 归属认领｜`backend/services/settings_service.go` 死代码｜`cron_task id=1` 的 `aiConfigId=173` 悬空（**更早的历史欠账**）｜`ai_config` 4 对「同 key 不同名」保留｜`ai-assistant-web/` 独立服务仍用不过滤的 `GetPromptTemplateByID`（单用户，不在范围）。
+- **025 遗留（结构脆弱类，当前不越权但迟早出事）**：`agent_feedback` Web 读路径是**空实现**（能写不能读，需补 `ListFeedbackForUser`/`FeedbackStatsForUser` 隔离变体）｜`followed_fund` data 层 `GetFollowedFund`/`GetFollowedFundPaged` **无 userID 参数**（Web handler 直查兜住，但未来新调用点会泄露）｜`models.OldSettings` 与 `data.Settings` 同表但**无 UserID 字段**（当前只读迁移用，未来误写会清空整行含归属）｜`ai_config` 的 `db.Dao.Save(cfg)` 全列覆盖（隐式依赖前端不回写 `deletedAt`）。
 - **前端既有缺陷（023 实机发现，非 023 引入）**：`frontend/src/components/FloatingAgentAssistant.vue:708` 调用 `modelLabelForConfig` 但该文件未定义它 → Agent 助手浮窗 ReferenceError（属 014 组件级欠账）。
 - **013** — 24 项端点级三层接线欠账 + 16 业务型假 stub（模板 `.devflow/012-.../alignment-matrix.md` §7.2）。待确认：60s 抓取节流 / TradingView 外媒后台采集 / 三事件 SSE 广播。
 - **014** — 组件级大改：11 指标开关 + 侧边栏重排、`stock.vue` ~1100 行、`settings.vue` 飞书机器人、`ai-config-manager` 自定义 Header、历史数据清理定时、监控类定时 4 项。
@@ -115,5 +136,5 @@
 - 工作区有大量与批次无关的既有改动（`backend/agent/tools/*`、`backend/data/tool_*.go` 等）**仍未提交、勿 `git add -A`**。
 
 ## 批次提交记录
-- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜022 `887aed3`（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）｜023 `97f9934`（隔离越权修复：5 处 P0 跨用户读写 + 3 对跨 owner 副本收敛 + 缓存 userID 维度 + F10 名称泄露）｜**024 `50d8b16`**（可见性口径统一：谓词单一来源 + 回测引用按可见性解析 + custom_strategies 拉回共享型 + 反查加用户维度 + 修正 023 桌面端回归）。
+- 017 `3bd8028`｜018 `d915caf`（26 端点接线 + 6 stub 解桩 + K线 panic 修复）｜019 `e826dd0`（6 项隔离变体）｜020 `befb35d`（K线 5 原语，仅 1 前端文件）｜021 `c3063f4`（ExportConfig 脱敏 + SetStockAICron）｜022 `887aed3`（共享/私有边界：AI 配置去复制 + 私有可解析 + 存量收敛）｜023 `97f9934`（隔离越权修复：5 处 P0 跨用户读写 + 3 对跨 owner 副本收敛 + 缓存 userID 维度 + F10 名称泄露）｜024 `50d8b16`（可见性口径统一：谓词单一来源 + 回测引用按可见性解析 + custom_strategies 拉回共享型 + 反查加用户维度 + 修正 023 桌面端回归）｜**025 `4256577`**（全表隔离审计 19 表：skills/mcp_servers 定性纠正为共享型 + json tag 阻断伪造归属 + **Agent 工具层越权写收口**（`/ai/agent-chat` 可改全局 MCP 配置）+ OKX TP/SL 流水归属反查 + 单日开仓额度加用户维度）。
 
