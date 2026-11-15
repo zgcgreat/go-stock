@@ -63,14 +63,26 @@ func TestPrivateCacheScopedToolsMustReferenceUserID(t *testing.T) {
 	}
 }
 
-// TestPrivateCacheScopeToolsAreCached 不变量 3（名单自身的一致性）：
-// 名单里的工具必须真的 TTL>0。若某工具已改回不缓存，应从名单移除，
-// 避免名单与实际配置漂移（漂移会让守卫失去判别力）。
-func TestPrivateCacheScopeToolsAreCached(t *testing.T) {
+// TestPrivateCacheScopeToolsAreNotCached 不变量 3（名单自身的一致性）：
+// 034 批次起，名单里的工具**必须 TTL=0**（用户私有数据一律不缓存）。
+//
+// 语义变更说明：032 时本用例断言「名单工具必须 TTL>0，否则应从名单移除，避免漂移」。
+// 034 实测发现私有数据的写入口不止 InvokableRun（Web UI / data 工具链 /
+// 定时任务 / 跨进程），进程内 epoch 无法覆盖，保留缓存必然读到陈旧值，
+// 因此改为不缓存。名单**刻意保留**并继续被 buildCacheKey 使用，作为纵深防御：
+// 若将来有人误把 TTL 调回 >0，用户隔离段（032）与写后 epoch（033）仍在位，
+// 且本用例与 034 守卫会立即拦下。详见 data_tools_cache.go 的名单注释。
+//
+// ⚠️ 这不是「放宽守卫」：旧断言要求 TTL>0，新断言要求 TTL=0，方向相反但同样严格；
+// 核心隔离断言（TestCacheKeySeparatesUsers / TestCacheReadWriteIsolatedByUser）全部保留。
+func TestPrivateCacheScopeToolsAreNotCached(t *testing.T) {
+	if len(privateCacheScopeTools) != 6 {
+		t.Fatalf("私有工具名单应为 6 个（032 定性），实际 %d 个 —— 名单漂移", len(privateCacheScopeTools))
+	}
 	for name := range privateCacheScopeTools {
-		if cacheTTLForTool(name) <= 0 {
-			t.Errorf("privateCacheScopeTools 中的 %s 当前 TTL=%d（不缓存），"+
-				"应从名单移除，避免名单与实际配置漂移", name, cacheTTLForTool(name))
+		if got := cacheTTLForTool(name); got != 0 {
+			t.Errorf("privateCacheScopeTools 中的 %s 当前 TTL=%d，034 起必须为 0（不缓存）；"+
+				"外部写入口不可枚举，缓存私有数据会读到陈旧值", name, got)
 		}
 	}
 }
@@ -108,24 +120,37 @@ func TestCacheKeySeparatesUsers(t *testing.T) {
 
 // TestCacheReadWriteIsolatedByUser 行为级断言（缓存层真隔离）：
 // 用户 A 写入缓存后，用户 B 用同参数读取**必须拿不到**。
+//
+// 034 批次改造：原实现走 setCachedToolResult → 该函数受 cacheTTLForTool 门控，
+// 而 034 起私有工具 TTL=0（不缓存），写不进去，用例会假 FAIL。
+// 这里改为**直接操作缓存实例 + 用生产 buildCacheKey 构造 key**：
+// 既绕开 TTL 门控，又仍然验证「按同一套生产 key 规则，缓存层不会跨用户串味」——
+// 这正是纵深防御要保证的性质（若将来误配 TTL>0，隔离仍然成立）。
 func TestCacheReadWriteIsolatedByUser(t *testing.T) {
 	resetToolResultCache()
 	defer resetToolResultCache()
 
 	const toolName = "GetTradingRecordList"
 	const argsJSON = `{"page":1}`
+	const result = "用户A的私有交易记录"
 
-	setCachedToolResult(toolName, 1, argsJSON, "用户A的私有交易记录")
+	keyA := buildCacheKey(toolName, 1, argsJSON)
+	_ = toolResultCache.Set([]byte(keyA), []byte(result), 60)
 
-	if got, ok := getCachedToolResult(toolName, 1, argsJSON); !ok || got != "用户A的私有交易记录" {
-		t.Fatalf("用户 A 未命中自己的缓存条目：ok=%v got=%q", ok, got)
+	check := func(userID uint, wantHit bool, label string) {
+		key := buildCacheKey(toolName, userID, argsJSON)
+		got, err := toolResultCache.Get([]byte(key))
+		hit := err == nil && len(got) > 0
+		if hit != wantHit {
+			t.Errorf("%s：命中=%v，期望=%v（key=%q）", label, hit, wantHit, key)
+		}
+		if wantHit && string(got) != result {
+			t.Errorf("%s：内容错误 %q", label, string(got))
+		}
 	}
-	if got, ok := getCachedToolResult(toolName, 2, argsJSON); ok {
-		t.Errorf("用户 B 命中了用户 A 的缓存条目（跨用户串味）：got=%q", got)
-	}
-	if got, ok := getCachedToolResult(toolName, 0, argsJSON); ok {
-		t.Errorf("桌面端（userID=0）命中了用户 A 的缓存条目：got=%q", got)
-	}
+	check(1, true, "用户 A 应命中自己的缓存条目")
+	check(2, false, "用户 B 不应命中用户 A 的缓存条目（跨用户串味）")
+	check(0, false, "桌面端（userID=0）不应命中用户 A 的缓存条目")
 }
 
 // TestCacheKeyContainsUserSegment 断言私有工具的 key 里确实带上了用户段，

@@ -182,7 +182,9 @@ def main():
     # ---------- N6：私有工具移出隔离名单 ----------
     case("N6 私有工具移出隔离名单（应变红）",
          "cache",
-         r're:\t"GetTradingRecordList":\s+true, // 精确 TTL=60\n',
+         # 034 批次：名单注释被改写（TTL 说明移到名单头），锚点不能再写死行尾注释。
+         # 用「可选行尾注释」容忍实现演进，仍是精确锁定这一行而非裸子串。
+         r're:\t"GetTradingRecordList":\s+true,(?: [^\n]*)?\n',
          '')
 
     # ---------- N7：全局工具也被加了用户段（内存 ×N，行为退化） ----------
@@ -219,22 +221,30 @@ def main():
     else:
         report("N10 桌面端绑定改动（文件不存在，跳过）", False, desk)
 
-    # ---------- N11：集成测试的负向（运行时真串味） ----------
-    # 静态守卫只能证明「代码写了 agentUserID(ctx)」；这一条证明「修复前运行时确实串味」。
+    # ---------- N11：集成测试的负向（运行时真陈旧读） ----------
+    # 静态守卫只能证明「代码写了 agentUserID(ctx)」；这一条证明运行时确有缺陷。
+    #
+    # ⚠️ 034 批次口径变更：私有读工具自 034 起一律不缓存
+    # （外部写入口不可枚举，见 data_tools_cache.go 的 privateCacheScopeTools 注释），
+    # 因此原「移除 buildCacheKey 隔离段 → 032 集成测试变红」已不可达：
+    # 私有工具根本不进缓存，改 key 构造不影响运行时。
+    # 本用例改为破坏 **034 的私有读硬闸**：删掉 cacheTTLForTool 里的
+    # isPrivateCacheScopedTool 判定后，GetFollowedStocks 回落到 GroupBase
+    # 组默认 60s → 外部写入后命中旧缓存 → 034 集成测试变红。
+    # 这同时守住 033 的教训：只改精确表会漏掉组默认 TTL 的工具。
     backup_c = read(TARGETS["cache"])
-    old_scope_re = r'\tscope := ""\n\tif isPrivateCacheScopedTool\(toolName\) \{\n(?:\t\t.*\n)*?\t\}'
-    new_scope = "\tscope := \"\"\n\t_ = isPrivateCacheScopedTool(toolName)"
-    broken_c, n = re.subn(old_scope_re, lambda m: new_scope, backup_c, count=1)
+    guard_re = r'\tif isPrivateCacheScopedTool\(name\) \{\n\t\treturn 0\n\t\}\n'
+    broken_c, n = re.subn(guard_re, "\t// 034 hard guard removed\n", backup_c, count=1)
     if n > 0 and broken_c != backup_c:
         write(TARGETS["cache"], broken_c)
-        go_failed, log = run_go_test("InvokableRunCacheDoesNotLeakAcrossUsers")
-        report("N11 移除隔离段后集成测试变红（运行时真串味）", go_failed,
+        go_failed, log = run_go_test("TestExternalWriteMustBeVisibleToPrivateReadTools/GetFollowedStocks")
+        report("N11 移除 034 私有读硬闸后集成测试变红（运行时真陈旧读）", go_failed,
                "集成测试未变红:\n%s" % log[-500:])
         write(TARGETS["cache"], backup_c)
-        go_failed2, log2 = run_go_test("InvokableRun")
+        go_failed2, log2 = run_go_test("TestExternalWrite|InvokableRun")
         report("N11 · 恢复后集成测试全绿", not go_failed2, log2[-300:])
     else:
-        report("N11 移除隔离段后集成测试变红", False, "锚点未命中（缓存实现已变？）")
+        report("N11 移除 034 私有读硬闸后集成测试变红", False, "锚点未命中（缓存实现已变？）")
 
     # ---------- 收尾：全量 Go 守卫重跑 ----------
     go_failed, log = run_go_test(".")

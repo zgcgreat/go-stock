@@ -47,8 +47,13 @@ func itoa(v uint) string {
 }
 
 // TestInvokableRunCacheDoesNotLeakAcrossUsers 核心断言：
-// 用户 1 调用私有工具 → 结果进缓存 → 用户 2 用**同参数**调用 → 必须执行 handler
-// 并拿到自己的结果（不能命中用户 1 的缓存条目）。
+// 用户 1 调用私有工具 → 用户 2 用**同参数**调用 → 必须执行 handler
+// 并拿到自己的结果（不能命中用户 1 的缓存条目 / 不能跨用户串味）。
+//
+// ⚠️ 034 批次语义更新：私有读工具自 034 起**一律不缓存**（外部写入口不可枚举，
+// 见 data_tools_cache.go 名单注释），因此「用户 1 二次调用应命中自己的缓存」
+// 这条实现细节断言已改为「每次都重新执行 handler 且结果仍按用户正确」。
+// **核心隔离断言 `r2 == "uid=2"` 与 `r1b == "uid=1"` 原样保留**，没有放宽。
 func TestInvokableRunCacheDoesNotLeakAcrossUsers(t *testing.T) {
 	resetToolResultCache()
 	defer resetToolResultCache()
@@ -80,7 +85,7 @@ func TestInvokableRunCacheDoesNotLeakAcrossUsers(t *testing.T) {
 		t.Errorf("用户 2 应重新执行 handler（未命中缓存），实际 handler 调用次数=%d", calls)
 	}
 
-	// 用户 1 再调用一次 → 应命中自己的缓存（缓存仍有效，未被破坏）
+	// 用户 1 再调用一次 → 结果必须仍是自己的（034 起不缓存，handler 每次都执行）
 	r1b, err := tl.InvokableRun(ctx1, args)
 	if err != nil {
 		t.Fatalf("用户 1 二次调用失败: %v", err)
@@ -88,8 +93,8 @@ func TestInvokableRunCacheDoesNotLeakAcrossUsers(t *testing.T) {
 	if r1b != "uid=1" {
 		t.Errorf("用户 1 二次调用结果错误：%q", r1b)
 	}
-	if calls != 2 {
-		t.Errorf("用户 1 二次调用应命中自己的缓存，handler 调用次数应仍为 2，实际=%d", calls)
+	if calls != 3 {
+		t.Errorf("034 起私有工具不缓存，3 次调用都应真正执行 handler，实际=%d", calls)
 	}
 }
 
@@ -126,7 +131,10 @@ func TestInvokableRunGlobalToolCacheShared(t *testing.T) {
 	}
 }
 
-// TestInvokableRunDesktopSharesCache 断言桌面端（userID=0）的缓存语义不变（单用户共享）。
+// TestInvokableRunDesktopSharesCache 断言桌面端（userID=0）的单用户语义不变：
+// 同一会话多次调用结果稳定且都归属 uid=0。
+// ⚠️ 034 批次：私有工具不缓存后，「应命中缓存（handler 1 次）」改为
+// 「每次都执行 handler 且结果稳定」—— 核心语义（单用户域、结果正确）不变。
 func TestInvokableRunDesktopSharesCache(t *testing.T) {
 	resetToolResultCache()
 	defer resetToolResultCache()
@@ -141,7 +149,7 @@ func TestInvokableRunDesktopSharesCache(t *testing.T) {
 	if r1 != "uid=0" || r2 != "uid=0" {
 		t.Fatalf("桌面端结果异常：%q / %q", r1, r2)
 	}
-	if calls != 1 {
-		t.Errorf("桌面端同一会话应命中缓存，handler 调用次数应为 1，实际=%d", calls)
+	if calls != 2 {
+		t.Errorf("034 起私有工具不缓存，2 次调用都应执行 handler，实际=%d", calls)
 	}
 }

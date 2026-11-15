@@ -20,7 +20,12 @@ func TestCacheTTLForToolPrecise(t *testing.T) {
 		{"不缓存-AI生成", "CreateAiRecommendStocks", 0},
 		{"不缓存-实时时间", "GetCurrentTime", 0},
 		{"不缓存-分时数据", "GetStockMinuteData", 0},
-		{"操作类查询覆盖为60s", "GetTradingRecordList", 60},
+		// 034 批次：私有读工具由 cacheTTLForTool 第 0 级硬闸统一判定为 0，
+		// 精确表已移除它们的 TTL 行。外部写入口（Web UI / data 工具链 /
+		// 定时任务 / 跨进程）不经过 InvokableRun，进程内 epoch 收不全，
+		// 保留缓存必然读到陈旧值。详见 data_tools_cache.go 名单注释。
+		{"034私有数据硬闸不缓存", "GetTradingRecordList", 0},
+		{"034私有数据硬闸不缓存-提示词", "ListPromptTemplates", 0},
 	}
 
 	for _, tt := range tests {
@@ -41,7 +46,7 @@ func TestCacheTTLForToolGroupDefault(t *testing.T) {
 		wantTTL  int
 	}{
 		// 走组级默认（未在 cacheTTLByTool 中配置）
-		{"GroupBase默认60s", "GetFollowedStocks", 60},
+		{"GroupBase默认60s", "QueryStockCodeInfo", 60},
 		{"GroupStockAnalysis默认30s", "GetStockInfo", 30},
 		{"GroupMarket默认10s", "GetMarketData", 10},
 		{"GroupScreening默认300s", "FilterStocks", 300},
@@ -49,6 +54,9 @@ func TestCacheTTLForToolGroupDefault(t *testing.T) {
 		{"GroupNewsResearch默认60s", "SearchNews", 60},
 		{"GroupAIAnalysis默认0不缓存", "FinancialQA", 0},
 		{"GroupOperations默认0不缓存", "FollowStock", 0},
+		// 034 批次：GetFollowedStocks 的 TTL 原本来自 GroupBase 组默认 60s，
+		// 是最容易漏配的一个 —— 硬闸必须拦住它，否则只改精确表仍会读陈旧值。
+		{"034私有数据硬闸压过组默认", "GetFollowedStocks", 0},
 	}
 
 	for _, tt := range tests {

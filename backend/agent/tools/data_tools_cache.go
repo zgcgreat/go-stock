@@ -76,14 +76,13 @@ var cacheTTLByTool = map[string]int{
 	"GetClsCalendar":              3600,
 
 	// ==== GroupOperations 中的查询类工具（组级默认 0 不缓存，这里覆盖为可缓存）====
-	"GetTradingRecordList":       60,
-	"GetTradingRecordStatistics": 60,
-	"GetDailyOperationPlanList":  60,
-	"SearchFund":                 300,
-	"GetFundInfo":                300,
-	"GetEconomicData":            300,
-	"ListPromptTemplates":        300,
-	"GetPromptTemplate":          300,
+	// 034 批次：6 个「读用户私有数据」的工具已移出本表，改由
+	// cacheTTLForTool 第 0 级的 isPrivateCacheScopedTool 硬闸统一判定为 0。
+	// 原因见 privateCacheScopeTools 注释：私有数据的写入口不止 InvokableRun，
+	// 进程内 epoch 永远收不全，保留缓存必然读到陈旧值。
+	"SearchFund":      300,
+	"GetFundInfo":     300,
+	"GetEconomicData": 300,
 
 	// ==== 不缓存（写操作/AI 生成/实时时间/分时数据等）====
 	"GetCurrentTime":               0,
@@ -180,27 +179,41 @@ func isWriteSideEffectTool(name string) bool {
 	return writeSideEffectTools[name]
 }
 
-// privateCacheScopeTools 是「返回值含用户私有数据」的**可缓存**工具集。
+// privateCacheScopeTools 是「返回值含用户私有数据」的工具集（032 建立，034 沿用）。
 //
 // 032 批次：工具缓存键原本只有「工具名|参数」，不含 userID。这些工具的数据层查询
 // 虽已正确按 userID 隔离（ApplyUserFilter），但缓存层把隔离击穿了 ——
 // 用户 B 会命中用户 A 的缓存条目，直接拿到对方的交易记录 / 自选股 / 提示词全文。
 //
+// 034 批次：**这 6 个工具一律不缓存**（cacheTTLForTool 第 0 级硬闸）。
+// 原因是私有数据的写入口集合不可封闭，033 的进程内 epoch 无法根治陈旧读：
+//  1. Web HTTP handler → backend/services → backend/data（9+ handler、30 个写函数）
+//  2. backend/data/tool_*.go 的 OpenAI 直连工具链（openai_tools.go:870 调用）
+//  3. 定时任务 / 后台 goroutine / 跨进程实例 / 运维直改 DB
+//
+// 这些入口都不经过 InvokableRun，永远不会 bump epoch；而缓存命中时 handler
+// 不执行 → 60s（提示词 300s）内 Agent 拿到旧数据。实测复现见
+// tool_cache_external_write_integration_test.go（修复前 6/6 全红）。
+//
+// ⚠️ 名单**刻意保留**并继续被 buildCacheKey 使用，作为纵深防御：
+// 034 起运行时不会为这些工具构造缓存 key，但若将来有人误把 TTL 调回 >0，
+// 用户隔离段（032）与写后 epoch（033）仍在位，且 034 守卫会立即拦下。
+// 不删除它，也避免 032/033 的静态守卫与负向脚本大面积失效（L-72）。
+//
 // 判定依据：返回值来自带 user_id 维度的表
 // （trading_records / followed_stock + group_stock_info / prompt_templates /
-// daily_operation_plans）。
+// daily_operation_plan）。034 入场实测做过函数体级集合差复核，6 个无遗漏。
 //
 // ⚠️ 与 mustPassUserIDTools（tool_isolation_guard_test.go）的关系：
-// 那份清单是「必须按 userID 隔离」的**全集**（含 TTL=0 的写类工具），
-// 本表是其中「TTL>0 会进缓存」的**子集**。新增私有工具若 TTL>0 而忘了加进本表，
-// 守卫测试会失败（见 TestPrivateCachedToolsMustScopeUserIDInCacheKey）。
+// 那份清单是「必须按 userID 隔离」的**全集**（含写类工具），
+// 本表是其中「读用户私有数据」的**子集**（GetStockGroups 等 TTL 本就为 0 的不在内）。
 var privateCacheScopeTools = map[string]bool{
-	"GetFollowedStocks":          true, // 组默认 TTL=60（GroupBase）
-	"GetDailyOperationPlanList":  true, // 精确 TTL=60
-	"GetTradingRecordList":       true, // 精确 TTL=60
-	"GetTradingRecordStatistics": true, // 精确 TTL=60
-	"ListPromptTemplates":        true, // 精确 TTL=300
-	"GetPromptTemplate":          true, // 精确 TTL=300
+	"GetFollowedStocks":          true, // TTL 原来自组默认 GroupBase:60 —— 只改精确表会漏
+	"GetDailyOperationPlanList":  true,
+	"GetTradingRecordList":       true,
+	"GetTradingRecordStatistics": true,
+	"ListPromptTemplates":        true,
+	"GetPromptTemplate":          true,
 }
 
 // isPrivateCacheScopedTool 判断工具是否需要按用户隔离缓存。
@@ -209,14 +222,22 @@ func isPrivateCacheScopedTool(name string) bool {
 }
 
 // cacheTTLForTool 返回工具的缓存 TTL。
-// 查找顺序：**0. 写操作直接返回 0** → 1. cacheTTLByTool 精确配置 →
-// 2. groupDefaultTTL 组级默认 → 3. 返回 0（不缓存）。
+// 查找顺序：**0. 写操作 / 用户私有读操作直接返回 0** →
+// 1. cacheTTLByTool 精确配置 → 2. groupDefaultTTL 组级默认 → 3. 返回 0（不缓存）。
 //
-// 033 批次：第 0 级是硬闸 —— 写工具绝不进缓存，与它在哪个组、
-// 精确表有没有配无关。缓存命中会让 handler 完全不执行，副作用静默丢失。
+// 033 批次：第 0 级写工具硬闸 —— 写工具绝不进缓存（缓存命中会让 handler 完全不执行，
+// 副作用静默丢失），与它在哪个组、精确表有没有配无关。
+// 034 批次：同一级再加私有读工具硬闸 —— 私有数据的写入口不止 InvokableRun，
+// 进程内 epoch 收不全（见 privateCacheScopeTools 注释），保留缓存必然读到陈旧值。
+// 两者都**优先于精确表与组默认**，防新增工具 / 改组默认时漏配。
 func cacheTTLForTool(name string) int {
 	// 0. 写操作一律不缓存（优先于精确表与组默认，防新增工具漏配）
 	if isWriteSideEffectTool(name) {
+		return 0
+	}
+	// 0.5 用户私有读工具一律不缓存（034）：外部写入口不可枚举，见名单注释。
+	// 复用 032 名单而非另建一份，避免两份名单漂移。
+	if isPrivateCacheScopedTool(name) {
 		return 0
 	}
 	// 1. 精确配置优先（覆盖组级默认）
@@ -233,11 +254,11 @@ func cacheTTLForTool(name string) int {
 	return 0
 }
 
-// privateCacheEpoch 记录每个用户的「私有数据版本号」（033 批次）。
+// privateCacheEpoch 记录每个用户的「私有数据版本号」（033 批次，034 保留为纵深防御）。
 //
 // 写工具成功后 bump 一次，私有工具的缓存 key 会跟着变 → 旧条目自然不可达，
 // 由 freecache 的 TTL/LRU 回收。这样无需枚举/删除 key（freecache 不支持前缀删除），
-// 也不必 Clear() 整个缓存（那会连带清掉 158 个公共工具的 3600s 缓存）。
+// 也不必 Clear() 整个缓存（那会连带清掉全局共享工具的 3600s 缓存）。
 //
 // 按**用户**分代而不是全局分代：用户 A 写操作不应让用户 B 的私有缓存失效 ——
 // 032 刚建立的隔离边界不能被 033 反向打破。
@@ -284,6 +305,9 @@ func userScopeSegment(userID uint) string {
 // 否则用户 B 会命中用户 A 的缓存条目，data 层的 userID 隔离在缓存层被击穿。
 // 033 批次：私有工具的键再带上**用户级 epoch** —— 写工具成功后 epoch+1，
 // 旧条目自然不可达，实现「写后失效」。
+// 034 批次：私有工具已由 cacheTTLForTool 硬闸判定为不缓存，本分支在正常运行时
+// **不会被调用**；刻意保留作为纵深防御 —— 若将来有人给私有工具误配 TTL>0，
+// 隔离段与写后失效仍在位，且 034 守卫会立即拦下。这不是遗留死代码。
 //
 // ⚠️ 全局共享工具（行情/财报/榜单等无 user_id 维度）**既不加用户段也不加 epoch**，
 // key 格式自 032 起保持不变：否则同一份公共数据会按用户各存一份（内存 ×N），
