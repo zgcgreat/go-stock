@@ -83,6 +83,7 @@ import {useRoute, useRouter} from 'vue-router'
 import MoneyTrend from "./moneyTrend.vue";
 import StockSparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
+import { resolveStockName } from "./kline/stockName";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
 // 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
 // 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
@@ -2038,7 +2039,7 @@ async function showLightweightKline(code, name) {
     return
   }
   lwKlineCode.value = em
-  lwKlineName.value = name || ''
+  lwKlineName.value = name || (await resolveStockName(em))
 
   // 刷新自选列表，确保获取最新的交易价格数据
   try {
@@ -2079,7 +2080,7 @@ async function showLightweightKline(code, name) {
   if (vipLevel.value < 2) {
     message.warning('多周期 K 线仅限 VIP2 及以上用户使用，您当前权限不足，将在 10 秒后自动关闭')
     lwKlineCode.value = em
-    lwKlineName.value = name || ''
+    lwKlineName.value = name || (await resolveStockName(em))
     modalShow6.value = true
     // 10 秒后自动关闭
     klineAutoCloseTimer.value = setTimeout(() => {
