@@ -1,5 +1,6 @@
 <script setup>
 import {h, onMounted, onUnmounted, reactive, ref, nextTick, watch} from 'vue'
+import {useRoute} from 'vue-router'
 import * as echarts from 'echarts'
 import {
   NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NDatePicker,
@@ -16,6 +17,7 @@ import {
 } from "../../wailsjs/go/main/App"
 
 const message = useMessage()
+const route = useRoute()
 
 const loadingRef = ref(false)
 const darkTheme = ref(true) // 默认暗黑模式
@@ -819,6 +821,12 @@ function isTradingHours() {
 }
 
 onMounted(() => {
+  // 晨报「查看当日个股操作计划」带 date=YYYY-MM-DD，作为计划日期筛选初值
+  const d = route.query.date
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const ts = new Date(`${d}T00:00:00`).getTime()
+    if (!Number.isNaN(ts)) queryReactive.planDate = ts
+  }
   loadList()
   // 读取主题配置
   GetConfig().then(result => {

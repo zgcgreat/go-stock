@@ -5,7 +5,7 @@ import {
   NButton, NCard, NDataTable, NDatePicker, NEmpty,
   NSelect, NSpace, NSpin, NTag, NTooltip, useMessage
 } from 'naive-ui'
-import {EventsEmit, EventsOff, EventsOn} from '../../wailsjs/runtime'
+import {EventsOn} from '../../wailsjs/runtime'
 import {
   DeleteMorningStrategy, GenerateMorningStrategyNow, GetAiConfigs, GetConfig,
   GetMorningStrategyByDate, GetMorningStrategyList, GetPromptTemplates
@@ -245,12 +245,12 @@ function handleSaveMarkdown() {
   URL.revokeObjectURL(url)
 }
 
-// 跳转研究中心查看当日个股操作计划
+// 跳转到「每日操作计划」独立页。
+// Web 分支在 f18f77e 已把该功能从「研究中心内嵌 tab」拆成独立路由，
+// 上游 4917b98 的「router.push(research) + EventsEmit(changeResearchTab)」两拍式写法
+// 依赖一个本分支不存在的 tab，只剩第一拍生效 → 表现为跳到「研究」菜单。
 function gotoOperationPlan() {
-  router.push({name: 'research', query: {name: '研究中心'}})
-  setTimeout(() => {
-    EventsEmit("changeResearchTab", {name: '每日操作计划'})
-  }, 100)
+  router.push({name: 'dailyOperationPlans', query: {date: dateStr.value}})
 }
 
 // 加载 AI 配置
@@ -351,6 +351,9 @@ const columnsRef = [
   }
 ]
 
+let offGenerated = null
+let offProgress = null
+
 onMounted(() => {
   GetConfig().then(result => {
     mdTheme.value = result && result.darkTheme ? 'dark' : 'light'
@@ -360,13 +363,15 @@ onMounted(() => {
   loadPromptTemplates()
   loadReport()
   loadHistory()
-  EventsOn("morningStrategyGenerated", onGenerated)
-  EventsOn("morningStrategyProgress", onProgress)
+  offGenerated = EventsOn("morningStrategyGenerated", onGenerated)
+  offProgress = EventsOn("morningStrategyProgress", onProgress)
 })
 
-// 卸载时清理轮询定时器，避免泄漏
+// 卸载时清理轮询定时器与事件监听，避免重复消费/内存泄漏
 onUnmounted(() => {
   stopPoll()
+  if (typeof offGenerated === 'function') offGenerated()
+  if (typeof offProgress === 'function') offProgress()
 })
 </script>
 
