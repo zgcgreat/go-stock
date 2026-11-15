@@ -919,6 +919,10 @@ watch(aiConfigId, (newId) => {
  * 现按 SignalMonitorPanel.vue 的既有做法错开三档（间隔 130px）：
  *   AI 资讯助手 = 50% - 130px ｜ Agent 助手 = 50% ｜ 信号监控 = 50% + 130px
  * 本组件是纯 CSS 定位（无位置持久化），改一处即对所有用户生效。
+ *
+ * 2026-11-15：产品决策收敛为「只保留一个 AI 助手」——本组件已从 App.vue 卸载，
+ * 仅保留文件（SummaryStockNews 通道实现）不参与页面渲染；恢复时把
+ * <FloatingAiAssistant v-if="!isLoginPage && isAuthenticated" /> 挂回 App.vue 顶层即可。
  */
 .edge-trigger {
   position: fixed;

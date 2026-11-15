@@ -19,7 +19,7 @@ import MarketSignalScanPanel from './MarketSignalScanPanel.vue'
 import MassZoneScanPanel from './MassZoneScanPanel.vue'
 import MassBacktestPanel from './MassBacktestPanel.vue'
 import { useEdgeTriggerDrag } from './useEdgeTriggerDrag'
-import { scopedKey } from '../utils/auth.js'
+import Auth, { scopedKey } from '../utils/auth.js'
 
 import { BUY_SELL_SCORE_OPTIONS } from './kline/constants'
 import { BUY_SELL_MAX_SCORE } from './kline/calc'
@@ -252,6 +252,13 @@ function onStatsDateRange(range) {
  * [017] 触发条拖拽：拖离边缘变悬浮圆球，松手靠近左/右边缘吸附并恢复贴边竖条。
  * 位置持久化走 scopedKey（Web 多用户命名空间 u:<userId>:），桌面无 user_info 时原样返回。
  */
+// [035] 历史拖拽位置会把浮标变成「左上角 48px 无文字小球」或贴到左边缘，用户会误以为信号监控没了。
+// Web 端改用 v2 键做一次性归位：旧键自然失效，restore 回退到默认右侧 50%+130px；之后仍可正常拖动并持久化。
+// 桌面端没有 user_info，继续用原键 —— 桌面行为零变化。
+const signalTriggerKey = Auth.currentUserId()
+  ? scopedKey('go-stock.trigger.signal.v2')
+  : scopedKey('go-stock.trigger.signal')
+
 const {
   floating: triggerFloating,
   dragging: triggerDragging,
@@ -259,7 +266,7 @@ const {
   side: triggerSide,
   style: triggerStyle,
   onPointerDown: onTriggerPointerDown,
-} = useEdgeTriggerDrag({ storageKey: scopedKey('go-stock.trigger.signal'), defaultSide: 'right', defaultTopRatio: 0.5, defaultTopOffset: 130 })
+} = useEdgeTriggerDrag({ storageKey: signalTriggerKey, defaultSide: 'right', defaultTopRatio: 0.5, defaultTopOffset: 130 })
 
 /** 拖动结束后的 click 抑制：真实拖动不触发面板开关 */
 function onTriggerClick() {
@@ -282,6 +289,12 @@ async function togglePanel() {
     return
   }
   visible.value = !visible.value
+}
+
+/** [035] 左侧菜单「信号监控」入口：只负责打开（已打开则保持），VIP 校验复用 togglePanel */
+async function openPanelFromMenu() {
+  if (visible.value) return
+  await togglePanel()
 }
 
 /** VIP 门槛校验：权限不足时给出统一的引导提示 */
@@ -625,6 +638,8 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  // [035] 左侧菜单入口（Web 端）通过全局事件打开常驻抽屉，不依赖浮标位置
+  window.addEventListener('go-stock:open-signal-monitor', openPanelFromMenu)
   // 先等版本标记就绪（GetVersionInfo 为异步，避免竞态）：定制版仅启动股票信号监控
   customBuildReady.then(() => {
     startSignalMonitors()
@@ -634,6 +649,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('go-stock:open-signal-monitor', openPanelFromMenu)
   if (stockSearchTimer) clearTimeout(stockSearchTimer)
 })
 </script>

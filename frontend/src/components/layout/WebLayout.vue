@@ -77,10 +77,8 @@
       </n-drawer-content>
     </n-drawer>
 
-    <!-- 004 批4：后台买卖点信号监控面板（右侧 edge-trigger 入口 + 常驻抽屉）。
-         挂载约束：全应用只准挂这一处——引擎（kline/signalMonitor.ts）state 是模块级单例，
-         多处挂载会串 UI 状态；面板自带入口与抽屉，无需路由/菜单项。 -->
-    <SignalMonitorPanel />
+    <!-- 浮标（AI 助手 / 信号监控）统一挂在 App.vue 顶层：桌面/Web 两端共用唯一挂载点，
+         引擎为模块级单例，此处不得二次挂载。 -->
   </div>
 </template>
 
@@ -113,6 +111,7 @@ import {
   AnalyticsOutline,
   GlobeOutline,
   InformationCircleOutline,
+  PulseOutline,
 } from '@vicons/ionicons5'
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@vicons/antd'
 import { Robot } from '@vicons/fa'
@@ -123,7 +122,6 @@ import { isTokenExpired } from '../../router/router.js'
 import apiService from '../../services/api.js'
 import { GetConfig } from '../../services/wails-bridge.js'
 import { useMessage, useDialog } from 'naive-ui'
-import SignalMonitorPanel from '../SignalMonitorPanel.vue'
 
 const props = defineProps({
   activeKey: {
@@ -289,6 +287,8 @@ const mainTabs = [
   { key: 'dailyOperationPlans', label: '计划', icon: CalendarOutline, route: { name: 'dailyOperationPlans' }, group: '计划复盘' },
   { key: 'fund', label: '基金', icon: SparklesOutline, route: { name: 'fund' }, fundOnly: true, group: '智能工具' },
   { key: 'agent', label: 'AI', icon: Robot, route: { name: 'agent' }, agentOnly: true, group: '智能工具' },
+  // [035] 信号监控是顶层常驻抽屉而非路由页：点击派发全局事件打开，避免浮标被拖走后功能「找不到」
+  { key: 'signalMonitor', label: '信号监控', icon: PulseOutline, action: 'openSignalMonitor', group: '智能工具' },
   { key: 'research', label: '研究', icon: FlaskOutline, route: { name: 'research' }, group: '研究分析' },
   { key: 'knowledgeBase', label: '知识库', icon: LibraryOutline, route: { name: 'knowledgeBase' }, group: '研究分析' },
   { key: 'userProfile', label: '画像', icon: PersonOutline, route: { name: 'userProfile' }, group: '研究分析' },
@@ -420,14 +420,18 @@ const activeMainTab = computed(() => {
 // 主Tab切换（n-menu / 抽屉共用）
 const handleMainTabChange = (key) => {
   const tab = mainTabs.find(t => t.key === key)
-  if (tab) {
-    pendingTabKey.value = key
-    emit('update:activeKey', key)
-    router.push(tab.route).catch(() => {
-      // 导航被守卫拦截/重定向时，回退到路由真实值
-      pendingTabKey.value = ''
-    })
+  if (!tab) return
+  // [035] 信号监控不对应路由：只打开顶层抽屉，不切路由、不改 activeKey，避免菜单高亮错位
+  if (tab.action === 'openSignalMonitor') {
+    window.dispatchEvent(new CustomEvent('go-stock:open-signal-monitor'))
+    return
   }
+  pendingTabKey.value = key
+  emit('update:activeKey', key)
+  router.push(tab.route).catch(() => {
+    // 导航被守卫拦截/重定向时，回退到路由真实值
+    pendingTabKey.value = ''
+  })
 }
 
 // 移动端抽屉选中

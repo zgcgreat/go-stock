@@ -37,8 +37,8 @@ import {
   StatsChartOutline,
   Wallet, WarningOutline, TimeOutline, SearchOutline,
 } from '@vicons/ionicons5'
-import FloatingAiAssistant from "./components/FloatingAiAssistant.vue";
 import FloatingAgentAssistant from "./components/FloatingAgentAssistant.vue";
+import SignalMonitorPanel from "./components/SignalMonitorPanel.vue";
 import {Dragon, Fire, FirefoxBrowser, Gripfire, Robot} from "@vicons/fa";
 import {Prompt, ReportAnalytics, ReportMoney, ReportSearch, TrendingUp} from "@vicons/tabler";
 import {LocalFireDepartmentRound} from "@vicons/material";
@@ -1243,8 +1243,11 @@ onMounted(() => {
                 :y-offset="150"
                 :rotate="-15"
             >
-              <FloatingAiAssistant v-if="!isLoginPage && isAuthenticated" />
+              <!-- 全应用唯一浮标挂载点：桌面/Web 两个分支互斥渲染，两端共用这一处。
+                   信号监控引擎（kline/signalMonitor.ts）是模块级单例，禁止在 WebLayout 等处二次挂载。
+                   旧「AI 资讯摘要助手」（FloatingAiAssistant.vue）按产品决策已下线，文件保留不挂载。 -->
               <FloatingAgentAssistant v-if="!isLoginPage && isAuthenticated" />
+              <SignalMonitorPanel v-if="!isLoginPage && isAuthenticated" />
 
               <!-- Web 模式：顶部 Tab 导航布局 -->
               <WebAppShell
