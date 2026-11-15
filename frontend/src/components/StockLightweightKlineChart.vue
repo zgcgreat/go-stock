@@ -3,6 +3,7 @@ import { GetStockEastMoneyKLine, GetStockEastMoneyKLinePage, GetStockKLineWithFa
 import {
   CandlestickSeries,
   createChart,
+  createSeriesMarkers,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -127,6 +128,10 @@ const showCoppock = ref(false)
 const showTEMA = ref(false)
 const showSMI = ref(false)
 const showSignalRatio = ref(false)
+const showBias = ref(false)
+const showCandlePatterns = ref(false)
+const showChipProfit = ref(false)
+const showMtfScore = ref(false)
 const showSMC = ref(false)
 /** ===== K线 5 原语（Measure/TDSequential/Divergence/BuySell/TemaTurn）接线（020） ===== */
 /** 测量工具（主图画框，计算涨跌幅/价差/成交量） */
@@ -421,6 +426,8 @@ function toggleDrawingTool(toolKey) {
 
 let chart = null
 let candleSeries = null
+/** K线形态标记 API（lightweight-charts v5 createSeriesMarkers），随图表重建而 recreate */
+let candlePatternMarkerApi = null
 let volSeries = null
 let pollTimer = null
 /** 已合并的后端原始 K 线（按时间升序） */
@@ -571,6 +578,11 @@ const ind = {
   smcFvgBot: null,
   smcObTop: null,
   smcObBot: null,
+  bias6Line: null,
+  bias12Line: null,
+  bias24Line: null,
+  chipProfitLine: null,
+  mtfHist: null,
 }
 
 import { indicatorTips } from './kline/indicators/tips'
@@ -645,7 +657,8 @@ function toLineData(times, values) {
 }
 
 /** 单根 K 的近似「成本中枢」：优先日 VWAP（成交额/量），否则典型价，夹在 [L,H] */
-import { chipBarCostCenter, addChipVolumeKernel, calcChipDistribution } from './kline/chip'
+import { chipBarCostCenter, addChipVolumeKernel, calcChipDistribution, profitRatioSeries } from './kline/chip'
+import { mtfScoreBundle } from './kline/multiTimeframe'
 
 function drawChipCanvas() {
   const canvas = chipCanvasRef.value
@@ -744,6 +757,11 @@ function tearDownAllSubPanes() {
   ind.signalRatioBullish = removeSeriesSafe(ind.signalRatioBullish)
   ind.signalRatioBearish = removeSeriesSafe(ind.signalRatioBearish)
   ind.signalRatioNet = removeSeriesSafe(ind.signalRatioNet)
+  ind.bias6Line = removeSeriesSafe(ind.bias6Line)
+  ind.bias12Line = removeSeriesSafe(ind.bias12Line)
+  ind.bias24Line = removeSeriesSafe(ind.bias24Line)
+  ind.chipProfitLine = removeSeriesSafe(ind.chipProfitLine)
+  ind.mtfHist = removeSeriesSafe(ind.mtfHist)
   while (chart.panes().length > 1) {
     chart.removePane(chart.panes().length - 1)
   }
@@ -756,9 +774,10 @@ const subLineOpts = {
   priceLineVisible: false,
 }
 
-function syncSubPaneIndicators(times, closes, highs, lows, vols) {
+function syncSubPaneIndicators(times, opens, closes, highs, lows, vols, days) {
   if (!chart) return
   tearDownAllSubPanes()
+  if (candlePatternMarkerApi) candlePatternMarkerApi.setMarkers([])
 
   const subs = []
   if (showOBV.value) subs.push('obv')
@@ -789,6 +808,9 @@ function syncSubPaneIndicators(times, closes, highs, lows, vols) {
   if (showCoppock.value) subs.push('coppock')
   if (showSMI.value) subs.push('smi')
   if (showSignalRatio.value) subs.push('signalRatio')
+  if (showBias.value) subs.push('bias')
+  if (showChipProfit.value) subs.push('chipProfit')
+  if (showMtfScore.value && (activeKlt.value === '101' || activeKlt.value === '102')) subs.push('mtfScore')
   if (subs.length === 0) return
 
   chart.panes()[0]?.setStretchFactor(3)
@@ -1381,6 +1403,79 @@ function syncSubPaneIndicators(times, closes, highs, lows, vols) {
       )
       ind.smiLine.setData(toLineData(times, smiData))
       ind.smiSignal.setData(toLineData(times, smiSig))
+        } else if (key === 'bias') {
+      // BIAS 乖离率（6/12/24 三线）：衡量价格偏离均线程度，A股本土经典
+      const b6 = biasValues(closes, 6)
+      const b12 = biasValues(closes, 12)
+      const b24 = biasValues(closes, 24)
+      ind.bias6Line = chart.addSeries(
+        LineSeries,
+        { color: '#ef4444', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } },
+        paneIdx,
+      )
+      ind.bias12Line = chart.addSeries(
+        LineSeries,
+        { color: '#3b82f6', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } },
+        paneIdx,
+      )
+      ind.bias24Line = chart.addSeries(
+        LineSeries,
+        { color: '#f59e0b', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } },
+        paneIdx,
+      )
+      ind.bias6Line.setData(toLineData(times, b6))
+      ind.bias12Line.setData(toLineData(times, b12))
+      ind.bias24Line.setData(toLineData(times, b24))
+    } else if (key === 'chipProfit') {
+      // 获利盘比例：沿 K 线逐根推进筹码分布（换手衰减模型），当前价下方筹码占比 0~100%
+      const pr = profitRatioSeries(mergedRawRows, 50)
+      const sortedRows = mergedRawRows
+        .map((r) => extractYmdDatePart(String(r.day || '').replace(/\//g, '-')))
+        .filter((d) => d)
+        .sort()
+      const ratioByDay = new Map()
+      for (let i = 0; i < sortedRows.length && i < pr.ratios.length; i++) {
+        ratioByDay.set(sortedRows[i], pr.ratios[i])
+      }
+      ind.chipProfitLine = chart.addSeries(
+        LineSeries,
+        { color: '#ef4444', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 1, minMove: 0.1 } },
+        paneIdx,
+      )
+      const prData = []
+      for (let i = 0; i < times.length; i++) {
+        const v = ratioByDay.get(days[i])
+        if (v == null || !Number.isFinite(v)) continue
+        prData.push({ time: times[i], value: v * 100 })
+      }
+      ind.chipProfitLine.setData(prData)
+    } else if (key === 'mtfScore') {
+      // 多周期共振评分：当前周期 50% + 上一级周期 50%（日K→周线 / 周K→月线），防未来数据
+      const mtf = mtfScoreBundle(mergedRawRows, activeKlt.value === '101' ? 'weekly' : 'monthly')
+      const sortedRows = mergedRawRows
+        .map((r) => extractYmdDatePart(String(r.day || '').replace(/\//g, '-')))
+        .filter((d) => d)
+        .sort()
+      const scoreByDay = new Map()
+      for (let i = 0; i < sortedRows.length && i < mtf.scores.length; i++) {
+        scoreByDay.set(sortedRows[i], mtf.scores[i])
+      }
+      ind.mtfHist = chart.addSeries(
+        HistogramSeries,
+        { title: '共振', priceLineVisible: false, lastValueVisible: true, priceFormat: { type: 'price', precision: 0, minMove: 1 } },
+        paneIdx,
+      )
+      const mtfData = []
+      for (let i = 0; i < times.length; i++) {
+        const sv = scoreByDay.get(days[i])
+        if (sv == null || !Number.isFinite(sv)) continue
+        mtfData.push({
+          time: times[i],
+          value: sv,
+          color: sv >= 60 ? 'rgba(239,68,68,0.8)' : sv <= 40 ? 'rgba(34,197,94,0.8)' : 'rgba(148,163,184,0.6)',
+        })
+      }
+      ind.mtfHist.setData(mtfData)
     } else if (key === 'signalRatio') {
       // 逐根 K 线评估所有指标信号，计算看多/看空/中性/震荡比例
       const bullishArr = new Array(times.length).fill(null)
@@ -2127,7 +2222,7 @@ function syncIndicators() {
   // TEMA 斜率转折（主图标注）
   syncTemaTurnPrimitive()
 
-  const { times, opens, closes, highs, lows, vols } = extractOHLCV(mergedRawRows)
+  const { times, opens, closes, highs, lows, vols, days } = extractOHLCV(mergedRawRows)
   if (!times.length) {
     ind.ma5 = removeSeriesSafe(ind.ma5)
     ind.ma10 = removeSeriesSafe(ind.ma10)
@@ -2849,7 +2944,27 @@ function syncIndicators() {
     ind.smcObBot = removeSeriesSafe(ind.smcObBot)
   }
 
-  syncSubPaneIndicators(times, closes, highs, lows, vols)
+  syncSubPaneIndicators(times, opens, closes, highs, lows, vols, days)
+
+  // K线形态识别：主图打点（红点=看涨形态@最低价下方，绿点=看跌形态@最高价上方）。
+  // 不进子面板循环：它用 markers（不占 pane），避免 paneIdx 跳号生成空 pane。
+  if (showCandlePatterns.value && candleSeries) {
+    const pats = candlePatternsValues(opens, highs, lows, closes)
+    const markers = []
+    for (const p of pats.bullish) {
+      if (p.idx >= 0 && p.idx < times.length) {
+        markers.push({ time: times[p.idx], position: 'belowBar', color: '#ef4444', shape: 'circle', text: p.name })
+      }
+    }
+    for (const p of pats.bearish) {
+      if (p.idx >= 0 && p.idx < times.length) {
+        markers.push({ time: times[p.idx], position: 'aboveBar', color: '#22c55e', shape: 'circle', text: p.name })
+      }
+    }
+    markers.sort((a, b) => (a.time > b.time ? 1 : a.time < b.time ? -1 : 0))
+    if (!candlePatternMarkerApi) candlePatternMarkerApi = createSeriesMarkers(candleSeries, markers)
+    else candlePatternMarkerApi.setMarkers(markers)
+  }
 }
 
 function formatCrosshairTime(time) {
@@ -4092,6 +4207,7 @@ function disposeChart() {
     chart.remove()
     chart = null
     candleSeries = null
+    candlePatternMarkerApi = null
     volSeries = null
   }
   // VPVR 与 POC 标签随图表一起销毁，避免 chart=null 后 primitive 仍持有旧 series
@@ -4571,6 +4687,10 @@ const toggleCoppock = makeToggle(showCoppock, syncIndicators)
 const toggleTEMA = makeToggle(showTEMA, syncIndicators)
 const toggleSMI = makeToggle(showSMI, syncIndicators)
 const toggleSignalRatio = makeToggle(showSignalRatio, syncIndicators)
+const toggleBias = makeToggle(showBias, syncIndicators)
+const toggleCandlePatterns = makeToggle(showCandlePatterns, syncIndicators)
+const toggleChipProfit = makeToggle(showChipProfit, syncIndicators)
+const toggleMtfScore = makeToggle(showMtfScore, syncIndicators)
 const toggleSMC = makeToggle(showSMC, syncIndicators)
 let chipUpdateTimer = null
 
@@ -5138,6 +5258,30 @@ watch(showLongPosition, (newVal) => {
                     <NButton size="tiny" :type="showSignalRatio ? 'primary' : 'default'" :secondary="!showSignalRatio" @click="toggleSignalRatio">信号比</NButton>
                   </template>
                   <span style="white-space: pre-line; text-align: left">{{ indicatorTips.signalRatio }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showBias ? 'primary' : 'default'" :secondary="!showBias" @click="toggleBias">BIAS</NButton>
+                  </template>
+                  <span style="white-space: pre-line; text-align: left">{{ indicatorTips.bias }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showCandlePatterns ? 'primary' : 'default'" :secondary="!showCandlePatterns" @click="toggleCandlePatterns">形态</NButton>
+                  </template>
+                  <span style="white-space: pre-line; text-align: left">{{ indicatorTips.candlePatterns }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showChipProfit ? 'primary' : 'default'" :secondary="!showChipProfit" @click="toggleChipProfit">获利盘</NButton>
+                  </template>
+                  <span style="white-space: pre-line; text-align: left">{{ indicatorTips.chipProfit }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showMtfScore ? 'primary' : 'default'" :secondary="!showMtfScore" @click="toggleMtfScore">共振</NButton>
+                  </template>
+                  <span style="white-space: pre-line; text-align: left">{{ indicatorTips.mtfScore }}</span>
                 </NTooltip>
                 <NButton
                   v-if="SHOW_CHIP_TOOLBAR_BUTTON"
