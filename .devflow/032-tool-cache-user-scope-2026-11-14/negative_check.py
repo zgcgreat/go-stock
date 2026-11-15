@@ -7,9 +7,12 @@
 - 每个破坏用例都记录：破坏前基线（守卫全绿）→ 应用破坏 → 期望守卫 FAIL → 恢复 → 守卫重新全绿
 - 校验「内容真变了」（防空破坏假绿，L-58）
 - 破坏夹具自包含，不依赖外部目录（L-65）
+- 033 批次改了 buildCacheKey（加 epoch）并重新 gofmt，导致本脚本 4 个固定文本锚点过期。
+  现支持 `re:` 前缀正则锚点：对「if 块内部实现演进」「gofmt 对齐空格变化」不再失效（L-66/L-68）。
 """
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -76,14 +79,23 @@ def run_go_test(pattern):
 
 
 def apply_break(key, old, new):
-    """应用破坏，返回 True 表示内容真变了。"""
+    """应用破坏，返回 True 表示内容真变了。
+
+    old 以 "re:" 开头时按正则替换（count=1）；用 lambda 返回 new，
+    避免 new 里的反斜杠被 re.sub 当组引用解释。
+    """
     p = TARGETS[key]
     s = read(p)
-    if old not in s:
-        return False
-    s2 = s.replace(old, new, 1)
-    if s2 == s:
-        return False
+    if old.startswith("re:"):
+        s2, n = re.subn(old[3:], lambda m: new, s, count=1)
+        if n == 0 or s2 == s:
+            return False
+    else:
+        if old not in s:
+            return False
+        s2 = s.replace(old, new, 1)
+        if s2 == s:
+            return False
     write(p, s2)
     return True
 
@@ -157,7 +169,7 @@ def main():
     # ---------- N4：缓存键去掉用户隔离段 ----------
     case("N4 缓存键去掉用户隔离段（应变红）",
          "cache",
-         "\tscope := \"\"\n\tif isPrivateCacheScopedTool(toolName) {\n\t\tscope = userScopeSegment(userID) + \"|\"\n\t}",
+         r're:\tscope := ""\n\tif isPrivateCacheScopedTool\(toolName\) \{\n(?:\t\t.*\n)*?\t\}',
          "\tscope := \"\"\n\t_ = isPrivateCacheScopedTool(toolName)")
 
     # ---------- N5：缓存调用点硬编码 0 ----------
@@ -170,14 +182,14 @@ def main():
     # ---------- N6：私有工具移出隔离名单 ----------
     case("N6 私有工具移出隔离名单（应变红）",
          "cache",
-         '\t"GetTradingRecordList":      true, // 精确 TTL=60\n',
+         r're:\t"GetTradingRecordList":\s+true, // 精确 TTL=60\n',
          '')
 
     # ---------- N7：全局工具也被加了用户段（内存 ×N，行为退化） ----------
     case("N7 全局工具也被加用户段（应变红）",
          "cache",
-         "\tif isPrivateCacheScopedTool(toolName) {\n\t\tscope = userScopeSegment(userID) + \"|\"\n\t}",
-         "\tscope = userScopeSegment(userID) + \"|\"")
+         r're:\tif isPrivateCacheScopedTool\(toolName\) \{\n(?:\t\t.*\n)*?\t\}',
+         "\tscope = userScopeSegment(userID) + \"@0|\"\n")
 
     # ---------- N8：At 字段注释回退（原注释是错的） ----------
     case("N8 At 字段错误注释回退（应变红）",
@@ -210,10 +222,11 @@ def main():
     # ---------- N11：集成测试的负向（运行时真串味） ----------
     # 静态守卫只能证明「代码写了 agentUserID(ctx)」；这一条证明「修复前运行时确实串味」。
     backup_c = read(TARGETS["cache"])
-    old_scope = "\tscope := \"\"\n\tif isPrivateCacheScopedTool(toolName) {\n\t\tscope = userScopeSegment(userID) + \"|\"\n\t}"
+    old_scope_re = r'\tscope := ""\n\tif isPrivateCacheScopedTool\(toolName\) \{\n(?:\t\t.*\n)*?\t\}'
     new_scope = "\tscope := \"\"\n\t_ = isPrivateCacheScopedTool(toolName)"
-    if old_scope in backup_c:
-        write(TARGETS["cache"], backup_c.replace(old_scope, new_scope))
+    broken_c, n = re.subn(old_scope_re, lambda m: new_scope, backup_c, count=1)
+    if n > 0 and broken_c != backup_c:
+        write(TARGETS["cache"], broken_c)
         go_failed, log = run_go_test("InvokableRunCacheDoesNotLeakAcrossUsers")
         report("N11 移除隔离段后集成测试变红（运行时真串味）", go_failed,
                "集成测试未变红:\n%s" % log[-500:])
