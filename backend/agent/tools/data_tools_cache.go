@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/coocood/freecache"
 )
@@ -25,6 +26,13 @@ var cacheTTLByTool = map[string]int{
 	"SaveCustomStrategy":   0,
 	"DeleteCustomStrategy": 0,
 	"ExportTableToXLSX":    0,
+	// 033 批次：这 4 个推送工具归 GroupBase（组默认 60s），
+	// 精确表原先漏配 → 同一 message 60s 内第二次调用直接命中缓存、
+	// handler 不执行 → 消息静默不发送。显式补 0（另有 writeSideEffectTools 兜底）。
+	"SendDingDingMessage": 0,
+	"SendToDingDing":      0,
+	"SendFeishuMessage":   0,
+	"SendToFeishu":        0,
 
 	// ==== 低频变化（F10 公司资料/季度财务/机构预测/户均持股/财务信息）——1 小时 ====
 	"GetStockOrgBasicInfo":      3600,
@@ -103,6 +111,75 @@ var groupDefaultTTL = map[ToolGroup]int{
 	GroupOperations:    0,   // 操作类（写操作/消息发送/分组管理等）——不缓存
 }
 
+// writeSideEffectTools 是「执行后会产生副作用」的工具全集（033 批次）。
+//
+// 为什么需要这份名单：缓存命中时 InvokableRun 直接 return，handler 完全不执行。
+// 若写工具被缓存，副作用会**静默丢失**（返回上次的「成功」但什么都没做）。
+// 更麻烦的是 TTL 有三级查找（精确表 → 组默认 → 0），逐个手工配 0 极易漏：
+// 032 实测 4 个推送工具落在 GroupBase:60 就漏了。
+//
+// 因此 cacheTTLForTool 把本名单作为**第 0 级判定**，优先于精确表与组默认 ——
+// 即使将来有人调组默认、或往 GroupBase 加新写工具，写操作也不会进缓存。
+//
+// 名单来源：data_tools_wrapper.go 中已注册且名称带写操作前缀的 31 个工具。
+// 守卫会做「源文件写前缀候选 → 本名单」的集合差，新增写工具漏配会立即变红。
+// ⚠️ MCP 动态工具（EnableMCPServer 等）不在 toolGroupMap 中、天然 TTL=0，
+//
+//	也不走本缓存，故不列入。
+var writeSideEffectTools = map[string]bool{
+	// 消息推送（032 顺带发现的漏配项，归 GroupBase 组默认 60s）
+	"SendDingDingMessage": true,
+	"SendToDingDing":      true,
+	"SendFeishuMessage":   true,
+	"SendToFeishu":        true,
+
+	// AI 推荐入库
+	"CreateAiRecommendStocks":      true,
+	"BatchCreateAiRecommendStocks": true,
+
+	// 自选 / 价位
+	"SetTradingPrice":   true,
+	"FollowStock":       true,
+	"CleanupStockCodes": true,
+
+	// 每日操作计划
+	"AddDailyOperationPlan":          true,
+	"UpdateDailyOperationPlan":       true,
+	"UpdateDailyOperationPlanStatus": true,
+
+	// 分组管理
+	"CreateStockGroup":       true,
+	"UpdateStockGroup":       true,
+	"DeleteStockGroup":       true,
+	"AddStockToGroup":        true,
+	"RemoveStockFromGroup":   true,
+	"BatchMoveStocksToGroup": true,
+	"ReorganizeStockGroups":  true,
+
+	// 概念标签管理
+	"CreateStockConcept":      true,
+	"UpdateStockConcept":      true,
+	"DeleteStockConcept":      true,
+	"AddStockToConcept":       true,
+	"RemoveStockFromConcept":  true,
+	"BatchAddStocksToConcept": true,
+	"MergeStockConcepts":      true,
+
+	// 提示词模板 / 自定义策略
+	"SavePromptTemplate":   true,
+	"DeletePromptTemplate": true,
+	"SaveCustomStrategy":   true,
+	"DeleteCustomStrategy": true,
+
+	// 导出
+	"ExportTableToXLSX": true,
+}
+
+// isWriteSideEffectTool 判断工具是否会产生副作用（写操作）。
+func isWriteSideEffectTool(name string) bool {
+	return writeSideEffectTools[name]
+}
+
 // privateCacheScopeTools 是「返回值含用户私有数据」的**可缓存**工具集。
 //
 // 032 批次：工具缓存键原本只有「工具名|参数」，不含 userID。这些工具的数据层查询
@@ -118,12 +195,12 @@ var groupDefaultTTL = map[ToolGroup]int{
 // 本表是其中「TTL>0 会进缓存」的**子集**。新增私有工具若 TTL>0 而忘了加进本表，
 // 守卫测试会失败（见 TestPrivateCachedToolsMustScopeUserIDInCacheKey）。
 var privateCacheScopeTools = map[string]bool{
-	"GetFollowedStocks":        true, // 组默认 TTL=60（GroupBase）
-	"GetDailyOperationPlanList": true, // 精确 TTL=60
-	"GetTradingRecordList":      true, // 精确 TTL=60
+	"GetFollowedStocks":          true, // 组默认 TTL=60（GroupBase）
+	"GetDailyOperationPlanList":  true, // 精确 TTL=60
+	"GetTradingRecordList":       true, // 精确 TTL=60
 	"GetTradingRecordStatistics": true, // 精确 TTL=60
-	"ListPromptTemplates":       true, // 精确 TTL=300
-	"GetPromptTemplate":         true, // 精确 TTL=300
+	"ListPromptTemplates":        true, // 精确 TTL=300
+	"GetPromptTemplate":          true, // 精确 TTL=300
 }
 
 // isPrivateCacheScopedTool 判断工具是否需要按用户隔离缓存。
@@ -132,8 +209,16 @@ func isPrivateCacheScopedTool(name string) bool {
 }
 
 // cacheTTLForTool 返回工具的缓存 TTL。
-// 查找顺序：1. cacheTTLByTool 精确配置 → 2. groupDefaultTTL 组级默认 → 3. 返回 0（不缓存）。
+// 查找顺序：**0. 写操作直接返回 0** → 1. cacheTTLByTool 精确配置 →
+// 2. groupDefaultTTL 组级默认 → 3. 返回 0（不缓存）。
+//
+// 033 批次：第 0 级是硬闸 —— 写工具绝不进缓存，与它在哪个组、
+// 精确表有没有配无关。缓存命中会让 handler 完全不执行，副作用静默丢失。
 func cacheTTLForTool(name string) int {
+	// 0. 写操作一律不缓存（优先于精确表与组默认，防新增工具漏配）
+	if isWriteSideEffectTool(name) {
+		return 0
+	}
 	// 1. 精确配置优先（覆盖组级默认）
 	if ttl, ok := cacheTTLByTool[name]; ok {
 		return ttl
@@ -146,6 +231,35 @@ func cacheTTLForTool(name string) int {
 	}
 	// 3. 未知工具不缓存
 	return 0
+}
+
+// privateCacheEpoch 记录每个用户的「私有数据版本号」（033 批次）。
+//
+// 写工具成功后 bump 一次，私有工具的缓存 key 会跟着变 → 旧条目自然不可达，
+// 由 freecache 的 TTL/LRU 回收。这样无需枚举/删除 key（freecache 不支持前缀删除），
+// 也不必 Clear() 整个缓存（那会连带清掉 158 个公共工具的 3600s 缓存）。
+//
+// 按**用户**分代而不是全局分代：用户 A 写操作不应让用户 B 的私有缓存失效 ——
+// 032 刚建立的隔离边界不能被 033 反向打破。
+// userID=0 是合法键，覆盖桌面 / 飞书机器人 / Agent 恢复链路的单用户域。
+var (
+	privateCacheEpochMu sync.RWMutex
+	privateCacheEpoch   = make(map[uint]uint64)
+)
+
+// bumpPrivateCacheEpoch 写工具成功执行后，让用户私有缓存整体失效。
+func bumpPrivateCacheEpoch(userID uint) {
+	privateCacheEpochMu.Lock()
+	privateCacheEpoch[userID]++
+	privateCacheEpochMu.Unlock()
+}
+
+// privateCacheEpochFor 读取用户当前的私有缓存版本号。
+func privateCacheEpochFor(userID uint) uint64 {
+	privateCacheEpochMu.RLock()
+	v := privateCacheEpoch[userID]
+	privateCacheEpochMu.RUnlock()
+	return v
 }
 
 // userScopeSegment 构造缓存键的用户隔离段。
@@ -168,13 +282,18 @@ func userScopeSegment(userID uint) string {
 //
 // 032 批次：**用户私有**工具的键额外插入 userID 隔离段 ——
 // 否则用户 B 会命中用户 A 的缓存条目，data 层的 userID 隔离在缓存层被击穿。
-// 全局共享工具（行情/财报/榜单等无 user_id 维度）**不加**该段，
-// 否则同一份公共数据会按用户各存一份，内存占用 ×N。
+// 033 批次：私有工具的键再带上**用户级 epoch** —— 写工具成功后 epoch+1，
+// 旧条目自然不可达，实现「写后失效」。
+//
+// ⚠️ 全局共享工具（行情/财报/榜单等无 user_id 维度）**既不加用户段也不加 epoch**，
+// key 格式自 032 起保持不变：否则同一份公共数据会按用户各存一份（内存 ×N），
+// 且用户的一次写操作会把全站公共缓存一起打掉。
 func buildCacheKey(toolName string, userID uint, argsJSON string) string {
 	args := strings.TrimSpace(argsJSON)
 	scope := ""
 	if isPrivateCacheScopedTool(toolName) {
-		scope = userScopeSegment(userID) + "|"
+		epoch := strconv.FormatUint(privateCacheEpochFor(userID), 10)
+		scope = userScopeSegment(userID) + "@" + epoch + "|"
 	}
 	if args == "" {
 		return toolName + "|" + scope
@@ -217,6 +336,10 @@ func setCachedToolResult(toolName string, userID uint, argsJSON, result string) 
 }
 
 // resetToolResultCache 清空工具结果缓存（仅用于测试或显式重置）。
+// 033 批次：epoch map 必须一起清，否则测试间 key 会随残留 epoch 漂移。
 func resetToolResultCache() {
 	toolResultCache.Clear()
+	privateCacheEpochMu.Lock()
+	privateCacheEpoch = make(map[uint]uint64)
+	privateCacheEpochMu.Unlock()
 }

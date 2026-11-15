@@ -208,6 +208,13 @@ func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON stri
 	}
 	if err == nil {
 		setCachedToolResult(t.name, agentUserID(ctx), argumentsInJSON, result)
+		// 033 批次：写工具成功执行后让用户私有缓存整体失效。
+		// 否则刚保存的模板 / 操作计划 / 自选股，读工具在 TTL 内（最长 300s）
+		// 仍返回旧值。写工具自身 TTL=0，不会进缓存；这里只影响私有读工具。
+		// err != nil 时不 bump（数据可能没变）。
+		if isWriteSideEffectTool(t.name) {
+			bumpPrivateCacheEpoch(agentUserID(ctx))
+		}
 	}
 	return result, err
 }
