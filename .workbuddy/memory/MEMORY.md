@@ -8,7 +8,7 @@
 - DB=SQLite 单文件：`web/main.go`(`GO_STOCK_DB_PATH`)→`db.Init`。桌面 `D:\Softwares\go-stock\data\stock.db`｜Web `E:\LLM\go-stock\data\stock.db`。
 
 ## 铁律
-- 桌面端不改动(例外见浮标口径)；隔离只施加于用户私有数据；用户可见数据只存一份(`user_id=0` 共享)。
+- 桌面端不改动(例外见浮标口径 + 036 信号派发)；隔离只施加于用户私有数据；用户可见数据只存一份(`user_id=0` 共享)。
 - 路由 `/api/v1/public` 免认证｜`/api/v1/` protected｜`/api/v1/admin` AdminRequired。响应 `gin.H{"code":0,"message":"success","data":...}`(错 `code:-1`)；**`/user/profile` 是扁平结构**，非此包装。
 - ⚠️ 禁改 `frontend/wailsjs/`(Wails 生成物)，Web 端只改 `services/wails-bridge.js`。
 - ⚠️ 禁 git stash；提交必须精确清单 `git add -- <file>`，禁 `git add -A`。`.gitignore` 的 `data/` 屏蔽 `backend/data/`(已跟踪 `git add -u`，新文件 `-f`)；`.workbuddy/` 已跟踪 → `git add -u --`。
@@ -55,11 +55,12 @@
 - ⚠️ **「元素在 DOM、坐标在视口内」≠「用户看得见」(035)**：可拖拽浮标持久化 `side`，`float` 态 48px 圆球隐藏文字、`left` 态贴左边缘，`clampToViewport` 只保证在视口内。排查「功能没了」要检查 `u:<uid>:go-stock.trigger.*` 的形态。
 
 ## DevFlow 陷阱索引
-- 全文 `.devflow/memory/LESSONS.md`，L-53~L-73。最新五条：L-69 多变体对称校验｜L-70 缓存层是独立鉴权面｜L-71 破坏性脚本中断原子性｜L-72 改共享实现须重跑历史负向脚本｜L-73 语义变更会退化历史运行时证据。
+- 全文 `.devflow/memory/LESSONS.md`，L-53~L-74。最新五条：L-70 缓存层是独立鉴权面｜L-71 破坏性脚本中断原子性｜L-72 改共享实现须重跑历史负向脚本｜L-73 语义变更会退化历史运行时证据｜L-74 守卫与负向提取口径必须对称、锚点不得落在注释里。
 - 每批必查四条：提取失败→空串→断言恒真｜弱断言/裸子串误命中｜空破坏=假绿｜clone 到干净机器守卫还跑得起来吗(L-65)。工具链：`devflow init --mode strict` 不清历史 gates；`gates --ac` 不带目录参数会统计旧批次；脚本一律字符串拼路径。
 
 ## 待办欠账
-- 已关闭批次 021~034；013 ✅ 029 收口；5 项 `AddAllStockInfo` 等前端零消费方 → 桌面专用。需产品决策：`prompt_templates` 语义重构｜`chat_memory` 71 行 NULL 认领。
-- 未修：① 桌面 OKX 信号自动交易无派发路径(`app_signal_monitor.go:71` 丢弃 `news`)；② `GetChatMemoryList` 无 user_id 过滤(零调用死代码)；③ 034 性能代价(见上)。028 遗留：桌面 `CreateKnowledgeBase` 丢 embedding 配置。014 欠账：组件级大改、GAP-03/06 迁移、`tool_daily_operation_plan.go` 写路径归属。
-- **浮标口径(2026-11-15 产品决策，覆盖旧「两个浮窗不能删」)**：只保留 1 个 AI 助手 `FloatingAgentAssistant`=`ChatWithAgent`(VIP2)；旧 `FloatingAiAssistant`=`SummaryStockNews` 文件保留不挂载。`SignalMonitorPanel` 统一挂 `App.vue` 顶层(桌面/Web 互斥渲染=全局唯一挂载点，引擎模块级单例)。Web 端浮标位置键 `scopedKey('go-stock.trigger.signal.v2')`(用 `Auth.currentUserId()` 判空，桌面仍用原键＝零影响)；WebLayout「智能工具」组有「信号监控」菜单项，派发 `go-stock:open-signal-monitor` 让面板只打开不 toggle、不切路由不改 activeKey。admin 在 Web 端自动 VIP2(`wails-bridge.js:979`)。此为「桌面端不改动」铁律的用户明确授权例外(仅 App.vue 挂载层)。
+- 已关闭批次 021~036（035 浮标 UI、036 桌面信号派发）；013 ✅ 029 收口；5 项 `AddAllStockInfo` 等前端零消费方 → 桌面专用。需产品决策：`prompt_templates` 语义重构｜`chat_memory` 71 行 NULL 认领。
+- **已修(036)**：桌面 OKX 信号自动交易无派发路径 —— `app_signal_monitor.go` 的 `SaveSignalRecords` 原本用 `_` 丢弃 `news`，现消费并 `go dispatchOKXSignalTrades(news)`，与 `internal/handlers/signal_handler.go:34-41` 逐行对称；包级可注入变量 + `app_signal_monitor_dispatch_test.go`(临时库 + spy) 提供桌面侧确定性证据。第二次桌面端破例，范围仅该函数 +12/-1。
+- 未修：② `GetChatMemoryList` 无 user_id 过滤(零调用死代码)；③ 034 性能代价(见上)。028 遗留：桌面 `CreateKnowledgeBase` 丢 embedding 配置。014 欠账：组件级大改、GAP-03/06 迁移、`tool_daily_operation_plan.go` 写路径归属。
+- **浮标口径(2026-11-15 产品决策，覆盖旧「两个浮窗不能删」)**：只保留 1 个 AI 助手 `FloatingAgentAssistant`=`ChatWithAgent`(VIP2)；旧 `FloatingAiAssistant`=`SummaryStockNews` 文件保留不挂载。`SignalMonitorPanel` 统一挂 `App.vue` 顶层(桌面/Web 互斥渲染=全局唯一挂载点，引擎模块级单例)。Web 端浮标位置键 `scopedKey('go-stock.trigger.signal.v2')`(用 `Auth.currentUserId()` 判空，桌面仍用原键＝零影响)；WebLayout「智能工具」组有「信号监控」菜单项，派发 `go-stock:open-signal-monitor` 让面板只打开不 toggle、不切路由不改 activeKey。admin 在 Web 端自动 VIP2(`wails-bridge.js:979`)。此为「桌面端不改动」铁律的用户明确授权例外(仅 App.vue 挂载层)。036 追加第二次破例：仅 `app_signal_monitor.go` 的 `SaveSignalRecords`(+12/-1)，`app.go`/`wailsjs`/`signal_handler.go`/`okx_signal_trade.go` diff 全 0。
 - 工作区有大量与批次无关的既有改动仍未提交、勿 `git add -A`。`frontend/dist-*` 历史构建目录删除会 fail-closed 拦下，属既有惯例，勿反复 `rm -rf`。
