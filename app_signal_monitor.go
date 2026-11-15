@@ -64,13 +64,24 @@ func (a *App) NotifySignal(title, content, plain string, channels []string) stri
 	return "ok"
 }
 
+// dispatchOKXSignalTrades 是 OKX 信号自动交易的派发入口（036）。
+// 声明为包级变量，让 main 包集成测试能确定性验证「落库 → 派发」链路（L-73 证据口径）；
+// 生产行为与直接调用 data.DispatchOKXSignalTrades 完全一致。
+var dispatchOKXSignalTrades = data.DispatchOKXSignalTrades
+
 // SaveSignalRecords 信号流水落库（SQLite）。
 // 返回空串表示成功，否则是错误信息；前端不阻塞等待，落库失败不影响提醒本身。
 // 桌面单用户语义传 0（004 批2：Web 侧由处理器注入登录用户）。
+// 036：落库返回的 news 是本次真正新增/环境合并的信号，必须交给 OKX 自动交易调度，
+// 与 Web 侧 SaveSignalRecordsHandler 逐行对称；纯重复上报 news 为空时不派发。
 func (a *App) SaveSignalRecords(items []models.SignalRecord) string {
-	if _, err := data.NewSignalRecordService().SaveSignalRecords(items, 0); err != nil {
+	news, err := data.NewSignalRecordService().SaveSignalRecords(items, 0)
+	if err != nil {
 		logger.SugaredLogger.Errorf("SaveSignalRecords error:%s", err.Error())
 		return err.Error()
+	}
+	if len(news) > 0 {
+		go dispatchOKXSignalTrades(news)
 	}
 	return ""
 }
