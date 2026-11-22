@@ -326,6 +326,8 @@ function toSignalItem(r) {
     time: Number(r.time),
     price: r.price != null ? Number(r.price) : null,
     score: r.score != null ? Number(r.score) : null,
+    // 038 修复：与 toSignalRecord 对称透传，历史 any/all 信号不再被误标为「共振 1/15=7%」
+    scoreMode: r.scoreMode || '',
     detail: r.detail || '',
     at: Number(r.at) || 0,
   }

@@ -89,7 +89,8 @@ func (s *SignalRecordService) SaveSignalRecords(items []models.SignalRecord, use
 	existing := map[string]models.SignalRecord{}
 	if len(codes) > 0 {
 		var olds []models.SignalRecord
-		q := db.Dao.Select("id", "code", "klt", "family", "kind", "bar_time", "envs").Where("code IN ?", codes)
+		// 038 修复：补选 score/score_mode，判重时同步模式变更（见下方 dup 分支）
+		q := db.Dao.Select("id", "code", "klt", "family", "kind", "bar_time", "envs", "score", "score_mode").Where("code IN ?", codes)
 		if userID > 0 {
 			q = q.Where("user_id = ?", userID)
 		}
@@ -105,9 +106,27 @@ func (s *SignalRecordService) SaveSignalRecords(items []models.SignalRecord, use
 	for _, it := range items {
 		key := signalUniqueKey(it)
 		if old, dup := existing[key]; dup {
+			// 038 修复：模式/分数变更随重复上报同步落库。原逻辑只更新 envs，
+			// 用户从 score 切到 any/all 后同一根 K 线重扫时，DB 里 scoreMode 仍是旧值，
+			// 导致前端回显与任何基于 DB 的门槛判定沿用旧模式（any 放行语义失效）。
+			// 仅在字段确有变化时写库，避免每轮扫描都产生 UPDATE。
+			// Score 是 *float64，必须按值比较（ptrFloatEq），直接 != 比的是地址会恒真。
+			scoreChanged := !ptrFloatEq(old.Score, it.Score)
+			if old.ID != 0 && (old.ScoreMode != it.ScoreMode || scoreChanged) {
+				updates := map[string]interface{}{}
+				if old.ScoreMode != it.ScoreMode {
+					updates["score_mode"] = it.ScoreMode
+				}
+				if scoreChanged {
+					updates["score"] = it.Score
+				}
+				db.Dao.Model(&models.SignalRecord{}).Where("id = ?", old.ID).Updates(updates)
+				old.ScoreMode, old.Score = it.ScoreMode, it.Score
+				existing[key] = old
+			}
 			union := mergeEnvTokens(old.Envs, it.Envs)
 			if union == old.Envs {
-				continue // 环境没有新增，纯重复上报
+				continue // 环境没有新增，纯重复上报（模式变更已单独落库）
 			}
 			if old.ID != 0 {
 				db.Dao.Model(&models.SignalRecord{}).Where("id = ?", old.ID).Update("envs", union)
@@ -138,6 +157,16 @@ func (s *SignalRecordService) SaveSignalRecords(items []models.SignalRecord, use
 		return nil, err
 	}
 	return news, nil
+}
+
+// ptrFloatEq 按值比较两个 *float64（nil 与 nil 相等，nil 与非 nil 不等）。
+// SignalRecord.Score 是指针字段，直接 != 比较的是地址——DB 重查与本次上报必然是两个地址，
+// 会导致每轮重复上报都误判为"分数变化"而写库。038 修复配套 helper。
+func ptrFloatEq(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // mergeEnvTokens 合并两个环境标注串（逗号分隔，合法值 sim/live），去重且 sim 恒在前。

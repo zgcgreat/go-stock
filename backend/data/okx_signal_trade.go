@@ -1523,11 +1523,12 @@ func signalScoreOf(r models.SignalRecord) float64 {
 	return *r.Score
 }
 
-// okxScoreGateApplies 037 上游同步：该信号是否受绝对分数门槛（SignalMinScore/ReverseMinScore）约束。
-// 空（旧流水/非买卖点族）与 score（共振分数模式）返回 true；any/all 组合模式返回 false——
-// 由用户勾选的指标组合直接判定买卖点，any 命中普遍 1~2 路永远过不了绝对门槛，故放行。
+// okxScoreGateApplies 038 修复：该信号是否受绝对分数门槛（SignalMinScore/ReverseMinScore）约束。
+// 安全口径改为 fail-closed：仅显式 any/all 组合模式放行门槛（由用户勾选的指标组合直接判定
+// 买卖点，any 命中普遍 1~2 路永远过不了绝对门槛）；其余（空串旧流水、score、非法/大小写变体）
+// 一律适用门槛。037 原写法 `== "" || == "score"` 为 fail-open，任意未知串会绕过两道质量门槛。
 func okxScoreGateApplies(scoreMode string) bool {
-	return scoreMode == "" || scoreMode == "score"
+	return scoreMode != "any" && scoreMode != "all"
 }
 
 func okxSaveSignalTradeRecord(rec models.SignalTradeRecord) {

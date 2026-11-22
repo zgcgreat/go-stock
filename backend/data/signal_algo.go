@@ -28,6 +28,11 @@ import (
 
 func isNaN(v float64) bool { return math.IsNaN(v) }
 
+// isFiniteNum 038 修复：与 TS 侧 Number.isFinite 同口径（同时排除 NaN 与 ±Inf）。
+// 仅用于 SMI 区域阈值/信号判定——SMI 分子极小分母时 raw 可溢出为 Inf，原 isNaN 只排 NaN
+// 会把 Inf 卷入排序使 bottoms/tops 与图表原语漂移。其余指标仍用 isNaN 保持既有语义。
+func isFiniteNum(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 func nanSlice(n int) []float64 {
 	out := make([]float64, n)
 	for i := range out {
@@ -132,7 +137,7 @@ func smiZoneThresholds(smi []float64) (bottoms, tops []float64) {
 		}
 		vals := make([]float64, 0, i-start+1)
 		for j := start; j <= i; j++ {
-			if !isNaN(smi[j]) {
+			if isFiniteNum(smi[j]) {
 				vals = append(vals, smi[j])
 			}
 		}
@@ -161,7 +166,7 @@ func computeSmiSignals(smi, signal, bottoms, tops []float64, confirmBars int) (b
 	var armed *armedSig
 	for i := 0; i < len(smi); i++ {
 		v := smi[i]
-		if isNaN(v) {
+		if !isFiniteNum(v) {
 			continue
 		}
 		b, t := bottoms[i], tops[i]
@@ -186,7 +191,7 @@ func computeSmiSignals(smi, signal, bottoms, tops []float64, confirmBars int) (b
 		}
 		// 双确认触发（脱离区域 + 穿越 Signal）
 		sig := signal[i]
-		if isNaN(sig) {
+		if !isFiniteNum(sig) {
 			continue
 		}
 		if armed.buy {

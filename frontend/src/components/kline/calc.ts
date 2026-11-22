@@ -2089,7 +2089,11 @@ export function buySellPointsValues(highs, lows, closes, vols, {
   const candBuys = []
   const candSells = []
   // 037 组合模式：score=共振分数门槛（默认）/ any=任一选中路由命中 / all=窗口内全部选中路由齐备
-  const needScore = isAny ? 1 : minScore
+  // 038 修复：score 模式若只勾选了少量路由，单根最多 active.size 分，仍按 minScore(4/6/7)
+  // 判定会永远达不到门槛 → 静默零信号。按选中路由数压缩：needScore = min(minScore, active.size)。
+  // active=null（全 15 路）时保持原 minScore 不变，全选口径零影响。
+  const scoreCap = active ? active.size : minScore
+  const needScore = isAny ? 1 : Math.min(minScore, scoreCap)
   const needGroups = isAny ? 1 : minGroups
   const allRoutesOk = (win) => {
     if (!isAll || !active) return true
