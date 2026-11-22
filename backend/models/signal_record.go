@@ -35,7 +35,10 @@ type SignalRecord struct {
 	BarTime   int64     `json:"time" gorm:"uniqueIndex:idx_signal_unique"`           // 信号所在 K 线时间
 	Name      string    `json:"name" gorm:"size:64"`                                 // 股票名称
 	Price     *float64  `json:"price"`                                               // 信号价格；TEMA 转折无价位
-	Score     *float64  `json:"score"`                                               // 买卖点共振路数(0-9)；TEMA 转折无
+	Score     *float64  `json:"score"`                                               // 买卖点共振路数(0-15)；any/all 组合模式=窗口内命中路由数；TEMA 转折无
+	// ScoreMode 买卖点组合模式（037 上游同步）：score=共振分数门槛（默认）/ any=任一选中路由命中 /
+	// all=窗口内全部选中路由齐备。any/all 模式下自动交易对绝对分数门槛放行；空串=旧数据，按 score 语义处理。
+	ScoreMode string    `json:"scoreMode" gorm:"size:8"`
 	Detail    string    `json:"detail" gorm:"size:500"`                              // 命中说明
 	// At 首次观测时刻（墙钟毫秒）：该流水被**本用户**首次扫描到的时间。
 	// ⚠️ 032 批次实测订正：它**既不用于排序也不用于未读角标**——

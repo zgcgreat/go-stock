@@ -161,6 +161,8 @@ const formValue = ref({
   enableFund: false,
   enableContracts: true,
   enablePushNews: true,
+  // 037 上游同步：通达信异动通知（Web 端仅设置落库，异动推送调度见 037 文档欠账登记）
+  tdxUnusualNotify: false,
   enableOnlyPushRedNews: true,
   sponsorCode: "",
   httpProxy:"",
@@ -418,6 +420,7 @@ onMounted(() => {
     formValue.value.localPush = {
       enable: res.localPushEnable,
     }
+    formValue.value.tdxUnusualNotify = res.tdxUnusualNotify === true
     formValue.value.updateBasicInfoOnStart = res.updateBasicInfoOnStart
     formValue.value.refreshInterval = res.refreshInterval
     // 加载AI配置
@@ -594,6 +597,7 @@ function saveConfig() {
     feishuRobot: secretValue(formValue.value.feishuPush.feishuRobot),
     feishuSecret: secretValue(formValue.value.feishuPush.feishuSecret),
     localPushEnable: formValue.value.localPush.enable,
+    tdxUnusualNotify: formValue.value.tdxUnusualNotify,
     updateBasicInfoOnStart: formValue.value.updateBasicInfoOnStart,
     refreshInterval: formValue.value.refreshInterval,
     openAiEnable: formValue.value.openAI.enable,
@@ -767,6 +771,7 @@ function importConfig() {
       formValue.value.localPush = {
         enable: config.localPushEnable,
       }
+      formValue.value.tdxUnusualNotify = config.tdxUnusualNotify === true
       formValue.value.updateBasicInfoOnStart = config.updateBasicInfoOnStart
       formValue.value.refreshInterval = config.refreshInterval
       // 导入AI配置
@@ -1108,6 +1113,10 @@ function deletePrompt(ID) {
             </n-form-item-gi>
             <n-form-item-gi :span="3" label="本地推送：" path="localPush.enable">
               <n-switch v-model:value="formValue.localPush.enable"/>
+            </n-form-item-gi>
+            <n-form-item-gi :span="5" label="通达信异动通知：" path="tdxUnusualNotify"
+                            title="沪深A股盘中异动每30秒合并为软件内提醒，每次展示前8条及总数；首次读取只建立基线，不推送历史异动">
+              <n-switch v-model:value="formValue.tdxUnusualNotify"/>
             </n-form-item-gi>
             <n-form-item-gi :span="3" label="弹幕功能：" path="enableDanmu">
               <n-switch v-model:value="formValue.enableDanmu"/>

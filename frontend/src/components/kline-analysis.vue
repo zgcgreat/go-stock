@@ -4,7 +4,7 @@ import { scopedKey } from '../utils/auth.js'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { NAutoComplete, NButton, NFlex, NText, NInputGroup, NModal, NCard } from 'naive-ui'
 import { useMessage } from 'naive-ui'
-import { nextTick, onBeforeMount, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeMount, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { pinyin } from 'pinyin-pro'
 // 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
 // 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
@@ -104,6 +104,14 @@ const defaultSelection = (() => {
 })()
 const selectedCode = ref(defaultSelection.code)
 const selectedName = ref(defaultSelection.name)
+// 037 上游同步：图内快捷指数切换的标题覆盖：null 表示未启用/已取消，标题跟随 selected
+const quickTitle = ref(null)
+const displayTitleName = computed(() => quickTitle.value?.name || selectedName.value)
+const displayTitleCode = computed(() => quickTitle.value?.code || selectedCode.value)
+// 切换到新标的（搜索/最近访问）时清除快捷指数标题覆盖
+watch(selectedCode, () => { quickTitle.value = null })
+/** K线图内快捷指数切换时同步页面标题；payload 为 null 表示取消切换、回到原标的 */
+function onQuickIndexChange(payload) { quickTitle.value = payload }
 const stockList = ref([])
 const options = ref([])
 const darkTheme = ref(false)
@@ -463,13 +471,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="kline-analysis-page" :class="{ 'kline-analysis-page--dark': darkTheme }">
     <div class="kline-title-bar">
-      <NText :depth="darkTheme ? 1 : 3" style="font-size: 15px; font-weight: 700">{{ selectedName }}&nbsp;</NText>
-      <NText depth="3" style="font-size: 13px">{{ selectedCode }}</NText>
+      <NText :depth="darkTheme ? 1 : 3" style="font-size: 15px; font-weight: 700">{{ displayTitleName }}&nbsp;</NText>
+      <NText depth="3" style="font-size: 13px">{{ displayTitleCode }}</NText>
     </div>
     <StockLightweightKlineChart
       :key="selectedCode"
       :code="selectedCode"
       :stockName="selectedName"
+      @quick-index-change="onQuickIndexChange"
       :darkTheme="darkTheme"
       :chartHeight="chartHeight"
       :realtimeIntervalMs="60000"

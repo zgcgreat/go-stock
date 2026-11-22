@@ -23,10 +23,12 @@ import {
   trixSlopeValues, tdSequentialValues, divergenceValues, buySellPointsValues, temaTurnPointsValues,
 } from './kline/calc'
 import { makeToggle } from './kline/indicators/toggle'
+import { reversalSignals } from './kline/reversal'
 import { parseNumStr, formatPrice2, formatVolumeCn, formatAmountCn, formatPctField, formatSigned2 } from './kline/format'
 import { createVolumeProfilePrimitive, POC_COLOR } from './kline/volumeProfilePrimitive'
 import { createWavePrimitive } from './kline/wavePrimitive'
 import { createMassZonePrimitive, massAdaptiveThresholds } from './kline/massZonePrimitive'
+import { createSmiZonePrimitive } from './kline/smiZonePrimitive'
 import { createDrawingHost, DRAWING_TOOLS } from './kline/drawingManagerHost'
 import { createMeasurePrimitive } from './kline/measurePrimitive'
 import { createTDSequentialPrimitive } from './kline/tdSequentialPrimitive'
@@ -130,6 +132,11 @@ const showSMI = ref(false)
 const showSignalRatio = ref(false)
 const showBias = ref(false)
 const showCandlePatterns = ref(false)
+/** 反转信号（主图打点：假突破/RSI失败摆动/衰竭量/双底顶） */
+const showFalseBreak = ref(false)
+const showRsiSwing = ref(false)
+const showExhaustion = ref(false)
+const showDoubleReversal = ref(false)
 const showChipProfit = ref(false)
 const showMtfScore = ref(false)
 const showSMC = ref(false)
@@ -428,6 +435,8 @@ let chart = null
 let candleSeries = null
 /** K线形态标记 API（lightweight-charts v5 createSeriesMarkers），随图表重建而 recreate */
 let candlePatternMarkerApi = null
+/** 反转信号标记 API（独立于形态标记，同为 candleSeries 上的 marker primitive） */
+let reversalMarkers = null
 let volSeries = null
 let pollTimer = null
 /** 已合并的后端原始 K 线（按时间升序） */
@@ -440,6 +449,10 @@ let volumeProfilePrimitive = null
 let massZonePrimitive = null
 /** Mass 反转窗口数据缓存（按 mergedRawRowsVersion 失效） */
 const massZoneCache = { version: -1, data: null }
+/** 「SMI 底部/顶部区域」primitive 实例（主图半透明竖带） */
+let smiZonePrimitive = null
+/** SMI 区域数据缓存（按 mergedRawRowsVersion 失效） */
+const smiZoneCache = { version: -1, data: null }
 /** VPVR 用的 OHLCV 缓存（按 mergedRawRowsVersion 失效，避免每帧重排序） */
 const volumeProfileBarsCache = { version: -1, data: null }
 /** POC 数值标签（挂在价格刻度上；横向虚线仍由 primitive 画，这里只取轴上的 tag） */
@@ -1818,6 +1831,37 @@ function syncMassZonePrimitive() {
   }
 }
 
+// ===== SMI 底部/顶部区域（主图叠加 primitive）=====
+
+/** SMI 区域数据 getter：带版本缓存（times + SMI/Signal 序列 + 高低价），阈值/区间/买卖点由 primitive 内部按历史分布自适应 */
+function getSMIZoneData() {
+  if (smiZoneCache.version !== mergedRawRowsVersion.value) {
+    const { times, highs, lows, closes } = extractOHLCV(mergedRawRows)
+    const { smi, signal } = smiValues(highs, lows, closes)
+    smiZoneCache.data = { times, smi, signal, highs, lows }
+    smiZoneCache.version = mergedRawRowsVersion.value
+  }
+  return smiZoneCache.data
+}
+
+function ensureSMIZonePrimitive() {
+  if (smiZonePrimitive || !candleSeries) return
+  smiZonePrimitive = createSmiZonePrimitive(candleSeries, getSMIZoneData)
+}
+
+/** SMI 开启时在主图标注历史底部/顶部区域竖带；关闭时卸载 */
+function syncSMIZonePrimitive() {
+  if (showSMI.value) {
+    ensureSMIZonePrimitive()
+    smiZonePrimitive?.requestRedraw()
+  } else if (smiZonePrimitive) {
+    if (candleSeries) {
+      try { candleSeries.detachPrimitive(smiZonePrimitive) } catch { /* ignore */ }
+    }
+    smiZonePrimitive = null
+  }
+}
+
 // =====================================================================
 // ===== K线 5 原语接线（020）：sync / get / ensure 函数体 =====
 // 数据层（calc.ts / alertSound.ts）与上游逐行一致；此处仅做图表内接线。
@@ -2213,6 +2257,8 @@ function syncIndicators() {
   syncVolumeProfilePrimitive()
   // Mass Index 反转窗口为 primitive（主图竖带），随 Mass 开关同步
   syncMassZonePrimitive()
+  // SMI 底部/顶部区域为 primitive（主图竖带），随 SMI 开关同步
+  syncSMIZonePrimitive()
   // 神奇九转 TD Sequential 数字标记（primitive）
   syncTDSequentialPrimitive()
   // 自动背离（主图连线 primitive）
@@ -2223,6 +2269,7 @@ function syncIndicators() {
   syncTemaTurnPrimitive()
 
   const { times, opens, closes, highs, lows, vols, days } = extractOHLCV(mergedRawRows)
+  syncReversalMarkers({ times, opens, closes, highs, lows, vols })
   if (!times.length) {
     ind.ma5 = removeSeriesSafe(ind.ma5)
     ind.ma10 = removeSeriesSafe(ind.ma10)
@@ -2965,6 +3012,33 @@ function syncIndicators() {
     if (!candlePatternMarkerApi) candlePatternMarkerApi = createSeriesMarkers(candleSeries, markers)
     else candlePatternMarkerApi.setMarkers(markers)
   }
+}
+
+// ===== 反转信号（主图 marker 打点，独立于形态标记 API）=====
+function syncReversalMarkers(bars) {
+  const enabled = {
+    falseBreak: showFalseBreak.value,
+    rsiSwing: showRsiSwing.value,
+    exhaustion: showExhaustion.value,
+    double: showDoubleReversal.value,
+  }
+  if (!Object.values(enabled).some(Boolean)) {
+    if (reversalMarkers) reversalMarkers.detach()
+    reversalMarkers = null
+    return
+  }
+  const names = { falseBreak: '假破', rsiSwing: 'RSI摆', exhaustion: '衰竭', double: '双底顶' }
+  const phases = { warning: '预', confirm: '确', invalid: '失' }
+  const events = reversalSignals(bars, enabled.rsiSwing ? rsiBundle(bars.closes) : [], enabled)
+  const markers = events.map(event => ({
+    time: bars.times[event.index],
+    position: event.direction === 'bull' ? 'belowBar' : 'aboveBar',
+    color: event.phase === 'invalid' ? '#9ca3af' : event.direction === 'bull' ? CLR_RISE : CLR_FALL,
+    shape: event.phase === 'confirm' ? (event.direction === 'bull' ? 'arrowUp' : 'arrowDown') : 'circle',
+    text: `${names[event.type]}${phases[event.phase]}`,
+  }))
+  if (!reversalMarkers) reversalMarkers = createSeriesMarkers(candleSeries, markers)
+  else reversalMarkers.setMarkers(markers)
 }
 
 function formatCrosshairTime(time) {
@@ -4216,6 +4290,14 @@ function disposeChart() {
     try { candleSeries.detachPrimitive(massZonePrimitive) } catch { /* ignore */ }
   }
   massZonePrimitive = null
+  if (smiZonePrimitive && candleSeries) {
+    try { candleSeries.detachPrimitive(smiZonePrimitive) } catch { /* ignore */ }
+  }
+  smiZonePrimitive = null
+  if (reversalMarkers) {
+    try { reversalMarkers.detach() } catch { /* ignore */ }
+  }
+  reversalMarkers = null
   clearPocPriceLine()
   ind.ma5 = ind.ma10 = ind.ma20 = ind.ma60 = ind.ma250 = null
   ind.bollU = ind.bollM = ind.bollL = null
@@ -4689,6 +4771,10 @@ const toggleSMI = makeToggle(showSMI, syncIndicators)
 const toggleSignalRatio = makeToggle(showSignalRatio, syncIndicators)
 const toggleBias = makeToggle(showBias, syncIndicators)
 const toggleCandlePatterns = makeToggle(showCandlePatterns, syncIndicators)
+const toggleFalseBreak = makeToggle(showFalseBreak, syncIndicators)
+const toggleRsiSwing = makeToggle(showRsiSwing, syncIndicators)
+const toggleExhaustion = makeToggle(showExhaustion, syncIndicators)
+const toggleDoubleReversal = makeToggle(showDoubleReversal, syncIndicators)
 const toggleChipProfit = makeToggle(showChipProfit, syncIndicators)
 const toggleMtfScore = makeToggle(showMtfScore, syncIndicators)
 const toggleSMC = makeToggle(showSMC, syncIndicators)
@@ -5292,6 +5378,35 @@ watch(showLongPosition, (newVal) => {
                 >
                   筹码
                 </NButton>
+              </div>
+            </div>
+            <div class="lw-kline-sidebar__section">
+              <NText depth="3" style="font-size: 13px; font-weight: 700; display: block; margin-bottom: 4px; padding: 2px 6px; background: rgba(234,88,12,0.08); border-radius: 4px; border-left: 3px solid #ea580c; color: #c2410c">🔄反转</NText>
+              <div class="lw-kline-sidebar__group">
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showFalseBreak ? 'primary' : 'default'" :secondary="!showFalseBreak" @click="toggleFalseBreak">假突破</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">{{ indicatorTips.falseBreak }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showRsiSwing ? 'primary' : 'default'" :secondary="!showRsiSwing" @click="toggleRsiSwing">RSI摆动</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">{{ indicatorTips.rsiSwing }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showExhaustion ? 'primary' : 'default'" :secondary="!showExhaustion" @click="toggleExhaustion">衰竭量</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">{{ indicatorTips.exhaustion }}</span>
+                </NTooltip>
+                <NTooltip :delay="500" placement="right-start">
+                  <template #trigger>
+                    <NButton size="tiny" :type="showDoubleReversal ? 'primary' : 'default'" :secondary="!showDoubleReversal" @click="toggleDoubleReversal">双底顶</NButton>
+                  </template>
+                  <span style="display: block; white-space: pre-line; text-align: left">{{ indicatorTips.doubleReversal }}</span>
+                </NTooltip>
               </div>
             </div>
           </NFlex>

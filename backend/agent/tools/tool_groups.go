@@ -78,6 +78,10 @@ var toolGroupMap = map[string]ToolGroup{
 
 	"QueryMacro": GroupMarket,
 
+	// 037 上游同步：世界银行宏观指标 / 美财政部汇率（公开数据）
+	"GetWorldBankIndicator":    GroupMarket,
+	"GetTreasuryExchangeRates": GroupMarket,
+
 	"QueryFutures": GroupMarket,
 
 	"QueryStockConnect": GroupMarket,
@@ -120,6 +124,10 @@ var toolGroupMap = map[string]ToolGroup{
 	"QueryInsResearch": GroupNewsResearch,
 
 	"SearchNews": GroupNewsResearch,
+
+	// 037 上游同步：Yahoo 个股新闻 / 彭博市场新闻（公开数据）
+	"SearchYahooStockNews":   GroupNewsResearch,
+	"GetBloombergMarketNews": GroupNewsResearch,
 
 	"SearchInvestor": GroupNewsResearch,
 
@@ -376,6 +384,7 @@ var groupKeywordsList = []groupKeywords{
 		"热点", "题材", "市场热点", "热点发现", "热点板块",
 		"指数行情", "指数点位", "沪深300", "创业板指", "中证500",
 		"宏观", "GDP", "CPI", "PPI", "PMI", "社融", "M2", "LPR",
+		"世界银行", "汇率", "美元", "通胀", "失业率",
 		"期货", "期权", "波动率", "持仓", "行权",
 		"北向资金", "南向资金", "沪深港通", "沪股通", "深股通", "港股通", "AH溢价",
 		"大盘情绪", "市场情绪", "赚钱效应", "涨跌停分布", "指数分时", "两市成交", "板块异动",
@@ -407,6 +416,7 @@ var groupKeywordsList = []groupKeywords{
 	}},
 	{GroupNewsResearch, []string{
 		"新闻", "资讯", "消息", "公告", "研报", "研究报告",
+		"彭博", "Bloomberg",
 		"最新动态", "政策动态", "行业趋势",
 		"政策", "部委", "国务院", "政策利好", "政策利空",
 		"券商", "机构观点", "分析师", "评级",

@@ -2619,6 +2619,21 @@ func Tools(tools []Tool) []Tool {
 		},
 	})
 
+	// 037 上游同步：彭博 Bloomberg Markets RSS 市场新闻（OpenAI 直连工具定义；eino 侧在 agent/tools）
+	tools = append(tools, Tool{
+		Type: "function",
+		Function: ToolFunction{
+			Name:        "GetBloombergMarketNews",
+			Description: "获取彭博 Bloomberg Markets RSS 最新市场新闻，包含标题、摘要、发布时间和原文链接；不支持历史时点回测。",
+			Parameters: &FunctionParameters{
+				Type: "object",
+				Properties: map[string]any{
+					"limit": map[string]any{"type": "integer", "description": "返回条数，1至20，默认10"},
+				},
+			},
+		},
+	})
+
 	tools = append(tools, Tool{
 		Type: "function",
 		Function: ToolFunction{
@@ -4244,6 +4259,7 @@ var dataToolGroupMap = map[string]dataToolGroup{
 	"GetHotStockList":          dataToolGroupNewsResearch,
 	"GetHotEventList":          dataToolGroupNewsResearch,
 	"SearchNews":               dataToolGroupNewsResearch,
+	"GetBloombergMarketNews":   dataToolGroupNewsResearch,
 	"SearchAnnouncement":       dataToolGroupNewsResearch,
 	"FinanceSearch":            dataToolGroupNewsResearch,
 	"GetReutersNews":           dataToolGroupNewsResearch,

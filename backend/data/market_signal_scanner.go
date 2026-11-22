@@ -91,7 +91,7 @@ type MarketSignalHit struct {
 	TimeText    string  `json:"timeText"`    // 信号时间文本（yyyy-MM-dd HH:mm）
 	Price       float64 `json:"price"`       // 信号价（信号 K 线收盘价，与前端 detectRecentBuySell 展示口径一致）
 	SignalPrice float64 `json:"signalPrice"` // 算法价（买=low / 卖=high）
-	Score       float64 `json:"score"`       // 共振路数（0-14）
+	Score       float64 `json:"score"`       // 共振路数（0-15，扩展维度启用时 0-19）
 	Reasons     string  `json:"reasons"`     // 命中信号（顿号分隔）
 	LatestClose float64 `json:"latestClose"` // 最新收盘价
 	LatestPct   float64 `json:"latestPct"`   // 最新一根涨跌幅 %

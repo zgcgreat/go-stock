@@ -112,6 +112,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/stocks/basic", handlers.GetStockBasics)
 			protected.GET("/stocks/realtime", handlers.GetStockRealTime)
 			protected.GET("/stocks/price-info", handlers.GetStockPriceInfo)
+			// 037 上游同步：股票代码→行业/概念映射（信号面板板块/概念过滤数据源）
+			protected.GET("/stocks/board-info", handlers.GetStockBoardInfoListHandler)
 			protected.GET("/stocks/:code", handlers.GetStockByCode)
 			protected.GET("/stocks/:code/kline", handlers.GetStockKLine)
 			protected.GET("/stocks/:code/kline/page", handlers.GetStockKLinePage)
@@ -354,6 +356,9 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/market/change-rank", handlers.GetChangeRank)
 			protected.GET("/market/bk-constituents", handlers.GetBKConstituentStocks)
 			protected.GET("/market/lhb-daily-summary", handlers.GetLhbDailySummary)
+
+			// 037 上游同步：彭博 Markets RSS 市场新闻（公开只读）
+			protected.GET("/news/bloomberg", handlers.GetBloombergMarketNewsHandler)
 
 			// 政策新闻（部委政策模块）。列表/部门为全局共享只读数据；重点部门为全局配置，写需管理员。
 			protected.GET("/news/policy", handlers.GetPolicyNews)

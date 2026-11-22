@@ -181,6 +181,13 @@ func (t *DataToolWrapper) Info(ctx context.Context) (*schema.ToolInfo, error) {
 
 func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
 	logger.SugaredLogger.Infof("Tool %s called with args: %s", t.name, argumentsInJSON)
+	// 037 上游同步：宏观/新闻类工具取当前实时数据，不支持历史时点查询，提示词回测场景直接拒绝。
+	if t.name == "GetWorldBankIndicator" || t.name == "GetTreasuryExchangeRates" ||
+		t.name == "SearchYahooStockNews" || t.name == "GetBloombergMarketNews" {
+		if meta, ok := AgentMetaFromCtx(ctx); ok && meta.IsPromptBacktest {
+			return "", fmt.Errorf("%s 不支持历史时点查询，不能用于提示词回测", t.name)
+		}
+	}
 	// 对股票推荐工具，用实际模型名覆盖并注入系统/用户提示词
 	if t.name == "CreateAiRecommendStocks" || t.name == "BatchCreateAiRecommendStocks" {
 		// 标记本轮已通过工具保存推荐记录：收尾的回复自动保存据此跳过，避免重复入库
@@ -7975,6 +7982,11 @@ func GetAllDataTools() []tool.BaseTool {
 			return data.SentimentToMarkdown(result, words), nil
 		},
 	))
+
+	// 037 上游同步：Yahoo 个股新闻 / 世界银行宏观 / 美财政部汇率 / 彭博市场新闻（均为公开数据工具）
+	tools = append(tools, getYahooFinanceTools()...)
+	tools = append(tools, getPublicMacroTools()...)
+	tools = append(tools, getBloombergNewsTools()...)
 
 	// MarkdownToImage - 将 markdown 渲染为 PNG 图片并保存到本地（提取自飞书机器人图片回复链路）
 	tools = append(tools, newMarkdownToImageTool())

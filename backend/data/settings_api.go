@@ -39,6 +39,8 @@ type Settings struct {
 	UserID           uint   `gorm:"column:user_id;index" json:"userId"`
 	TushareToken     string `json:"tushareToken"`
 	LocalPushEnable  bool   `json:"localPushEnable"`
+	// TdxUnusualNotify 通达信异动监控推送开关（037 上游同步）；默认关闭，由设置页/API 显式开启。
+	TdxUnusualNotify bool   `json:"tdxUnusualNotify" gorm:"column:tdx_unusual_notify"`
 	DingPushEnable   bool   `json:"dingPushEnable"`
 	DingRobot        string `json:"dingRobot"`
 	FeishuPushEnable bool   `json:"feishuPushEnable"`
@@ -357,6 +359,7 @@ func UpdateConfig(s *SettingConfig) string {
 	if count > 0 {
 		result := db.Dao.Model(&Settings{}).Where("id=?", s.ID).Updates(map[string]any{
 			"local_push_enable":             s.LocalPushEnable,
+			"tdx_unusual_notify":            s.TdxUnusualNotify,
 			"ding_push_enable":              s.DingPushEnable,
 			"ding_robot":                    s.DingRobot,
 			"feishu_push_enable":            s.FeishuPushEnable,
@@ -759,6 +762,7 @@ func UpdateConfigByUserID(userID uint, s *SettingConfig) error {
 		// 布尔位），照单全收会把用户自己的密钥清空。这里在进 Updates 前剔除空值的敏感列。
 		updates := map[string]any{
 			"local_push_enable":             s.LocalPushEnable,
+			"tdx_unusual_notify":            s.TdxUnusualNotify,
 			"ding_push_enable":              s.DingPushEnable,
 			"ding_robot":                    s.DingRobot,
 			"feishu_push_enable":            s.FeishuPushEnable,

@@ -4755,3 +4755,19 @@ export function GetConceptFundFlowTopList(arg1) {
     .then(extractApiData)
     .catch(err => wiringFail('GetConceptFundFlowTopList', [], err));
 }
+
+// 037 上游同步：彭博 Markets RSS 市场新闻（Web 端点 /news/bloomberg；桌面走 Wails 导出方法）
+export function GetBloombergMarketNews(limit) {
+  if (isWailsMode()) return window.go.main.App.GetBloombergMarketNews();
+  return apiService.client.get('/news/bloomberg', { params: { limit: limit || 10 }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBloombergMarketNews', [], err));
+}
+
+// 037 上游同步：股票代码→行业/概念映射（Web 端点 /stocks/board-info；桌面走 Wails 导出方法）
+export function GetStockBoardInfoList() {
+  if (isWailsMode()) return window.go.main.App.GetStockBoardInfoList();
+  return apiService.client.get('/stocks/board-info', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetStockBoardInfoList', [], err));
+}
