@@ -102,8 +102,6 @@ import {
   HomeOutline,
   LibraryOutline,
   PersonOutline,
-  DocumentTextOutline,
-  TrendingUpOutline,
   RibbonOutline,
   BookOutline,
   SunnyOutline,
@@ -114,7 +112,6 @@ import {
   PulseOutline,
 } from '@vicons/ionicons5'
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@vicons/antd'
-import { Robot } from '@vicons/fa'
 import { useResponsive } from '../../composables/useResponsive'
 import { useIsWebMode } from '../../composables/useResponsive'
 import Auth from '../../utils/auth'
@@ -284,28 +281,30 @@ const mainTabs = [
   { key: 'market', label: '行情', icon: NewspaperOutline, route: { name: 'market' }, group: '行情交易' },
   { key: 'klineAnalysis', label: 'K线', icon: StatsChartOutline, route: { name: 'klineAnalysis' }, group: '行情交易' },
   { key: 'contracts', label: '合约', icon: GlobeOutline, route: { name: 'contracts' }, contractsOnly: true, group: '行情交易' },
-  { key: 'dailyOperationPlans', label: '计划', icon: CalendarOutline, route: { name: 'dailyOperationPlans' }, group: '计划复盘' },
-  { key: 'fund', label: '基金', icon: SparklesOutline, route: { name: 'fund' }, fundOnly: true, group: '智能工具' },
-  { key: 'agent', label: 'AI', icon: Robot, route: { name: 'agent' }, agentOnly: true, group: '智能工具' },
+  { key: 'dailyOperationPlans', label: '计划', icon: CalendarOutline, route: { name: 'dailyOperationPlans' }, group: '复盘策略' }, // [039b] 「计划复盘」按用户口径更名「复盘策略」
+  { key: 'fund', label: '基金', icon: SparklesOutline, route: { name: 'fund' }, fundOnly: true, group: '行情交易' }, // [039] 对齐桌面端顶级「基金自选」语义
+  // [038] AI 菜单项已下线（用户决策 2026-11-22）：右侧 AI agent 助手抽屉与浮标保留，#/agent 全页仍可 URL 直达。
   // [035] 信号监控是顶层常驻抽屉而非路由页：点击派发全局事件打开，避免浮标被拖走后功能「找不到」
   { key: 'signalMonitor', label: '信号监控', icon: PulseOutline, action: 'openSignalMonitor', group: '智能工具' },
   { key: 'research', label: '研究', icon: FlaskOutline, route: { name: 'research' }, group: '研究分析' },
   { key: 'knowledgeBase', label: '知识库', icon: LibraryOutline, route: { name: 'knowledgeBase' }, group: '研究分析' },
-  { key: 'userProfile', label: '画像', icon: PersonOutline, route: { name: 'userProfile' }, group: '研究分析' },
-  { key: 'policyNews', label: '政策', icon: DocumentTextOutline, route: { name: 'policyNews' }, group: '计划复盘' },
-  { key: 'lhbHotMoney', label: '龙虎', icon: TrendingUpOutline, route: { name: 'lhbHotMoney' }, group: '计划复盘' },
-  { key: 'hotMoneySeats', label: '游资', icon: RibbonOutline, route: { name: 'hotMoneySeats' }, adminOnly: true, group: '计划复盘' },
-  { key: 'dailyReview', label: '复盘', icon: BookOutline, route: { name: 'dailyReview' }, group: '计划复盘' },
-  { key: 'morningStrategy', label: '晨报', icon: SunnyOutline, route: { name: 'morningStrategy' }, group: '计划复盘' },
-  { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' }, group: '研究分析' },
-  { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' }, group: '研究分析' },
+  { key: 'userProfile', label: '画像', icon: PersonOutline, route: { name: 'userProfile' }, group: '智能工具' }, // [039b] 实为 AI 偏好学习注入 Agent，属智能工具非研究分析
+  // [039d] 「政策」「龙虎」两个一级菜单项已下线：二者与「行情」页内 tab 完全重复
+  //   （market.vue 内「政策新闻」tab = <PolicyNewsList/>，与菜单 /policy-news 同一组件；
+  //     「游资动向」tab = <LhbHotMoneyDaily/>，与菜单 /lhb-hot-money 同一组件），
+  //   桌面端一级菜单也只有「市场行情」一项 → 对齐桌面端消除双入口，内容保留在行情页内 tab。
+  { key: 'dailyReview', label: '复盘', icon: BookOutline, route: { name: 'dailyReview' }, group: '复盘策略' },
+  { key: 'morningStrategy', label: '晨报', icon: SunnyOutline, route: { name: 'morningStrategy' }, group: '复盘策略' },
+  { key: 'promptBacktest', label: '回测', icon: TimerOutline, route: { name: 'promptBacktest' }, group: '复盘策略' }, // [039b] 提示词回测=策略验证，用户明确归复盘策略
+  { key: 'backtestStats', label: '回测统计', icon: AnalyticsOutline, route: { name: 'backtestStats' }, group: '复盘策略' }, // [039b] AI 推荐回测统计，与回测同族
   { key: 'settings', label: '设置', icon: SettingsOutline, route: { name: 'settings' }, group: '系统' },
   { key: 'about', label: '关于', icon: InformationCircleOutline, route: { name: 'about' }, group: '系统' },
   { key: 'admin', label: '用户管理', icon: PeopleOutline, route: { name: 'userManagement' }, adminOnly: true, group: '系统' },
+  { key: 'hotMoneySeats', label: '游资', icon: RibbonOutline, route: { name: 'hotMoneySeats' }, adminOnly: true, group: '系统' }, // [039c] 实为游资席位「名录维护」配置页(上游为设置页抽屉)，非行情 → 与用户管理同归系统
 ]
 
 // 分组顺序
-const GROUP_ORDER = ['行情交易', '计划复盘', '研究分析', '智能工具', '系统']
+const GROUP_ORDER = ['行情交易', '复盘策略', '研究分析', '智能工具', '系统'] // [039b] 「计划复盘」更名「复盘策略」
 
 // 可见性过滤（与桌面端一致）
 function isTabVisible(tab) {

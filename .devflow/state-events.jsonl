@@ -122,3 +122,11 @@
 {"ts":"2026-11-13T12:53:23.303Z","event":"PHASE_ADVANCED","from":7,"to":8,"forced":false}
 {"ts":"2026-11-13T12:53:23.443Z","event":"OUTPUT_RECORDED","phase":8,"artifact":"08-archive.md","path":"E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\08-archive.md"}
 {"ts":"2026-11-13T12:53:23.445Z","event":"GATE_PASSED","gate":"G8","type":"auto"}
+{"ts":"2026-11-22T12:45:16.882Z","event":"MODE_SET","from":"strict","to":"lean","startPhase":2}
+{"ts":"2026-11-22T12:51:23.756Z","event":"MODE_SET","from":"lean","to":"fast","startPhase":4}
+{"ts":"2026-11-22T12:54:23.994Z","event":"PHASE_ADVANCED","from":4,"to":5,"forced":false}
+{"ts":"2026-11-22T12:54:40.124Z","event":"OUTPUT_RECORDED","phase":5,"artifact":"05-test-report.md","path":"E:\\LLM\\go-stock\\.devflow\\038-agent-assistant-menu-2026-11-22\\05-test-report.md"}
+{"ts":"2026-11-22T12:54:40.125Z","event":"GATE_PASSED","gate":"G6","type":"auto"}
+{"ts":"2026-11-22T12:55:02.000Z","event":"PHASE_ADVANCED","from":5,"to":6,"forced":false}
+{"ts":"2026-11-22T12:55:02.187Z","event":"PHASE_ADVANCED","from":6,"to":6,"forced":false}
+{"ts":"2026-11-22T14:14:01.888Z","event":"MODE_SET","from":"fast","to":"strict","startPhase":0}

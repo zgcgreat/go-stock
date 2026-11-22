@@ -1,5 +1,5 @@
 {
-  "currentPhase": 8,
+  "currentPhase": 0,
   "gates": {
     "G0": {
       "passed": true,
@@ -43,7 +43,7 @@
     },
     "G6": {
       "passed": true,
-      "at": "2026-11-13T12:53:22.422Z",
+      "at": "2026-11-22T12:54:40.125Z",
       "type": "auto"
     },
     "G7": {
@@ -88,8 +88,8 @@
       "at": "2026-11-13T12:53:22.154Z"
     },
     "05-test-report.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\05-test-report.md",
-      "at": "2026-11-13T12:53:22.419Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\038-agent-assistant-menu-2026-11-22\\05-test-report.md",
+      "at": "2026-11-22T12:54:40.122Z"
     },
     "06-review.md": {
       "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\06-review.md",
@@ -153,5 +153,5 @@
   "aiContextDoc": ".workbuddy/memory/MEMORY.md",
   "lastIntelScan": null,
   "createdAt": "2026-11-05T03:34:16.349Z",
-  "updatedAt": "2026-11-13T12:53:23.446Z"
+  "updatedAt": "2026-11-22T14:14:01.893Z"
 }
