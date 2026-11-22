@@ -578,6 +578,73 @@ func (receiver StockDataApi) UnFollow(stockCode string, userID uint) string {
 	return "取消关注成功"
 }
 
+// stockCodeVariants 生成股票代码的常见等价写法（如 sh600519 / 600519.SH / 600519），
+// 用于跨表（followed_stock / ai_recommend_stocks / daily_operation_plan）联动匹配。
+// 来自上游 e0cacce，040 批次移植。
+func stockCodeVariants(code string) []string {
+	c := strings.TrimSpace(code)
+	if c == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			seen[s] = struct{}{}
+		}
+	}
+	add(c)
+	norm := normalizeStockCode(c)
+	add(norm)
+	add(strings.ToLower(norm))
+	add(strings.ToUpper(norm))
+
+	lower := strings.ToLower(norm)
+	for _, prefix := range []string{"sh", "sz", "bj", "hk"} {
+		if strings.HasPrefix(lower, prefix) && len(lower) > len(prefix) {
+			num := lower[len(prefix):]
+			add(num)
+			add(num + "." + strings.ToUpper(prefix))
+			add(num + "." + prefix)
+		}
+	}
+	if strings.HasPrefix(lower, "us") && len(lower) > 2 {
+		sym := norm[2:]
+		add(sym)
+		add(strings.ToUpper(sym))
+		add(strings.ToUpper(sym) + ".US")
+		add("gb_" + strings.ToLower(sym))
+	}
+	if idx := strings.Index(lower, "."); idx > 0 && idx < len(lower)-1 {
+		num := c[:idx]
+		mkt := strings.ToLower(c[idx+1:])
+		add(mkt + num)
+		add(num)
+	}
+
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	return out
+}
+
+// DisableUnfollowedStockAlerts 取消关注时联动关闭该股票在 AI 推荐与每日操作计划中的价格预警。
+// 来自上游 e0cacce（040 批次移植），关键差异：上游无 userID，会跨用户误关；本函数强制走
+// ApplyUserFilter —— userID>0 时只关当前用户的预警，userID==0（桌面）时按上游原语义不过滤。
+func DisableUnfollowedStockAlerts(stockCode string, userID uint) {
+	variants := stockCodeVariants(stockCode)
+	if len(variants) == 0 {
+		return
+	}
+	qAI := ApplyUserFilter(db.Dao.Model(&models.AiRecommendStocks{}).
+		Where("stock_code IN ? AND enable_alert = ?", variants, true), userID)
+	qAI.Update("enable_alert", false)
+	qPlan := ApplyUserFilter(db.Dao.Model(&models.DailyOperationPlan{}).
+		Where("stock_code IN ? AND enable_alert = ?", variants, true), userID)
+	qPlan.Update("enable_alert", false)
+}
+
 // SetCostPriceAndVolume 设置持仓成本价与数量。
 // 014 批次 T05：更新条件按用户隔离，避免跨用户覆盖他人持仓成本。
 func (receiver StockDataApi) SetCostPriceAndVolume(price float64, volume int64, stockCode string, userID uint) string {

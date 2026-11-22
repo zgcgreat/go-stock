@@ -640,13 +640,13 @@ function saveConfig() {
     okxAutoPoolLive:formValue.value.okxAutoPoolLive,
     okxSignalTradeAmountMode:formValue.value.okxSignalTradeAmountMode || "fixed",
     okxSignalTradeAmountRatio:formValue.value.okxSignalTradeAmountRatio || "0.25",
-    okxRiskMaxPositions:formValue.value.okxRiskMaxPositions || "3",
-    okxRiskMaxMarginRatio:formValue.value.okxRiskMaxMarginRatio || "30",
-    okxRiskReservedSlots:formValue.value.okxRiskReservedSlots || "2",
-    okxRiskHighScore:formValue.value.okxRiskHighScore || "6",
-    okxRiskSwapGap:formValue.value.okxRiskSwapGap || "3",
-    okxRiskSwapLossPct:formValue.value.okxRiskSwapLossPct || "5",
-    okxRiskSwapMaxPerDay:formValue.value.okxRiskSwapMaxPerDay || "2",
+    okxRiskMaxPositions:formValue.value.okxRiskMaxPositions ?? "",
+    okxRiskMaxMarginRatio:formValue.value.okxRiskMaxMarginRatio ?? "",
+    okxRiskReservedSlots:formValue.value.okxRiskReservedSlots ?? "",
+    okxRiskHighScore:formValue.value.okxRiskHighScore ?? "",
+    okxRiskSwapGap:formValue.value.okxRiskSwapGap ?? "",
+    okxRiskSwapLossPct:formValue.value.okxRiskSwapLossPct ?? "",
+    okxRiskSwapMaxPerDay:formValue.value.okxRiskSwapMaxPerDay ?? "",
     okxSignalTradeInstType:formValue.value.okxSignalTradeInstType,
     okxSignalTradeLever:formValue.value.okxSignalTradeLever || "",
     okxSignalTradeKlts:formValue.value.okxSignalTradeKlts,
@@ -912,7 +912,7 @@ function deletePrompt(ID) {
 
 <template>
   <n-flex justify="left" style="text-align: left; --wails-draggable:no-drag">
-    <n-form ref="formRef" :label-placement="'left'" :label-align="'left'">
+    <n-form ref="formRef" :model="formValue" :label-placement="'left'" :label-align="'left'">
       <n-space vertical size="large">
         <n-card :title="() => h(NTag, { type: 'primary', bordered: false }, () => '基础设置')" size="small">
           <n-grid :cols="24" :x-gap="24" style="text-align: left">
@@ -1164,11 +1164,11 @@ function deletePrompt(ID) {
 
             <n-form-item-gi :span="6" v-if="formValue.openAI.enable" label="Crawler Timeout(秒)"
                             title="资讯采集超时时间(秒)" path="openAI.crawlTimeOut">
-              <n-input-number min="30" step="1" v-model:value="formValue.openAI.crawlTimeOut"/>
+              <n-input-number :min="30" :step="1" v-model:value="formValue.openAI.crawlTimeOut"/>
             </n-form-item-gi>
             <n-form-item-gi :span="4" v-if="formValue.openAI.enable" title="天数越多消耗tokens越多"
                             label="日K线数据(天)" path="openAI.kDays">
-              <n-input-number min="30" step="1" max="60" v-model:value="formValue.openAI.kDays"/>
+              <n-input-number :min="30" :step="1" :max="60" v-model:value="formValue.openAI.kDays"/>
             </n-form-item-gi>
             <n-form-item-gi :span="2" label="爬虫http代理" path="httpProxyEnabled">
               <n-switch v-model:value="formValue.httpProxyEnabled"/>
@@ -1543,7 +1543,7 @@ function deletePrompt(ID) {
                         <n-input-number placeholder="maxTokens" v-model:value="aiConfig.maxTokens"/>
                       </n-form-item-gi>
                       <n-form-item-gi :span="5" label="Timeout(秒)" :path="`openAI.aiConfigs[${index}].timeOut`">
-                        <n-input-number min="60" step="1" placeholder="超时(秒)" v-model:value="aiConfig.timeOut"/>
+                        <n-input-number :min="60" :step="1" placeholder="超时(秒)" v-model:value="aiConfig.timeOut"/>
                       </n-form-item-gi>
                       <n-form-item-gi :span="12" label="深度思考">
                         <n-switch v-model:value="aiConfig.thinking"/>

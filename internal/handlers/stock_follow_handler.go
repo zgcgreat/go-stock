@@ -112,6 +112,10 @@ func UnfollowStock(c *gin.Context) {
 		return
 	}
 
+	// 040 批次（上游 e0cacce）：联动关闭该股票在 AI 推荐/操作计划中的预警。
+	// 关键：传 userID，只关当前用户的预警，避免 A 取关误关 B 的预警（上游无此参数）。
+	data.DisableUnfollowedStockAlerts(stockCode, userID)
+
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
 		"message": "取消关注成功",

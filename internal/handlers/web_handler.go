@@ -462,7 +462,8 @@ func CheckSponsorCode(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "赞助码不能为空,请输入正确的赞助码!"})
 		return
 	}
-	if _, err := data.SafeDecryptSponsorCode(sponsorCode, data.SponsorDecryptKeyHex); err != nil {
+	// 040 批次（上游 4873ca3）：统一入口兼容 v1 AES 与 v2 Ed25519 签名赞助码。
+	if _, err := data.DecodeSponsorCode(sponsorCode, data.SponsorDecryptKeyHex); err != nil {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "赞助码错误，请输入正确的赞助码!"})
 		return
 	}
