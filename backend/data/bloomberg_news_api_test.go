@@ -32,16 +32,20 @@ func TestBloombergMarketNews(t *testing.T) {
 }
 
 func TestBloombergMarketNewsErrors(t *testing.T) {
+	// 039 P2 修复：单条脏数据（坏链接/坏时间戳/空标题）跳过该条并继续，不再整批丢弃；
+	// XML 级失败（坏 XML/缺 channel）与 HTTP 级失败仍整批返回 error。
 	for _, tt := range []struct {
-		name string
-		body string
-		code int
+		name        string
+		body        string
+		code        int
+		wantErr     bool
+		wantSkipped bool // true = 单条脏数据：返回空列表且无 error
 	}{
-		{"http", "unavailable", http.StatusTooManyRequests},
-		{"invalid XML", "bad", http.StatusOK},
-		{"missing channel", `<rss/>`, http.StatusOK},
-		{"invalid date", `<rss><channel><item><title>X</title><link>https://bloomberg.com/x</link><pubDate>bad</pubDate></item></channel></rss>`, http.StatusOK},
-		{"unsafe link", `<rss><channel><item><title>X</title><link>https://bloomberg.com.evil.test/x</link><pubDate>Mon, 16 Nov 2026 00:40:46 GMT</pubDate></item></channel></rss>`, http.StatusOK},
+		{"http", "unavailable", http.StatusTooManyRequests, true, false},
+		{"invalid XML", "bad", http.StatusOK, true, false},
+		{"missing channel", `<rss/>`, http.StatusOK, true, false},
+		{"invalid date", `<rss><channel><item><title>X</title><link>https://bloomberg.com/x</link><pubDate>bad</pubDate></item></channel></rss>`, http.StatusOK, false, true},
+		{"unsafe link", `<rss><channel><item><title>X</title><link>https://bloomberg.com.evil.test/x</link><pubDate>Mon, 16 Nov 2026 00:40:46 GMT</pubDate></item></channel></rss>`, http.StatusOK, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -50,14 +54,53 @@ func TestBloombergMarketNewsErrors(t *testing.T) {
 			}))
 			defer server.Close()
 			api := &BloombergNewsAPI{client: resty.New(), feedURL: server.URL}
-			_, err := api.GetMarketNews()
-			if err == nil {
-				t.Fatal("expected error")
+			items, err := api.GetMarketNews()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				if tt.name == "http" && !strings.Contains(err.Error(), "429") {
+					t.Fatalf("missing HTTP status: %v", err)
+				}
+				return
 			}
-			if tt.name == "http" && !strings.Contains(err.Error(), "429") {
-				t.Fatalf("missing HTTP status: %v", err)
+			// 跳单场景：无 error、列表为空（该 RSS 只含脏条目）
+			if err != nil {
+				t.Fatalf("dirty entry should be skipped, got error: %v", err)
+			}
+			if tt.wantSkipped && len(items) != 0 {
+				t.Fatalf("expected empty items, got %d", len(items))
 			}
 		})
+	}
+}
+
+// TestBloombergMarketNewsSkipsDirtyEntries 039 P2 修复核心断言：混合好/坏条目时
+// 好条目保留、脏条目跳过（旧行为是整批丢弃返回 error）。
+func TestBloombergMarketNewsSkipsDirtyEntries(t *testing.T) {
+	good := func(title, minute string) string {
+		return `<item><title>` + title + `</title><link>https://bloomberg.com/` + strings.ToLower(title) + `</link><pubDate>Mon, 16 Nov 2026 00:` + minute + `:00 GMT</pubDate></item>`
+	}
+	body := `<rss><channel>` +
+		good("A", "40") +
+		`<item><title>BAD</title><link>https://bloomberg.com.evil.test/x</link><pubDate>Mon, 16 Nov 2026 00:41:00 GMT</pubDate></item>` +
+		good("C", "42") +
+		`<item><title></title><link>https://bloomberg.com/empty</link><pubDate>Mon, 16 Nov 2026 00:43:00 GMT</pubDate></item>` +
+		`</channel></rss>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	api := &BloombergNewsAPI{client: resty.New(), feedURL: server.URL}
+	items, err := api.GetMarketNews()
+	if err != nil {
+		t.Fatalf("dirty entries must be skipped, got error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 good items kept, got %d: %+v", len(items), items)
+	}
+	if items[0].Title != "C" || items[1].Title != "A" {
+		t.Fatalf("expected sorted [C A], got [%s %s]", items[0].Title, items[1].Title)
 	}
 }
 

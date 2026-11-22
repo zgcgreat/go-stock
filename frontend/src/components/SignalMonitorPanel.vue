@@ -12,7 +12,7 @@ import {
   NButton, NCard, NCheckbox, NCheckboxGroup, NDatePicker, NEmpty, NFlex, NIcon, NInput, NModal,
   NPopconfirm, NRadio, NRadioGroup, NScrollbar, NSelect, NSwitch, NTabPane, NTabs, NTag, NText, NTooltip, useMessage,
 } from 'naive-ui'
-import { CloseOutline, PulseOutline, StatsChartOutline } from '@vicons/ionicons5'
+import { ChevronDownOutline, CloseOutline, PulseOutline, StatsChartOutline } from '@vicons/ionicons5'
 import { GetStockList, GetConfig, GetVersionInfo, GetBinanceFuturesSymbols, GetBitgetFuturesSymbols, GetOKXTradingOverview, GetOkxInstruments, GetSignalTradePage, ClearSignalTradeRecords } from '../../wailsjs/go/main/App'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import MarketSignalScanPanel from './MarketSignalScanPanel.vue'
@@ -156,6 +156,11 @@ function tradeTimeText(ms) {
 
 const kltOptions = SIGNAL_INTERVAL_OPTIONS.map((it) => ({ label: it.label, value: it.klt }))
 const scoreOptions = BUY_SELL_SCORE_OPTIONS.map((o) => ({ label: o.label, value: o.value }))
+
+/** 三个区块的折叠状态：true=收起只留标题行（点击标题行切换，应用会话内记忆） */
+const collapseStats = ref(false)
+const collapseSignals = ref(false)
+const collapseTrades = ref(false)
 
 /**
  * 037 上游同步：买卖点路由下拉（按 5 组分组展示，值为 routeId）：
@@ -923,7 +928,14 @@ onBeforeUnmount(() => {
 
           <div class="section">
             <NFlex justify="space-between" align="center">
-              <NFlex :size="6" align="center">
+              <NFlex
+                :size="6"
+                align="center"
+                class="section-toggle"
+                :class="{ collapsed: collapseStats }"
+                @click="collapseStats = !collapseStats"
+              >
+                <NIcon :component="ChevronDownOutline" :size="14" />
                 <NText strong>信号收益统计</NText>
                 <NTooltip trigger="hover" :z-index="10002" style="max-width: 320px">
                   <template #trigger>
@@ -939,6 +951,7 @@ onBeforeUnmount(() => {
               <NText depth="3" style="font-size: 12px;">K线时间 {{ statsRangeText }}</NText>
             </NFlex>
 
+            <div v-show="!collapseStats">
             <NFlex :size="6" align="center" style="margin-top: 6px;">
               <NButton
                 v-for="p in SIGNAL_STATS_PRESETS"
@@ -1012,11 +1025,21 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <NText v-else depth="3" style="font-size: 12px;">该区间内暂无买卖点配对成交</NText>
+            </div>
           </div>
 
           <div class="section">
             <NFlex justify="space-between" align="center">
-              <NText strong>信号流水</NText>
+              <NFlex
+                :size="6"
+                align="center"
+                class="section-toggle"
+                :class="{ collapsed: collapseSignals }"
+                @click="collapseSignals = !collapseSignals"
+              >
+                <NIcon :component="ChevronDownOutline" :size="14" />
+                <NText strong>信号流水</NText>
+              </NFlex>
               <NFlex :size="6" align="center">
                 <NText depth="3" style="font-size: 12px;">共 {{ mon.state.total }} 条</NText>
                 <NPopconfirm v-if="mon.state.total" :z-index="10002" @positive-click="mon.clearSignals">
@@ -1028,6 +1051,7 @@ onBeforeUnmount(() => {
               </NFlex>
             </NFlex>
 
+            <div v-show="!collapseSignals">
             <!-- 查询条件：关键词匹配代码/名称，时间区间按命中时刻筛，方向筛买卖点，三者同排 -->
             <div class="filter-row">
               <NFlex :size="6" align="center" :wrap="false">
@@ -1105,11 +1129,19 @@ onBeforeUnmount(() => {
                 <span v-else>上滑加载更多（{{ mon.state.signals.length }}/{{ mon.state.total }}）</span>
               </div>
             </div>
+            </div>
           </div>
 
           <div v-if="isOkxTab" class="section">
             <NFlex justify="space-between" align="center">
-              <NFlex :size="6" align="center">
+              <NFlex
+                :size="6"
+                align="center"
+                class="section-toggle"
+                :class="{ collapsed: collapseTrades }"
+                @click="collapseTrades = !collapseTrades"
+              >
+                <NIcon :component="ChevronDownOutline" :size="14" />
                 <NText strong>OKX 自动交易</NText>
                 <NTag size="tiny" :bordered="false" :type="tradeSimOn ? 'info' : 'default'">
                   模拟盘 · {{ tradeSimOn ? '启用' : '暂停' }}
@@ -1129,6 +1161,7 @@ onBeforeUnmount(() => {
                 </NPopconfirm>
               </NFlex>
             </NFlex>
+            <div v-show="!collapseTrades">
             <NText depth="3" style="font-size: 12px; display: block; margin-top: 2px;">
               信号只在来源池对应的环境下单：模拟盘池 → 模拟盘、实盘池 → 实盘（各受设置页对应开关约束，可同时启用或各自暂停）；
               同一合约放进两池时，同一信号两个环境各下一笔、流水分别标注环境。
@@ -1181,6 +1214,7 @@ onBeforeUnmount(() => {
                 <span v-else-if="tradeList.length >= tradeTotal">已到底 · 共 {{ tradeTotal }} 条</span>
                 <span v-else>上滑加载更多（{{ tradeList.length }}/{{ tradeTotal }}）</span>
               </div>
+            </div>
             </div>
           </div>
           </template>
@@ -1502,6 +1536,19 @@ onBeforeUnmount(() => {
 }
 .filter-row {
   margin-top: 8px;
+}
+
+/* 可折叠区块标题行：点击切换收起/展开；箭头收起时旋转指向右侧 */
+.section-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+.section-toggle .n-icon {
+  transition: transform 0.2s;
+  opacity: 0.6;
+}
+.section-toggle.collapsed .n-icon {
+  transform: rotate(-90deg);
 }
 
 .pager {

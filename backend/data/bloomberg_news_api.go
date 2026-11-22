@@ -12,6 +12,8 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
+
+	"go-stock/backend/logger"
 )
 
 const bloombergMarketsRSS = "https://www.bloomberg.com/feeds/markets/news.rss"
@@ -65,19 +67,24 @@ func (a *BloombergNewsAPI) GetMarketNews() ([]BloombergNewsItem, error) {
 	items := make([]BloombergNewsItem, 0, len(feed.Channel.Items))
 	seen := make(map[string]bool)
 	for _, entry := range feed.Channel.Items {
+		// 039 P2 修复：单条脏数据跳过并告警，不再整批丢弃——RSS 源偶发脏条目
+		// （无效链接/坏时间戳/空标题）不应让整个面板空转。
 		link, err := url.Parse(strings.TrimSpace(entry.Link))
 		if err != nil || link.Scheme != "https" ||
 			(link.Hostname() != "bloomberg.com" && !strings.HasSuffix(link.Hostname(), ".bloomberg.com")) ||
 			link.User != nil {
-			return nil, fmt.Errorf("彭博 RSS 包含无效原文链接")
+			logger.SugaredLogger.Warnf("彭博 RSS 跳过无效原文链接条目: %s", strings.TrimSpace(entry.Link))
+			continue
 		}
 		date, err := mail.ParseDate(strings.TrimSpace(entry.PubDate))
 		if err != nil {
-			return nil, fmt.Errorf("彭博 RSS 发布时间无效: %w", err)
+			logger.SugaredLogger.Warnf("彭博 RSS 跳过发布时间无效条目: %s err=%v", strings.TrimSpace(entry.PubDate), err)
+			continue
 		}
 		title := strings.TrimSpace(entry.Title)
 		if title == "" {
-			return nil, fmt.Errorf("彭博 RSS 包含空标题")
+			logger.SugaredLogger.Warnf("彭博 RSS 跳过空标题条目: %s", link.String())
+			continue
 		}
 		doc, err := goquery.NewDocumentFromReader(strings.NewReader(entry.Description))
 		if err != nil {

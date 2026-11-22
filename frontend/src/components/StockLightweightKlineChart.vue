@@ -74,6 +74,8 @@ const emit = defineEmits([
   'update:longStopLossPrice',
   'update:longTakeProfitPrice',
   'update:costPrice',
+  /** 快捷指数切换：payload 为 { code, name }，取消切换时为 null；供宿主页面同步标题 */
+  'quick-index-change',
 ])
 const chartContainerRef = ref(null)
 /** 十字线当前 K 对应的原始行（东财字段） */
@@ -262,14 +264,14 @@ const isGlobalIndexCode = computed(() => {
   return !/[0-9]/.test(suffix)
 })
 // 币安 USDT-M 永续合约识别：bn: 前缀（如 bn:BTCUSDT，后端统一小写 bn:btcusdt）；
-// 属加密合约独立行情体系，无 A 股复权/涨跌停概念
-const isBinanceCode = computed(() => String(props.code || '').toUpperCase().startsWith('BN:'))
+// 属加密合约独立行情体系，无 A 股复权/涨跌停概念（取生效代码：快捷指数切换后不残留加密分支）
+const isBinanceCode = computed(() => String(effectiveCode() || '').toUpperCase().startsWith('BN:'))
 // Bitget 美股永续合约识别：bt: 前缀（如 bt:AAPLUSDT，后端统一小写 bt:aaplusdt）；
 // 同属合约独立行情体系，无 A 股复权/涨跌停概念
-const isBitgetCode = computed(() => String(props.code || '').toUpperCase().startsWith('BT:'))
+const isBitgetCode = computed(() => String(effectiveCode() || '').toUpperCase().startsWith('BT:'))
 // OKX 合约/现货识别：ok: 前缀（如 ok:BTC-USDT-SWAP，后端 ResolveOKXInstId 归一）；
 // 同属加密独立行情体系，无 A 股复权/涨跌停概念（上游 2872d65）
-const isOKXCode = computed(() => String(props.code || '').toUpperCase().startsWith('OK:'))
+const isOKXCode = computed(() => String(effectiveCode() || '').toUpperCase().startsWith('OK:'))
 // 复权类型：qfq=前复权（默认）、hfq=后复权、none=不复权；仅日K及更长周期有效；场内 ETF/港股/中证指数/海外指数/币安合约/美股永续/OKX 默认 none
 const activeAdjust = ref((isEtfCode.value || isHkCode.value || isCsiIndexCode.value || isGlobalIndexCode.value || isBinanceCode.value || isBitgetCode.value || isOKXCode.value) ? 'none' : DEFAULT_ADJUST)
 // 实际传给后端的复权标识：分时周期传空串（走各数据源默认行为），日K类周期传 activeAdjust；币安合约/美股永续/OKX 恒为 none
@@ -4227,9 +4229,40 @@ function clearPoll() {
   }
 }
 
-/** 对齐上游「加载更早历史」分页/竞态守卫口径；Web 分叉无快捷指数与自选 fallback，恒取 props，故不引入上游那组 TDZ 敏感的 refs */
-function effectiveCode() { return props.code }
-function effectiveName() { return props.stockName }
+// ===== 快捷指数切换：一键切到常用大盘指数，再点一次回到原标的（039 欠账收口） =====
+// refs 全部在运行时函数体内经 effectiveCode()/effectiveName() 间接消费，无顶层立即调用，无 TDZ 风险。
+const QUICK_INDEXES = [
+  { key: 'sh000001', code: '000001.SH', label: '上证指数' },
+  { key: 'sz399006', code: '399006.SZ', label: '创业板指' },
+  { key: 'sh000680', code: '000680.SH', label: '科创综指' },
+  { key: 'sh000688', code: '000688.SH', label: '科创50' },
+  { key: 'bj899050', code: '899050.BJ', label: '北证50' },
+]
+const quickIndexKey = ref('')
+const quickIndexCode = ref('')
+const quickIndexName = ref('')
+/** 切换/取消快捷指数：保持当前周期不变，重载数据并重启轮询 */
+async function onQuickIndexSelect(item) {
+  if (quickIndexKey.value === item.key) {
+    quickIndexKey.value = ''
+    quickIndexCode.value = ''
+    quickIndexName.value = ''
+    emit('quick-index-change', null)
+  } else {
+    quickIndexKey.value = item.key
+    quickIndexCode.value = item.code
+    quickIndexName.value = item.label
+    emit('quick-index-change', { code: quickIndexCode.value, name: quickIndexName.value })
+  }
+  hoverRawRow.value = null
+  clearAllMeasure()
+  await loadData()
+  setupPoll()
+  refreshFollowStatus()
+}
+/** 业务层代码：优先快捷指数覆盖，其次 props；用于轮询/请求参数/报警 ctx 等一切"当前股票代码"场景 */
+function effectiveCode() { return quickIndexCode.value || props.code }
+function effectiveName() { return quickIndexName.value || props.stockName }
 
 function setupPoll() {
   clearPoll()
@@ -4600,7 +4633,7 @@ function ensureChart() {
 }
 
 async function loadData() {
-  if (!props.code) {
+  if (!effectiveCode()) {
     errorText.value = '未设置股票代码'
     mergedRawRows = []
     mergedRawRowsVersion.value++
@@ -4624,8 +4657,8 @@ async function loadData() {
   try {
     const meta = INTERVALS.find((x) => x.klt === activeKlt.value) || INTERVALS[0]
     const result = await GetStockKLineWithFallback(
-      props.code,
-      props.stockName || '',
+      effectiveCode(),
+      quickIndexName.value || props.stockName || '',
       meta.klt,
       meta.limit,
       adjustFlagForRequest.value,
@@ -4933,6 +4966,10 @@ watch(
   () => props.code,
   () => {
     hoverRawRow.value = null
+    // 宿主切换标的时清除快捷指数覆盖（对齐上游 6083 语义），避免新标的数据被旧指数覆盖
+    quickIndexKey.value = ''
+    quickIndexCode.value = ''
+    quickIndexName.value = ''
     loadData()
     setupPoll()
     refreshFollowStatus()
@@ -5445,6 +5482,19 @@ watch(showLongPosition, (newVal) => {
             </NButton>
           </NDropdown>
           <NButton v-if="isFollowed" size="tiny" secondary @click="handleUnfollow" :loading="followLoading">取消关注</NButton>
+          <span style="width: 12px" />
+          <NText depth="3" style="font-size: 12px; margin-right: 2px">指数</NText>
+          <NButton
+            v-for="qi in QUICK_INDEXES"
+            :key="qi.key"
+            size="tiny"
+            :type="quickIndexKey === qi.key ? 'primary' : 'default'"
+            :secondary="quickIndexKey !== qi.key"
+            :title="quickIndexKey === qi.key ? '点击返回当前标的' : ('切换查看 ' + qi.label)"
+            @click="onQuickIndexSelect(qi)"
+          >
+            {{ qi.label }}
+          </NButton>
           <NDropdown :options="drawingToolsOptions" @select="toggleDrawingTool">
             <NButton size="tiny" :type="activeDrawingTool ? 'primary' : 'default'" :secondary="!activeDrawingTool">绘图</NButton>
           </NDropdown>

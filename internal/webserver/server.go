@@ -715,6 +715,9 @@ func (ws *WebServer) Start() error {
 	// 014 批次 F21（EDGE-09）：启动吊销令牌黑名单的周期清扫协程，
 	// 防止「吊销后再未被访问」的条目永久驻留内存（反复登出可致黑名单无界增长）。
 	middleware.StartRevokedTokenJanitor()
+	// 039 欠账收口：通达信异动推送调度器（30s ticker，按开启开关的用户定点 SSE 广播）；
+	// 进程级幂等单例，db.Dao 已在 main 中初始化完毕后才会走到这里。
+	handlers.StartTdxUnusualMonitor()
 	return ws.router.Run(":" + ws.port)
 }
 

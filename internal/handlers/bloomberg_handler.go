@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"go-stock/backend/data"
+	"go-stock/backend/logger"
 )
 
 // 037 上游同步：彭博 Bloomberg Markets RSS 市场新闻。
@@ -24,7 +25,9 @@ func GetBloombergMarketNewsHandler(c *gin.Context) {
 	}
 	items, err := data.NewBloombergNewsAPI().GetMarketNews()
 	if err != nil {
-		// 与桌面端一致：出站失败降级空列表，不把瞬时网络错误渲染成面板报错
+		// 与桌面端一致：出站失败降级空列表，不把瞬时网络错误渲染成面板报错；
+		// 039 P2 修复：降级不再静默——记录错误日志便于诊断网络/源故障。
+		logger.SugaredLogger.Warnf("获取彭博市场新闻失败，降级返回空列表: %v", err)
 		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []data.BloombergNewsItem{}})
 		return
 	}

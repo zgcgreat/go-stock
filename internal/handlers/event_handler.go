@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"go-stock/backend/data"
+	"go-stock/internal/middleware"
 )
 
 // SSE 事件总线（004 批3）：桌面模式「Go cron 60s → Wails 事件」节拍的 Web 等价物。
@@ -25,6 +26,11 @@ import (
 var (
 	eventBusMu      sync.Mutex
 	eventBusClients = make(map[chan string]struct{})
+
+	// eventBusClientUsers 记录每个 SSE 连接所属用户（EventsStreamHandler 注册时写入，
+	// 断开时删除）。供 BroadcastEventToUser 把「用户私有偏好触发的推送」（如通达信异动通知，
+	// 039 欠账收口）定点下发给开启开关的用户；公共广播（tick/新闻增量）仍走全体 BroadcastEvent。
+	eventBusClientUsers = make(map[chan string]uint)
 
 	// signalTickMu 保护信号节拍循环的热更新（007：扫描间隔 30~600s 可配置）
 	signalTickMu   sync.Mutex
@@ -44,12 +50,15 @@ func EventsStreamHandler(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 
 	ch := make(chan string, 8)
+	uid, _ := middleware.GetUserIDFromContext(c)
 	eventBusMu.Lock()
 	eventBusClients[ch] = struct{}{}
+	eventBusClientUsers[ch] = uid
 	eventBusMu.Unlock()
 	defer func() {
 		eventBusMu.Lock()
 		delete(eventBusClients, ch)
+		delete(eventBusClientUsers, ch)
 		eventBusMu.Unlock()
 	}()
 	startSignalTickLoop()
@@ -114,6 +123,23 @@ func BroadcastEvent(msg string) {
 	eventBusMu.Lock()
 	defer eventBusMu.Unlock()
 	for ch := range eventBusClients {
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
+}
+
+// BroadcastEventToUser 向指定用户的全部在线 SSE 连接定点广播（039 欠账收口）。
+// 语义：该推送由用户私有偏好触发（如 settings.tdx_unusual_notify），未开启用户不得收到；
+// 载荷本身仍是公开市场数据，故仅做「定点过滤」而非内容隔离。慢消费者丢弃策略同 BroadcastEvent。
+func BroadcastEventToUser(userID uint, msg string) {
+	eventBusMu.Lock()
+	defer eventBusMu.Unlock()
+	for ch, uid := range eventBusClientUsers {
+		if uid != userID {
+			continue
+		}
 		select {
 		case ch <- msg:
 		default:
