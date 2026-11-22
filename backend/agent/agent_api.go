@@ -545,6 +545,14 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 // 回答区（工具调用信号之后到达的评论仍会进思考区）。
 const optimisticFlushThreshold = 300
 
+// optimisticFlushDelay 乐观直通时间阈值：缓冲从首分片起积攒超过该时长且尚未见到
+// 工具调用信号时，同样视为正式回答刷出并转直通。动机：纯 rune 阈值下，短回答
+// （<300 字符）要等到 finish_reason 才整体刷出，慢速供应商上表现为「憋几秒后整段
+// 蹦出」；时间维度让长回答与短回答都能在流式中途开始逐片直通。与 rune 阈值取
+// 先到者。风险口径与 rune 阈值一致：流式耗时超过该时长的工具前评论，其前缀会
+// 先进入回答区（记录在案的乐观泄漏，见 LongCommentaryLeak 测试）。
+const optimisticFlushDelay = 400 * time.Millisecond
+
 // reactTurnRouter 将 React 流式输出中的 Assistant Content 按「轮次」路由到
 // 回答区（Content）或思考区（ReasoningContent），并剥离 <think> 内嵌思考。
 //
@@ -556,8 +564,9 @@ const optimisticFlushThreshold = 300
 //   - 本轮出现 ToolCalls 或 Tool 结果消息 → 工具轮：缓冲 Content 刷为 ReasoningContent；
 //   - finish_reason=stop/length 或流结束且未见工具信号 → 终轮：缓冲 Content 刷为
 //     Content 并累积到 fullResponse（chat_memory/归档/事实核查等下游只拿正式回答）；
-//   - 缓冲超过 optimisticFlushThreshold 且未见工具调用 → 乐观刷为回答并本轮直通，
-//     保障长回答的流式体验。
+//   - 缓冲超过 optimisticFlushThreshold（rune）或 optimisticFlushDelay（时间，
+//     自缓冲首分片起算）且未见工具调用 → 乐观刷为回答并本轮直通，保障长回答与
+//     短回答（慢速流上整段憋到 finish）的流式体验。
 //
 // <think> 剥离：部分 OpenAI 兼容中转会把思考内容以 <think>...</think> 内嵌在 Content
 // 返回（而非独立 reasoning_content 字段）。状态机跨分片剥离，内文一律作为
@@ -568,6 +577,9 @@ type reactTurnRouter struct {
 
 	buf      strings.Builder // 当前轮未定性 Content 缓冲（已过 <think> 剥离）
 	bufRunes int
+	bufStart time.Time // 缓冲首分片的时间戳（时间维度乐观直通的计时起点，bufRunes==0 时重置）
+	// now 可注入时钟：测试用假时钟驱动时间维度乐观直通，不依赖真实 sleep。
+	now func() time.Time
 	// inToolTurn：本轮已出现工具调用信号，后续 Content 直接进思考区
 	inToolTurn bool
 	// direct：本轮已乐观转直通，后续 Content 直接进回答区
@@ -581,7 +593,7 @@ type reactTurnRouter struct {
 }
 
 func newReactTurnRouter(send func(*schema.Message), fullResp *strings.Builder) *reactTurnRouter {
-	return &reactTurnRouter{send: send, fullResp: fullResp}
+	return &reactTurnRouter{send: send, fullResp: fullResp, now: time.Now}
 }
 
 // emitThinking 将思考类文本（reasoning_content / <think> 内文 / 工具轮评论）即时发送到思考区。
@@ -627,9 +639,14 @@ func (r *reactTurnRouter) routeOutsideThink(text string) {
 		r.emitAnswer(text)
 		return
 	}
+	if r.bufRunes == 0 {
+		r.bufStart = r.now()
+	}
 	r.buf.WriteString(text)
 	r.bufRunes += utf8.RuneCountInString(text)
-	if r.bufRunes >= optimisticFlushThreshold {
+	// 乐观直通：rune 阈值与时间阈值先到者触发。时间维度解决短回答
+	// （<rune 阈值）在慢速流上「憋到 finish_reason 才整段蹦出」的问题。
+	if r.bufRunes >= optimisticFlushThreshold || r.now().Sub(r.bufStart) >= optimisticFlushDelay {
 		r.flushAnswer()
 	}
 }
@@ -674,6 +691,7 @@ func (r *reactTurnRouter) flushAnswer() {
 	text := r.buf.String()
 	r.buf.Reset()
 	r.bufRunes = 0
+	r.bufStart = time.Time{}
 	r.direct = true
 	r.emitAnswer(text)
 }
@@ -685,6 +703,7 @@ func (r *reactTurnRouter) flushBufferAsThinking() {
 	text := r.buf.String()
 	r.buf.Reset()
 	r.bufRunes = 0
+	r.bufStart = time.Time{}
 	r.emitThinking(text)
 }
 

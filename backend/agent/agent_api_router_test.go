@@ -2,13 +2,15 @@ package agent
 
 // reactTurnRouter 单元测试：验证快速模式（React）流式输出的思考/回答分离路由。
 // 场景覆盖：工具轮评论→思考区、终轮回答→回答区、<think> 内嵌思考剥离（含跨分片）、
-// 长回答乐观直通（流式体验）、无 finish_reason 的 EOF 兜底、超长评论的记录在案泄漏。
+// 长回答乐观直通（流式体验，rune 阈值）、时间维度乐观直通（慢速流短回答）、
+// 无 finish_reason 的 EOF 兜底、超长评论的记录在案泄漏。
 //
 // 运行方式：go test ./backend/agent -run 'TestReactTurnRouter' -v
 
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 )
@@ -269,5 +271,98 @@ func TestReactTurnRouter_TruncatedAfterToolResult(t *testing.T) {
 	}
 	if content != "" || fullResp != "" {
 		t.Errorf("content=%q fullResp=%q, want 均为空", content, fullResp)
+	}
+}
+
+// fakeClock 可注入假时钟，推进由测试显式控制，避免真实 sleep。
+func fakeClock() (setNow func(*reactTurnRouter), advance func(d time.Duration)) {
+	base := time.Unix(0, 0)
+	cur := base
+	return func(r *reactTurnRouter) {
+			r.now = func() time.Time { return cur }
+		}, func(d time.Duration) {
+			cur = cur.Add(d)
+		}
+}
+
+// 时间维度乐观直通：慢速流上短回答（<rune 阈值）缓冲超过 optimisticFlushDelay
+// 后，下一分片到达时即刷出并转直通，后续分片逐片进回答区——不再憋到 finish_reason。
+func TestReactTurnRouter_TimeBasedFlush(t *testing.T) {
+	r, feed, result := routerHarness()
+	setNow, advance := fakeClock()
+	setNow(r)
+
+	feed(assistantContent("开头"))
+	if r.sentAnswer != 0 {
+		t.Fatalf("延迟内不应刷出, sentAnswer=%d", r.sentAnswer)
+	}
+	advance(optimisticFlushDelay + 100*time.Millisecond)
+	feed(assistantContent("中段"))
+	if r.sentAnswer != 1 {
+		t.Fatalf("超时后的下一分片应触发刷出, sentAnswer=%d", r.sentAnswer)
+	}
+	advance(2 * time.Second) // 直通模式下时间推进不再影响路由
+	feed(assistantContent("结尾"), finishMsg("stop"))
+	r.flushEOF()
+
+	_, content, fullResp := result()
+	if want := "开头中段结尾"; content != want {
+		t.Errorf("content = %q, want %q", content, want)
+	}
+	if fullResp != content {
+		t.Errorf("fullResponse 与回答区不一致")
+	}
+	// "开头中段"=1 次缓冲刷出，"结尾"=直通 1 片
+	if r.sentAnswer != 2 {
+		t.Errorf("sentAnswer = %d, want 2", r.sentAnswer)
+	}
+}
+
+// 时间维度不得抢在工具定性之前：评论分片在延迟窗口内到达、随后出现工具调用
+// 信号 → 评论仍完整进思考区（时间阈值不改串扰保护的语义）。
+func TestReactTurnRouter_TimeFlushDoesNotPreemptToolTurn(t *testing.T) {
+	r, feed, result := routerHarness()
+	setNow, advance := fakeClock()
+	setNow(r)
+
+	feed(assistantContent("我先用工具查一下"))
+	advance(optimisticFlushDelay + 100*time.Millisecond)
+	// 关键：advance 后没有新 Content 分片，直接来工具调用——不经过
+	// routeOutsideThink 的时间检查，评论必须原样定性为工具轮。
+	feed(toolCallMsg("ToolA"), toolResultMsg("res"), assistantContent("正式结论"), finishMsg("stop"))
+	r.flushEOF()
+
+	thinking, content, _ := result()
+	if thinking != "我先用工具查一下" {
+		t.Errorf("thinking = %q, want 评论仍在思考区", thinking)
+	}
+	if content != "正式结论" {
+		t.Errorf("content = %q, want 正式结论", content)
+	}
+}
+
+// 新一轮（工具结果之后）缓冲计时重新开始：上一轮的 bufStart 不污染下一轮。
+func TestReactTurnRouter_TimeFlushResetsPerTurn(t *testing.T) {
+	r, feed, result := routerHarness()
+	setNow, advance := fakeClock()
+	setNow(r)
+
+	feed(assistantContent("第一轮评论"), toolCallMsg("ToolA"))
+	advance(10 * time.Second) // 工具执行耗时：bufStart 已在 flushBufferAsThinking 重置
+	feed(toolResultMsg("res"))
+	advance(optimisticFlushDelay + 100*time.Millisecond)
+	feed(assistantContent("新轮开头"))
+	if r.sentAnswer != 0 {
+		t.Fatalf("新一轮缓冲从首分片重新计时, 延迟内不应刷出, sentAnswer=%d", r.sentAnswer)
+	}
+	advance(optimisticFlushDelay + 100*time.Millisecond)
+	feed(assistantContent("新轮续"))
+	if r.sentAnswer != 1 {
+		t.Fatalf("新一轮超时后应刷出, sentAnswer=%d", r.sentAnswer)
+	}
+	r.flushEOF()
+	_, content, _ := result()
+	if want := "新轮开头新轮续"; content != want {
+		t.Errorf("content = %q, want %q", content, want)
 	}
 }
