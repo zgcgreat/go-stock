@@ -636,6 +636,7 @@ const {
   sessionStates, sessionOrder, activeSessionId, sessionKeyword,
   sessionId, messages, isStreamLoad, reasoningExpandedMap,
   messageGroups, isGroupExpanded, toggleGroup, toggleReasoning,
+  initDefaultExpanded,
   renamingSessionId, renamingTitle,
   startRenameSession, confirmRenameSession, cancelRenameSession, togglePinSession,
   refreshSessionList, onSessionSearchInput,

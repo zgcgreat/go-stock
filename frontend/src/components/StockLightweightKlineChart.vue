@@ -78,6 +78,20 @@ const emit = defineEmits([
   'quick-index-change',
 ])
 const chartContainerRef = ref(null)
+// ===== 快捷指数切换状态（039 欠账收口）=====
+// ⚠️ refs 必须定义在所有潜在执行点之前：effectiveCode() 会被 market 判定 computed、
+// 买卖点报警 ctx、轮询竞态守卫等多处引用，其中部分调用链在 setup 早期触发
+// （实机曾因 refs 定义在 ~4230 行触发 TDZ "Cannot access before initialization"）。
+const QUICK_INDEXES = [
+  { key: 'sh000001', code: '000001.SH', label: '上证指数' },
+  { key: 'sz399006', code: '399006.SZ', label: '创业板指' },
+  { key: 'sh000680', code: '000680.SH', label: '科创综指' },
+  { key: 'sh000688', code: '000688.SH', label: '科创50' },
+  { key: 'bj899050', code: '899050.BJ', label: '北证50' },
+]
+const quickIndexKey = ref('')
+const quickIndexCode = ref('')
+const quickIndexName = ref('')
 /** 十字线当前 K 对应的原始行（东财字段） */
 const hoverRawRow = ref(null)
 /** 无十字线时展示：当前数据中时间最新的一根 K 线 */
@@ -4229,18 +4243,7 @@ function clearPoll() {
   }
 }
 
-// ===== 快捷指数切换：一键切到常用大盘指数，再点一次回到原标的（039 欠账收口） =====
-// refs 全部在运行时函数体内经 effectiveCode()/effectiveName() 间接消费，无顶层立即调用，无 TDZ 风险。
-const QUICK_INDEXES = [
-  { key: 'sh000001', code: '000001.SH', label: '上证指数' },
-  { key: 'sz399006', code: '399006.SZ', label: '创业板指' },
-  { key: 'sh000680', code: '000680.SH', label: '科创综指' },
-  { key: 'sh000688', code: '000688.SH', label: '科创50' },
-  { key: 'bj899050', code: '899050.BJ', label: '北证50' },
-]
-const quickIndexKey = ref('')
-const quickIndexCode = ref('')
-const quickIndexName = ref('')
+// ===== 快捷指数切换（039 欠账收口）：QUICK_INDEXES/refs 定义见组件顶部；函数声明有提升可留在此处 =====
 /** 切换/取消快捷指数：保持当前周期不变，重载数据并重启轮询 */
 async function onQuickIndexSelect(item) {
   if (quickIndexKey.value === item.key) {
