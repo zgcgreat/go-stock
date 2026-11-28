@@ -189,6 +189,36 @@ func getStaticThinkingPrompt() (string, int) {
 	return staticThinkingPrompt, staticThinkingTokens
 }
 
+// assembleStaticSysPromptPrefix 组装 sysPrompt 的静态前缀（byte 级稳定段）。
+//
+// 组成（按序）：persona/模板 + 强制规则 + 合规边界 + 错误恢复 + 并行引导 + 检索规范
+// + 推荐保存规则（回测调用除外）+ 任务规划段（PlanExecute 模式）+ 思考要求段（thinking 开启）。
+// 全部输入均为进程级常量或缓存值，与时间/用户问题无关——相同参数下两次调用结果 byte 相同，
+// 这正是 provider 前缀缓存（DeepSeek/Claude/硅基流动等，命中价约 1/10）能够命中的前提。
+// 易变内容（时间上下文/自进化层/项目指令/用户偏好/会话状态）由调用方统一追加到前缀之后。
+//
+// 041 批次安全口径：strategyPrompt 来自 getCachedPromptTemplateWithVersion(req.UserID,...)
+// 或 sysPromptOverride，可能含用户私有模板内容——它进入前缀是"每个用户/模板各自稳定"，
+// 不跨用户共享前缀（私有模板不参与跨用户缓存命中，但也不串味）。
+func assembleStaticSysPromptPrefix(strategyPrompt string, isBacktest, planExecute, thinking bool) string {
+	prefix := strategyPrompt
+	prefix += staticRulesHead
+	prefix += staticRulesCompliance
+	prefix += staticRulesTail
+	prefix += staticRulesParallel
+	prefix += staticRulesRetrieval
+	if !isBacktest {
+		prefix += staticRulesRecommendSave
+	}
+	if planExecute {
+		prefix += staticRulesPlanExecute
+	}
+	if thinking {
+		prefix += staticRulesThinking
+	}
+	return prefix
+}
+
 // =====================================================================
 // L2：文件级 mtime 缓存
 // =====================================================================

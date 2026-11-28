@@ -75,6 +75,14 @@ var cacheTTLByTool = map[string]int{
 	"GetInvestCalendar":           3600,
 	"GetClsCalendar":              3600,
 
+	// 041 上游同步：以下 5 个工具已移入 alwaysVisibleTools 常驻白名单
+	// （不再挂 GroupScreening 组下），组级默认 TTL 查不到，这里显式保留原 5min 缓存。
+	"SearchStockByIndicators": 300,
+	"FilterStocks":            300,
+	"SearchBk":                300,
+	"SearchETF":               300,
+	"HotStrategyTable":        300,
+
 	// ==== GroupOperations 中的查询类工具（组级默认 0 不缓存，这里覆盖为可缓存）====
 	// 034 批次：6 个「读用户私有数据」的工具已移出本表，改由
 	// cacheTTLForTool 第 0 级的 isPrivateCacheScopedTool 硬闸统一判定为 0。

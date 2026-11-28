@@ -231,6 +231,15 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/news/policy/key-dept", handlers.GetKeyDeptPolicyNewsHandler)
 			protected.GET("/contracts/binance/long-short-ratio", handlers.GetBinanceLongShortRatioHandler)
 			protected.GET("/contracts/binance/open-interest-hist", handlers.GetBinanceOpenInterestHistHandler)
+			// 041 上游同步：TDX 异动统计看板（公开市场数据）+ 股东数据
+			protected.GET("/tdx/unusual/dashboard", handlers.GetTdxUnusualDashboardHandler)
+			protected.GET("/tdx/unusual/type-leaders", handlers.GetTdxUnusualTypeLeadersHandler)
+			protected.GET("/tdx/unusual/type-options", handlers.GetTdxUnusualTypeOptionsHandler)
+			protected.GET("/tdx/unusual/events", handlers.GetTdxUnusualEventListHandler)
+			protected.GET("/stocks/holder-num", handlers.GetStockHolderNumDataHandler)
+			// 041：长期记忆保留策略（全局配置）
+			protected.GET("/settings/long-term-memory-retention", handlers.GetLtmRetentionHandler)
+			protected.POST("/settings/long-term-memory-retention", handlers.SetLtmRetentionHandler)
 			protected.GET("/tdx/history-minute", handlers.GetHistoryTdxMinuteTimeDataHandler)
 			protected.GET("/tdx/history-transactions", handlers.GetHistoryTdxTransactionDataHandler)
 			protected.GET("/tdx/symbol-boards", handlers.GetTdxSymbolBelongBoardHandler)
@@ -777,6 +786,7 @@ func MigrateAllTables() error {
 		&models.SignalRecord{},    // 004 批2：Web 新库此前不建信号表
 		&models.MorningStrategy{}, // 盘前策略表：Web 此前未建表，手动生成/查询会报 no such table
 		&models.DailyReview{},     // 复盘报告表：Web 此前未建表，手动生成/查询会报 no such table
+		&models.TdxUnusualEvent{}, // 041 批次：TDX 异动事件（共享型公开市场数据）
 	)
 
 	// Web 端 SQLite 兼容迁移：用户隔离列与历史 settings 缺列补丁。

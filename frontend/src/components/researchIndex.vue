@@ -9,6 +9,7 @@ import AllStockInfoList from "./allStockInfoList.vue";
 import CronTaskManager from "./cron-task-manager.vue";
 import TradingRecordManager from "./TradingRecordManager.vue";
 import StockChangesMonitor from "./stockChangesMonitor.vue";
+import TdxUnusualStatsPanel from "./TdxUnusualStatsPanel.vue"; // 041：通达信异动统计看板
 import MCPServiceManager from "./mcp-server-manager.vue";
 import SkillManagerPage from "./SkillManagerPage.vue";
 import UplimitLadder from "./uplimitLadder.vue";
@@ -25,7 +26,7 @@ const router = useRouter()
 // 与模板 <n-tab-pane name> 一一对应。任何不在表内的名字都不会写进 nowTab，
 // 否则 n-tabs 会因为没有匹配的 pane 而呈现空白（015 批次 F1/F3）。
 const RESEARCH_TABS = [
-  'AI分析报告', '股票推荐记录', '异动监控', '涨停梯队', '提示词模板',
+  'AI分析报告', '股票推荐记录', '异动监控', '通达信异动', '涨停梯队', '提示词模板',
   '提示词广场', '问答广场', '形态选股', '指标选股', '定时任务',
   '交易日志', 'MCP服务', '技能管理'
 ]
@@ -73,6 +74,9 @@ onUnmounted(() => {
       </n-tab-pane>
       <n-tab-pane name="异动监控">
         <StockChangesMonitor/>
+      </n-tab-pane>
+      <n-tab-pane name="通达信异动">
+        <TdxUnusualStatsPanel/>
       </n-tab-pane>
       <n-tab-pane name="涨停梯队">
         <UplimitLadder/>

@@ -13,6 +13,7 @@ import {
   GetFollowList,
   GetGroupList,
   GetPromptTemplates,
+  GetStockHolderNumData, // 041：股东户数/筹码集中度（公开市场数据）
   GetStockKLine,
   GetStockList,
   GetStockMinutePriceLineData,
@@ -122,6 +123,9 @@ const message = useMessage()
 const notify = useNotification()
 const stocks = ref([])
 const results = ref({})
+// 041 上游同步：股东户数/筹码集中度（季度级低频数据，按自然月 localStorage 缓存）
+const holderInfoMap = ref({})
+const HOLDER_CACHE_PREFIX = 'holderInfo_'
 const stockList = ref([])
 const followList = ref([])
 const groupList = ref([])
@@ -366,6 +370,27 @@ const allTableColumns = [
       }
       // >1 放量（红），<1 缩量（绿），便于快速识别是否放量
       return h(NText, { type: v >= 1 ? 'error' : 'success' }, { default: () => v.toFixed(2) })
+    }
+  },
+  {
+    // 041 上游同步：股东户数/环比/筹码集中度（仅A股）
+    title: '股东户数', key: 'holderNum', width: 120,
+    sorter: (a, b) => Number(holderInfoMap.value[a['股票代码']]?.HOLDERTOTALNUM || 0) - Number(holderInfoMap.value[b['股票代码']]?.HOLDERTOTALNUM || 0),
+    render(row) {
+      const item = holderInfoMap.value[row['股票代码']]
+      if (!item) return h(NText, { depth: 3, style: 'font-size:12px;' }, { default: () => '—' })
+      const ratio = Number(item.TOTAL_NUM_RATIO)
+      const line1 = [h(NText, { style: 'font-size:12px;' }, { default: () => holderNumText(item) })]
+      if (isFinite(ratio) && ratio !== 0) {
+        line1.push(h(NText, { type: holderRatioType(item), style: 'font-size:12px; margin-left:4px;' },
+          { default: () => `${ratio >= 0 ? '+' : ''}${ratio.toFixed(2)}%` }))
+      }
+      const children = [h('div', { style: 'display:flex; align-items:center;' }, line1)]
+      if (item.HOLD_FOCUS) {
+        children.push(h('div', { style: 'font-size:12px; color:var(--n-text-color-disabled, #888);' },
+          `${item.HOLD_FOCUS} (${holderDateText(item).slice(5)}报告)`))
+      }
+      return h('div', { style: 'line-height:1.4;' }, children)
     }
   },
   {
@@ -780,6 +805,71 @@ const unwatch = watch(groupList, () => {
   });
 });
 
+// ===== 041 上游同步：股东户数/筹码集中度（公开市场数据，本地按自然月缓存）=====
+function holderCacheMonth() {
+  const d = new Date()
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+function readHolderCache(code) {
+  try {
+    const raw = localStorage.getItem(HOLDER_CACHE_PREFIX + holderCacheMonth() + '_' + code)
+    return raw ? JSON.parse(raw) : null
+  } catch (e) { return null }
+}
+function writeHolderCache(code, item) {
+  try { localStorage.setItem(HOLDER_CACHE_PREFIX + holderCacheMonth() + '_' + code, JSON.stringify(item)) }
+  catch (e) { /* 缓存失败不影响展示 */ }
+}
+function pruneHolderCache() {
+  const prefix = HOLDER_CACHE_PREFIX + holderCacheMonth() + '_'
+  const stale = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (key && key.startsWith(HOLDER_CACHE_PREFIX) && !key.startsWith(prefix)) stale.push(key)
+  }
+  stale.forEach(key => localStorage.removeItem(key))
+}
+function isAShareCardCode(code) {
+  const c = String(code || '').toLowerCase()
+  return c.startsWith('sh') || c.startsWith('sz') || c.startsWith('bj')
+}
+function loadHolderData() {
+  pruneHolderCache()
+  const pending = stocks.value.filter(code => isAShareCardCode(code) && !holderInfoMap.value[code])
+  if (!pending.length) return
+  const uncached = pending.filter(c => !readHolderCache(c))
+  for (const code of pending) {
+    const cached = readHolderCache(code)
+    if (cached) holderInfoMap.value[code] = cached
+  }
+  if (uncached.length) fetchHolderDataBatch(uncached)
+}
+function fetchHolderDataBatch(codes) {
+  const concurrency = 8
+  let index = 0
+  const worker = () => {
+    if (index >= codes.length) return Promise.resolve()
+    const code = codes[index++]
+    return GetStockHolderNumData(code).then(res => {
+      if (res) { holderInfoMap.value[code] = res; writeHolderCache(code, res) }
+    }).catch(() => {}).then(worker)
+  }
+  for (let i = 0; i < Math.min(concurrency, codes.length); i++) worker()
+}
+function holderNumText(item) {
+  if (!item?.HOLDERTOTALNUM) return '-'
+  return Number(item.HOLDERTOTALNUM).toLocaleString() + ' 户'
+}
+function holderDateText(item) {
+  return String(item?.ENDDATE || '').split(' ')[0]
+}
+// 股东人数环比：减少=筹码趋于集中（红 error），增加=趋于分散（绿 success）
+function holderRatioType(item) {
+  const r = Number(item?.TOTAL_NUM_RATIO)
+  if (!isFinite(r) || r === 0) return 'info'
+  return r < 0 ? 'error' : 'success'
+}
+
 // 在组件卸载时清理监听器
 onBeforeUnmount(() => {
   unwatch();
@@ -806,6 +896,7 @@ onMounted(() => {
     }
     //monitor()
     message.destroyAll()
+    loadHolderData() // 041：股东数据（低频，逐批拉取）
   })
 
   GetVersionInfo().then((res) => {
@@ -2878,6 +2969,24 @@ watch(modalShow6, (newVal) => {
               </n-gi>
               <n-gi>
                 <n-text :type="'info'">{{ "今开 " + result["今日开盘价"] }}</n-text>
+              </n-gi>
+            </n-grid>
+            <!-- 041 上游同步：股东户数/环比/筹码集中度（仅A股，按自然月缓存） -->
+            <n-grid v-if="isAShareCardCode(result['股票代码']) && holderInfoMap[result['股票代码']]" :cols="3" :y-gap="4" :x-gap="4">
+              <n-gi>
+                <n-text :type="'info'" :depth="3">{{ holderDateText(holderInfoMap[result['股票代码']]) }}</n-text>
+              </n-gi>
+              <n-gi>
+                <n-text :type="'info'">股东 {{ holderNumText(holderInfoMap[result['股票代码']]) }}</n-text>
+              </n-gi>
+              <n-gi>
+                <n-text :type="holderRatioType(holderInfoMap[result['股票代码']])"
+                        v-if="holderInfoMap[result['股票代码']].TOTAL_NUM_RATIO !== null && holderInfoMap[result['股票代码']].TOTAL_NUM_RATIO !== undefined">
+                  环比 {{ Number(holderInfoMap[result['股票代码']].TOTAL_NUM_RATIO).toFixed(2) }}%
+                </n-text>
+              </n-gi>
+              <n-gi v-if="holderInfoMap[result['股票代码']].HOLD_FOCUS">
+                <n-text :type="'info'" :depth="3">筹码{{ holderInfoMap[result['股票代码']].HOLD_FOCUS }}</n-text>
               </n-gi>
             </n-grid>
             <n-collapse accordion v-if="result['买一报价']>0">

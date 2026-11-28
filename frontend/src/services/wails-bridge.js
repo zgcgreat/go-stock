@@ -4771,3 +4771,66 @@ export function GetStockBoardInfoList() {
     .then(extractApiData)
     .catch(err => wiringFail('GetStockBoardInfoList', [], err));
 }
+
+// ===== 041 上游同步：TDX 异动统计看板 / 股东数据 / 长期记忆保留策略 =====
+
+// 异动看板汇总（桌面走 Wails 4 个绑定，Web 走 HTTP）
+export function GetTdxUnusualDashboard(days = 10, hotTopN = 30) {
+  if (isWailsMode()) return window.go.main.App.GetTdxUnusualDashboard(days, hotTopN);
+  return apiService.client.get('/tdx/unusual/dashboard', { params: { days, hotTopN }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxUnusualDashboard', null, err));
+}
+
+export function GetTdxUnusualTypeLeaders(days = 10, topN = 5) {
+  if (isWailsMode()) return window.go.main.App.GetTdxUnusualTypeLeaders(days, topN);
+  return apiService.client.get('/tdx/unusual/type-leaders', { params: { days, topN }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxUnusualTypeLeaders', [], err));
+}
+
+export function GetTdxUnusualTypeOptions() {
+  if (isWailsMode()) return window.go.main.App.GetTdxUnusualTypeOptions();
+  return apiService.client.get('/tdx/unusual/type-options', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxUnusualTypeOptions', [], err));
+}
+
+export function GetTdxUnusualEventList(query = {}) {
+  if (isWailsMode()) return window.go.main.App.GetTdxUnusualEventList(query);
+  return apiService.client.get('/tdx/unusual/events', { params: query, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxUnusualEventList', null, err));
+}
+
+// 股东户数/环比/筹码集中度（公开市场数据）
+export function GetStockHolderNumData(stockCode) {
+  if (isWailsMode()) return window.go.main.App.GetStockHolderNumData(stockCode);
+  return apiService.client.get('/stocks/holder-num', { params: { stockCode: stockCode || '' }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetStockHolderNumData', null, err));
+}
+
+// 长期记忆保留策略（全局配置）
+export function GetLtmRetention() {
+  if (isWailsMode()) return window.go.main.App.GetLongTermMemoryRetentionSetting();
+  return apiService.client.get('/settings/long-term-memory-retention', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetLtmRetention', null, err));
+}
+
+export function SetLtmRetention(maxCount, retentionDays) {
+  if (isWailsMode()) return window.go.main.App.SetLongTermMemoryRetentionSetting(maxCount, retentionDays);
+  return apiService.client.post('/settings/long-term-memory-retention',
+    { maxCount, retentionDays }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('SetLtmRetention', null, err));
+}
+
+// 041 别名：与桌面 Wails 绑定同名，供 knowledge-base-manager.vue 直接复用上游组件代码
+export function GetLongTermMemoryRetentionSetting() {
+  return GetLtmRetention()
+}
+export function SetLongTermMemoryRetentionSetting(maxCount, retentionDays) {
+  return SetLtmRetention(maxCount, retentionDays)
+}

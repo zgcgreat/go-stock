@@ -94,4 +94,5 @@ func AutoMigrate() {
 	Dao.AutoMigrate(&models.PromptBacktestPick{})
 	Dao.AutoMigrate(&models.PolicyNews{})
 	Dao.AutoMigrate(&models.SignalTradeRecord{})
+	Dao.AutoMigrate(&models.TdxUnusualEvent{}) // 041 批次：TDX 异动事件落库
 }

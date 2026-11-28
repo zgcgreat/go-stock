@@ -250,7 +250,7 @@ onEvent("updateNeedAdmin", (msg) => {
             <div class="hero-title">
               <n-gradient-text type="info" :size="34" class="app-name">go-stock</n-gradient-text>
               <n-tag v-if="versionInfo" :bordered="false" type="success" size="small" round>
-                v{{versionInfo}}
+                {{versionInfo}}
               </n-tag>
               <n-tag v-if="vipLevel" :bordered="false" :type="expired ? 'error' : 'warning'" size="small" round>
                 VIP{{vipLevel}}

@@ -17,7 +17,9 @@ func buildAgentTimeContext() string {
 
 	var sb strings.Builder
 	sb.WriteString("\n\n【当前环境】\n")
-	sb.WriteString(fmt.Sprintf("- 本地时间：%s %s\n", now.Format("2006-01-02 15:04:05"), weekday))
+	// 041：分钟级时间戳——秒级每轮必变，跨 ReAct 循环重发时打穿 provider 前缀缓存；
+	// 行情时效由工具返回的 [as_of=...] 元数据承载，分钟级不影响判断。
+	sb.WriteString(fmt.Sprintf("- 本地时间：%s %s\n", now.Format("2006-01-02 15:04"), weekday))
 
 	// 全球指数状态走 30s TTL 缓存（sysprompt_cache.go），避免每轮都调用外部 API。
 	if status := getMarketStatusShortTTL(); status != "" {

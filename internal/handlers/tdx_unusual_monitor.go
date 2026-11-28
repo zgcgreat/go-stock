@@ -64,7 +64,8 @@ func (m *tdxUnusualMonitor) collect(date string, fetch unusualFetcher) ([]proto.
 	}
 	var fresh []proto.UnusualData
 	var errs []error
-	for _, market := range []uint8{uint8(types.MarketSH), uint8(types.MarketSZ)} {
+	// 041 上游同步：加入北交所（MarketBJ）异动采集。
+	for _, market := range []uint8{uint8(types.MarketSH), uint8(types.MarketSZ), uint8(types.MarketBJ)} {
 		state := m.markets[market]
 		if state == nil {
 			state = &unusualCursor{}
@@ -115,6 +116,12 @@ func isTdxAShare(market uint8, code string) bool {
 		return strings.HasPrefix(code, "000") || strings.HasPrefix(code, "001") ||
 			strings.HasPrefix(code, "002") || strings.HasPrefix(code, "003") ||
 			strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301")
+	}
+	// 041 上游同步：北交所（43/82/83/87/88/92 开头）。
+	if market == uint8(types.MarketBJ) {
+		return strings.HasPrefix(code, "43") || strings.HasPrefix(code, "82") ||
+			strings.HasPrefix(code, "83") || strings.HasPrefix(code, "87") ||
+			strings.HasPrefix(code, "88") || strings.HasPrefix(code, "92")
 	}
 	return false
 }
@@ -178,15 +185,13 @@ func pollTdxUnusual() {
 		return
 	}
 	defer m.mu.Unlock()
-	uids := enabledTdxUnusualUsers()
-	if len(uids) == 0 {
-		m.date, m.markets = "", nil
-		return
-	}
 	now := time.Now().In(tdxUnusualCST)
 	if !data.IsTradingTime(now) {
 		return
 	}
+	// 041：采集与落库不依赖"是否有人开启通知"——看板需要持续数据源。
+	// 推送仍按用户开关（见下方 uids 复查）。
+	uids := enabledTdxUnusualUsers()
 	generation := m.generation.Load()
 	items, errs := m.collect(now.Format("2006-01-02"), data.NewTdxKLineApi().GetStockUnusual)
 	for _, err := range errs {
@@ -194,6 +199,21 @@ func pollTdxUnusual() {
 	}
 	if len(items) == 0 || generation != m.generation.Load() {
 		return
+	}
+	// 041：异动事件落库（公开市场数据，供统计看板/AI 工具回查）；与用户开关无关。
+	inputs := make([]data.TdxUnusualEventInput, 0, len(items))
+	for _, item := range items {
+		inputs = append(inputs, data.TdxUnusualEventInput{
+			ChangeTime: item.Time,
+			Market:     int(item.Market),
+			StockCode:  item.Code,
+			TypeName:   item.Desc,
+			Value:      item.Value,
+		})
+	}
+	data.SaveTdxUnusualEvents(inputs)
+	if len(uids) == 0 {
+		return // 无人开启通知：已完成落库，跳过推送
 	}
 	payload, err := json.Marshal(map[string]any{
 		"time":    fmt.Sprintf("通达信异动（%d条）", len(items)),

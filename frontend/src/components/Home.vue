@@ -8,6 +8,8 @@ import AnalyzeMartket from "./AnalyzeMartket.vue";
 import ConceptEventList from "./ConceptEventList.vue";
 import RzrqRank from "./RzrqRank.vue";
 import NewsList from "./newsList.vue";
+import BKFundFlowChart from "./bkFundFlowChart.vue";
+import ConceptFundFlowChart from "./conceptFundFlowChart.vue";
 
 const darkTheme = ref(false)
 const telegraphList = ref([])
@@ -17,6 +19,13 @@ const timeText = computed(() => format(time.value, 'yyyy-MM-dd HH:mm:ss EEEE QQQ
 
 const updateTime = () => {
   time.value = new Date()
+}
+
+// 041 上游同步：资金流向图折叠状态（localStorage 记忆，默认展开）
+const fundFlowVisible = ref(localStorage.getItem('fundFlowChartsVisible') !== '0')
+function toggleFundFlow() {
+  fundFlowVisible.value = !fundFlowVisible.value
+  localStorage.setItem('fundFlowChartsVisible', fundFlowVisible.value ? '1' : '0')
 }
 
 let timer = null
@@ -78,6 +87,20 @@ function refreshTelegraph() {
     <n-flex vertical :size="12">
       <!-- 大盘分析：全球股指跑马灯 + 市场情绪 + 涨跌停/分时/融资融券走势 -->
       <AnalyzeMartket :dark-theme="darkTheme" :chart-height="280"/>
+
+      <!-- 041 上游同步：板块/概念资金流向图（并排、可折叠、双视图切换） -->
+      <div @click="toggleFundFlow"
+           style="display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;--wails-draggable:no-drag">
+        <n-text depth="3" style="font-size:12px">{{ fundFlowVisible ? '▾' : '▸' }} 资金流向 · 板块 / 概念 多板块对比</n-text>
+      </div>
+      <n-flex v-if="fundFlowVisible" :size="12" :wrap="false" style="align-items: stretch;">
+        <div style="flex: 1; min-width: 0;">
+          <BKFundFlowChart :dark-theme="darkTheme" :chart-height="300" compact/>
+        </div>
+        <div style="flex: 1; min-width: 0;">
+          <ConceptFundFlowChart :dark-theme="darkTheme" :chart-height="300" compact/>
+        </div>
+      </n-flex>
 
       <!-- 每日炒作题材 + 融资融券 + 财联社电报 三列等高 -->
       <n-flex :size="12" :wrap="false" style="align-items: stretch;">

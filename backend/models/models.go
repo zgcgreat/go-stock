@@ -36,6 +36,25 @@ func (StockChangeHistory) TableName() string {
 	return "stock_change_history"
 }
 
+// TdxUnusualEvent 通达信主力监控异动事件（盘中轮询采集后单独落库，
+// 供 AI 工具按股票/时间/异动类型等多维度回查）。
+// 041 批次：公开市场数据（共享型），无 user_id。
+type TdxUnusualEvent struct {
+	ID         uint      `json:"id" gorm:"primarykey" md:"-"`
+	ChangeDate string    `json:"changeDate" gorm:"uniqueIndex:idx_unique_tdx_unusual;index;size:10" md:"异动日期"` // 异动日期 YYYY-MM-DD
+	ChangeTime string    `json:"changeTime" gorm:"uniqueIndex:idx_unique_tdx_unusual;size:10" md:"异动时间"`       // 异动时间 HH:MM:SS
+	Market     int       `json:"market" gorm:"uniqueIndex:idx_unique_tdx_unusual;index" md:"市场"`               // 市场（0=深 1=沪 2=北证）
+	StockCode  string    `json:"stockCode" gorm:"uniqueIndex:idx_unique_tdx_unusual;index;size:20" md:"股票代码"`  // 股票代码（6 位）
+	StockName  string    `json:"stockName" gorm:"index;size:50" md:"股票名称"`                                     // 股票名称（采集时解析，可能为空）
+	TypeName   string    `json:"typeName" gorm:"uniqueIndex:idx_unique_tdx_unusual;index;size:32" md:"异动类型名称"` // 异动类型名称（大单托盘/加速拉升等）
+	Value      string    `json:"value" gorm:"size:64" md:"异动数值"`                                               // 异动展示数值（价格/手数/涨跌幅等）
+	CreatedAt  time.Time `json:"createdAt" gorm:"autoCreateTime" md:"-"`
+}
+
+func (TdxUnusualEvent) TableName() string {
+	return "tdx_unusual_events"
+}
+
 type StockChangeHistoryQuery struct {
 	StockCode     string  `json:"stockCode"`
 	StockName     string  `json:"stockName"`
@@ -805,7 +824,7 @@ type OldSettings struct {
 	// ⚠️ 禁止用于写入（本结构体仅供迁移读取）—— 详见本类型上方的说明。
 	// UserID 用户归属（026 批次 F3 补齐）：settings 表已有该列，
 	// 补齐后本结构体与表结构对齐，避免误写时留下 NULL 无主行。
-	UserID                uint   `gorm:"column:user_id;index" json:"userId"`
+	UserID                 uint   `gorm:"column:user_id;index" json:"userId"`
 	TushareToken           string `json:"tushareToken"`
 	LocalPushEnable        bool   `json:"localPushEnable"`
 	DingPushEnable         bool   `json:"dingPushEnable"`

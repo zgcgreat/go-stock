@@ -47,7 +47,11 @@ const (
 	maxRecentLearnings = 3
 	maxLearningLines   = 30
 	memoryHardLimit    = 80
-	recallMaxQuestions = 12
+	recallMaxQuestions = 5
+
+	// selfEvolutionMaxTokens 自进化层注入系统提示词的总预算（token 估算）。
+	// 041 上游同步：超限按 SOUL 减半 → MEMORY 减半 → LEARNINGS 减条 → recall 关闭 渐进截断。
+	selfEvolutionMaxTokens = 2500
 )
 
 // selfEvolutionMu 保护 .learnings/LEARNINGS.md 与 MEMORY.md 的并发写入。
@@ -109,35 +113,68 @@ func buildSelfEvolutionPrompt(rootDir, question string) string {
 		return ""
 	}
 
+	// 041 上游同步：预算封顶（超 selfEvolutionMaxTokens 时渐进截断）。
+	// 安全口径：recall 直接走 loadLastSessionRecall（用户维度检索），
+	// **不摘上游的 recallCacheVal 60s 进程级缓存**——其键仅为归一化问题、无 userID，
+	// 在 Web 多用户场景会跨用户串味（L-70 红线）。
+	seedSoulIfMissing(rootDir)
+	soul := loadSoul(rootDir)
+	memory := loadMemory(rootDir)
+	recall := loadLastSessionRecall(rootDir, question)
+
+	soulLines, memoryLines := maxSoulLines, maxMemoryLines
+	learnCount := maxRecentLearnings
+	recallEnabled := true
+	text := assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir, recall, recallEnabled)
+	for estimateTokens(text) > selfEvolutionMaxTokens {
+		switch {
+		case soulLines > 40:
+			soulLines /= 2
+		case memoryLines > 20:
+			memoryLines /= 2
+		case learnCount > 1:
+			learnCount--
+		case recallEnabled:
+			recallEnabled = false
+		default:
+			return text
+		}
+		text = assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir, recall, recallEnabled)
+	}
+	return text
+}
+
+// assembleSelfEvolutionPrompt 按当前截断参数拼装自进化层文本。
+// soul/memory/recall 为已加载的原文，learnings 按条数动态读取（mtime 缓存，零成本）。
+func assembleSelfEvolutionPrompt(soul string, soulLines int, memory string, memoryLines int, learnCount int, rootDir string, recall string, recallEnabled bool) string {
 	var sb strings.Builder
 	sb.WriteString("\n\n【自我进化层】\n")
 	hasContent := false
 
-	// SOUL.md 不存在时先落盘内置种子（幂等，不覆盖用户自定义），再读取。
-	seedSoulIfMissing(rootDir)
-
-	if soul := loadSoul(rootDir); soul != "" {
+	if soul != "" {
 		sb.WriteString("## 进化规则（SOUL.md，按优先级 P0→P6 执行）\n")
-		sb.WriteString(truncateLines(soul, maxSoulLines))
+		sb.WriteString(truncateLines(soul, soulLines))
 		sb.WriteString("\n")
 		hasContent = true
 	}
 
-	if memory := loadMemory(rootDir); memory != "" {
+	if memory != "" {
 		sb.WriteString("## 长期记忆（MEMORY.md，跨会话生效）\n")
-		sb.WriteString(truncateLines(memory, maxMemoryLines))
+		sb.WriteString(truncateLines(memory, memoryLines))
 		sb.WriteString("\n")
 		hasContent = true
 	}
 
-	if learnings := loadRecentLearnings(rootDir, maxRecentLearnings); learnings != "" {
-		sb.WriteString("## 最近经验（LEARNINGS.md）\n")
-		sb.WriteString(learnings)
-		sb.WriteString("\n")
-		hasContent = true
+	if learnCount > 0 {
+		if learnings := loadRecentLearnings(rootDir, learnCount); learnings != "" {
+			sb.WriteString("## 最近经验（LEARNINGS.md）\n")
+			sb.WriteString(learnings)
+			sb.WriteString("\n")
+			hasContent = true
+		}
 	}
 
-	if recall := loadLastSessionRecall(rootDir, question); recall != "" {
+	if recallEnabled && recall != "" {
 		sb.WriteString("## 历史相关经验\n")
 		sb.WriteString(recall)
 		sb.WriteString("\n")

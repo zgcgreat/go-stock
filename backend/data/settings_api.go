@@ -248,6 +248,10 @@ type Settings struct {
 	WindowWidth          int    `json:"windowWidth"`
 	WindowHeight         int    `json:"windowHeight"`
 	PromptPlazaApiBase   string `json:"promptPlazaApiBase" gorm:"column:prompt_plaza_api_base"`
+	// 041 上游同步：长期记忆保留策略（Web 端 LTM 运行时未启用，配置能力先落地）。
+	// 不进 UpdateConfig 字段表，只能经单字段 API 修改，避免主设置页提交时被零值静默重置。
+	LongTermMemoryMaxCount      int `json:"longTermMemoryMaxCount" gorm:"column:long_term_memory_max_count;default:0"`
+	LongTermMemoryRetentionDays int `json:"longTermMemoryRetentionDays" gorm:"column:long_term_memory_retention_days;default:0"`
 }
 
 func (receiver Settings) TableName() string {
@@ -275,6 +279,46 @@ func GetSignalScanIntervalSec() int {
 // SetSignalScanIntervalSec 持久化信号扫描节拍间隔（秒）。
 func SetSignalScanIntervalSec(sec int) error {
 	return db.Dao.Model(&Settings{}).Where("id=?", NewSettingsApi().Config.ID).UpdateColumn("signal_scan_interval_sec", sec).Error
+}
+
+// 041 上游同步：长期记忆保留策略（默认值为 8752f7c 减半后的最终值）。
+const (
+	LongTermMemoryMaxCountDefault      = 10000
+	LongTermMemoryRetentionDaysDefault = 90
+)
+
+// GetLongTermMemoryMaxCount 读取长期记忆条数上限；未配置（<=0）时回退默认值。
+func GetLongTermMemoryMaxCount() int {
+	var v int
+	if err := db.Dao.Model(&Settings{}).Select("long_term_memory_max_count").Limit(1).Scan(&v).Error; err == nil && v > 0 {
+		return v
+	}
+	return LongTermMemoryMaxCountDefault
+}
+
+// SetLongTermMemoryMaxCount 持久化长期记忆条数上限（<=0 视为恢复默认）。
+func SetLongTermMemoryMaxCount(n int) error {
+	if n < 0 {
+		n = 0
+	}
+	return db.Dao.Model(&Settings{}).Where("id=?", NewSettingsApi().Config.ID).UpdateColumn("long_term_memory_max_count", n).Error
+}
+
+// GetLongTermMemoryRetentionDays 读取长期记忆保留天数；未配置（<=0）时回退默认值。
+func GetLongTermMemoryRetentionDays() int {
+	var v int
+	if err := db.Dao.Model(&Settings{}).Select("long_term_memory_retention_days").Limit(1).Scan(&v).Error; err == nil && v > 0 {
+		return v
+	}
+	return LongTermMemoryRetentionDaysDefault
+}
+
+// SetLongTermMemoryRetentionDays 持久化长期记忆保留天数（<=0 视为恢复默认）。
+func SetLongTermMemoryRetentionDays(days int) error {
+	if days < 0 {
+		days = 0
+	}
+	return db.Dao.Model(&Settings{}).Where("id=?", NewSettingsApi().Config.ID).UpdateColumn("long_term_memory_retention_days", days).Error
 }
 
 type AIConfig struct {
