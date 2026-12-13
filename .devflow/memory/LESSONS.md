@@ -784,3 +784,17 @@ Wails 分支本就未实现），不是 044 引入。若盲修会为既有状态
   HEAD 就有的问题不是本批的锅；
 - "跟随上游但保留本地语义"时，常量值（如模板类型中文串）必须与本地口径核对，不能照抄上游字面值；
 - 用户可见字符串截断一律 rune-safe（`[]rune(s)[:n]`），`s[:n]` 字节切片会切出半个 UTF-8 字符。
+
+### L-83 同步批次的构建门控必须含一次真实前端构建 + 两个集合差
+044 归档时报「go build/vet/隔离测试全绿」，但首跑 vite build 即暴露 5 处前端合并回归
+（重复解构、重复声明、缺闭括号、对象误以 `})` 收尾、重复 import）——Go 侧绿灯对 JS 完全不感知。
+另发现 6 个被已提交代码 import 的新文件（app_binance.go 对、BinanceTradingPanel.vue、
+StockUnusualProfileModal.vue、markdown.js、vipStatus.js）漏 add：本机工作区有文件所以构建通过，
+新环境 fresh clone 必炸；且 bridge 缺导出（GetTdxUnusualStockProfile/BackfillTemplateAttribution/
+币安 14 个 Env 方法）让「文件同步≠能力可达」在构建期就成立。
+**规则**：
+- 批次门控 G6 编译项对含前端改动的批次必须加 `vite build`（或至少 babel 解析全部改动 .vue 脚本段）；
+- 审查时查两个集合差：(a) 前端经 wailsjs 别名导入的符号 vs bridge 实际导出（入口可达性）；
+  (b) 被已提交代码 import 的文件 vs `git ls-files` 已提交集合（漏 add 防炸）；
+- REST 化上游 Wails 方法时按既有先例定权限档（读 protected / 写 AdminRequired，同 OKX 011 口径），
+  数据层直连原函数（如 futures.*ForEnv），保证 Web 与桌面行为同源。

@@ -3,7 +3,7 @@
 //       工具调用卡片状态机、流式期间的定期 markdown 格式化定时器、
 //       发送编排（dispatch 落库消息对 + 调后端）、重新生成/编辑重发、中断收尾。
 // 会话状态与历史持久化见 ./useAgentSessions.js；UI 提示（toast/分享浮层）留在宿主组件。
-import { nextTick } from 'vue'
+import { nextTick, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { ChatWithAgent, AbortChatWithAgentBySession, SaveAIResponseResult, SendDesktopNotification } from '../../../wailsjs/go/main/App'
 import { formatMarkdown } from './format'

@@ -1,9 +1,10 @@
 <script setup>
-import {h, onBeforeMount, onMounted, ref, reactive} from 'vue'
+import {h, onBeforeMount, onMounted, ref, reactive, watch, computed} from 'vue'
 import {
   GetAllStockInfoList,
   GetAllStocks,
-  GetConfig, GetSponsorInfo, ExportTableToXLSX
+  GetConfig, GetSponsorInfo, ExportTableToXLSX,
+  EventsEmit
 } from "../services/wails-bridge.js";
 import {NButton, NInput, NTag, NText, useMessage, useNotification, NDataTable, NSpace, NPagination, NIcon} from "naive-ui";
 import sparkLine from "./stockSparkLine.vue"

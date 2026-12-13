@@ -34,7 +34,7 @@
 - 「元素在 DOM」≠「用户看得见」：浮标 `float` 态 48px 球无文字、`left` 贴边；查 `u:<uid>:go-stock.trigger.*` 形态。
 
 ## 已关闭批次 / 欠账
-- 021~044。041 上游 20 提交全量同步，新增共享表 `tdx_unusual_events`；Web LTM 仍 501 禁用；LTM prune 按 `Metadata["user"]` 分组；eino 未升级(v0.9.18 已够)。042 代理语义变更(AI 配置单独开关，关闭恒直连)；`global` 分流失效不修。044 上游 67 提交全量同步(`e8a646f..b79d582`，提交 `7e803ea`)：平铺 data 包+22 子包并存，4 个 alias/bridge 衔接；localAPI(21)/compact(12)/Gemini/飞书增强代码落地；Web LTM 仍 501 禁用；eino 仍未升级。教训 L-80~L-82(3-way merge 同步法/并存桥接/审查先核实基线)。
+- 021~044。041 上游 20 提交全量同步，新增共享表 `tdx_unusual_events`；Web LTM 仍 501 禁用；LTM prune 按 `Metadata["user"]` 分组；eino 未升级(v0.9.18 已够)。042 代理语义变更(AI 配置单独开关，关闭恒直连)；`global` 分流失效不修。044 上游 67 提交全量同步(`e8a646f..b79d582`，提交 `7e803ea`)：平铺 data 包+22 子包并存，4 个 alias/bridge 衔接；localAPI(21)/compact(12)/Gemini/飞书增强代码落地；Web LTM 仍 501 禁用；eino 仍未升级。教训 L-80~L-82(3-way merge 同步法/并存桥接/审查先核实基线)。044 运行时交付(`defa99d`+二轮)：修 5 处前端合并回归 + router.js import 段重建 + 10 文件缺失导入 + settings 广场账号脚本块补齐，浏览器 8 路由冒烟全过；补 TDX 异动画像/模板归因回填/币安交易面板 14 Env 双通道；`template_backfill` NULL 扫描修复；6 个遗漏文件入库(app_binance 对、BinanceTradingPanel、StockUnusualProfileModal、markdown.js、vipStatus.js)；dist 已换装(备份 dist-old-044)、冒烟 5 项全过。
 - 浮标：只留 `FloatingAgentAssistant`=`ChatWithAgent`(VIP2)，Web 键 `scopedKey('go-stock.trigger.signal.v2')`，admin 自动 VIP2(`wails-bridge.js:979`)。
 - 040 安全欠账(用户不修)：v1 赞助码硬编码 key 可伪造提权(仅 `/sponsor/info`)。
 - 未修：`GetChatMemoryList` 无 userID(死代码)；034 性能代价；桌面 `CreateKnowledgeBase` 丢 embedding 配置。

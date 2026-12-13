@@ -2,7 +2,7 @@
 // 币安 USDT-M 永续合约榜单：24h 行情 + 资金费率/标记价/基差，支持搜索、排序与详情查看。
 // 数据来自 fapi.binance.com；国内直连受限时由后端自动降级用户代理，仍不可达则提示配置代理。
 import {GetBinanceFuturesPremium, GetBinanceFuturesSymbols, GetBinanceFuturesTicker} from '../services/wails-bridge.js'
-import {computed, h, onBeforeUnmount, onBeforeMount, ref} from 'vue'
+import {computed, h, onBeforeUnmount, onBeforeMount, ref, watch} from 'vue'
 
 import BinanceDerivativesPanel from "./BinanceDerivativesPanel.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";

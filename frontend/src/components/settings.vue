@@ -1,5 +1,5 @@
 <script setup>
-import {h, defineComponent, onBeforeUnmount, onMounted, ref, computed} from "vue";
+import {h, defineComponent, onBeforeUnmount, onMounted, ref, computed, reactive} from "vue";
 import {
   AddPrompt,
   DelPrompt,
@@ -13,14 +13,18 @@ import {
   FetchAiModels,
   FetchAiModelInfo,
   GetContractProxy,
-  SetContractProxy
+  SetContractProxy,
+  PromptPlazaRequest
 } from "../services/wails-bridge.js";
-import {NTag, NTooltip, NIcon, useMessage} from "naive-ui";
+// 044 运行时修复：设置页广场账号块（模板已并入但脚本块丢失），补导入与实现
+import PlazaAuthModal from './plazaAuthModal.vue'
+import {NTag, NTooltip, NIcon, useMessage, useDialog} from "naive-ui";
 import {EventsEmit} from "../services/wails-bridge.js";
 import {HelpCircleFilledIcon, HelpIcon} from "tdesign-icons-vue-next";
 import {useIsWebMode} from '../composables/useResponsive'
 
 const message = useMessage()
+const dialog = useDialog()
 // Web 端不走赞助码：VIP 由本地用户管理（管理员设置 vipLevel）发放，设置页隐藏赞助码入口
 const {isWebMode} = useIsWebMode()
 
@@ -122,6 +126,60 @@ function onBinanceProxyInput(v) {
     .catch(err => message.error('合约代理保存失败: ' + (err?.response?.data?.message || err?.message || err)))
 }
 
+
+// ===== 账号（与「提示词广场」共用同一套账号与 token）=====（044 上游同步补齐脚本块）
+const plazaToken = ref(localStorage.getItem('promptPlazaToken') || '')
+const plazaUser = ref(null)
+const plazaUserLoading = ref(false)
+const plazaAuth = reactive({show: false, tab: 'login'})
+
+function openPlazaAuth(tab) {
+  plazaAuth.tab = tab || 'login'
+  plazaAuth.show = true
+}
+
+// 拉取当前登录账号信息；token 失效时清除本地登录态，避免界面停留在「已登录」
+async function fetchPlazaUser() {
+  if (!plazaToken.value) {
+    plazaUser.value = null
+    return
+  }
+  plazaUserLoading.value = true
+  try {
+    const resp = await PromptPlazaRequest('GET', formValue.value.promptPlazaApiBase, '/user/me', null, '', plazaToken.value)
+    if (resp.code !== 0) {
+      throw new Error(resp.message || '获取账号信息失败')
+    }
+    plazaUser.value = resp.data
+  } catch (e) {
+    plazaToken.value = ''
+    plazaUser.value = null
+    localStorage.removeItem('promptPlazaToken')
+  } finally {
+    plazaUserLoading.value = false
+  }
+}
+
+function onPlazaLoggedIn(data) {
+  plazaToken.value = data?.token || localStorage.getItem('promptPlazaToken') || ''
+  plazaUser.value = data?.user || null
+  fetchPlazaUser()
+}
+
+function handlePlazaLogout() {
+  dialog.warning({
+    title: '提示',
+    content: '确定要退出登录吗？退出后将无法同步 VIP、分享提示词与技能。',
+    positiveText: '确定',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      plazaToken.value = ''
+      plazaUser.value = null
+      localStorage.removeItem('promptPlazaToken')
+      message.success('已退出登录')
+    }
+  })
+}
 
 const formRef = ref(null)
 const settingsTab = ref('basic')
@@ -2496,6 +2554,14 @@ function deletePrompt(ID) {
       </template>
     </n-card>
   </n-modal>
+
+  <!-- 登录/注册/忘记密码：与「提示词广场」共用同一组件与账号（044 上游同步补齐） -->
+  <PlazaAuthModal
+    v-model:show="plazaAuth.show"
+    v-model:tab="plazaAuth.tab"
+    :api-base="formValue.promptPlazaApiBase"
+    @logged-in="onPlazaLoggedIn"
+  />
 </template>
 
 <style scoped>

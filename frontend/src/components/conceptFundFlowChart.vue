@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onBeforeUnmount, onMounted, ref, watch, computed} from "vue";
+import {onBeforeUnmount, onMounted, ref, watch, computed, nextTick} from "vue";
 import {GetConceptFundFlowListByDate, GetConceptFundFlowTopListByDate, GetAllConceptCodes, IsTradingDay, GetLatestTradingDay} from "../services/wails-bridge.js";
 import BKConstituentsModal from "./BKConstituentsModal.vue";
 import * as echarts from "echarts";

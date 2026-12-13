@@ -5,7 +5,7 @@ import {
   NButton, NCard, NDataTable, NDatePicker, NEmpty,
   NSelect, NSpace, NSpin, NTag, NTooltip, useMessage
 } from 'naive-ui'
-import {EventsOn} from '../../wailsjs/runtime'
+import {EventsOn, EventsEmit} from '../../wailsjs/runtime'
 import {
   DeleteMorningStrategy, GenerateMorningStrategyNow, GetAiConfigs, GetConfig,
   GetMorningStrategyByDate, GetMorningStrategyList, GetPromptTemplates
