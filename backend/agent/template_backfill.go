@@ -9,6 +9,7 @@ package agent
 //   - 按模板 ID 分组批量 UPDATE，重复执行不产生额外变更
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -87,20 +88,24 @@ func scanBackfillIDs(table string, sysTemplates, usrTemplates []models.PromptTem
 	defer rows.Close()
 	for rows.Next() {
 		var id uint
-		var sysID, usrID int
-		var systemPrompt, userPrompt string
+		// 044 冒烟修复：存量行归因列可能为 NULL（迁移加列未带默认值的历史行），
+		// 直接 Scan 到 int 会报「converting NULL to int is unsupported」，改用 Null 类型。
+		var sysID, usrID sql.NullInt64
+		var systemPrompt, userPrompt sql.NullString
 		if err := rows.Scan(&id, &sysID, &usrID, &systemPrompt, &userPrompt); err != nil {
 			return nil, nil, total, err
 		}
+		sysIDVal, usrIDVal := int(sysID.Int64), int(usrID.Int64)
+		sysPromptVal, usrPromptVal := systemPrompt.String, userPrompt.String
 		matched := false
-		if sysID == 0 {
-			if tid := matchBackfillID(systemPrompt, sysTemplates); tid > 0 {
+		if sysIDVal == 0 {
+			if tid := matchBackfillID(sysPromptVal, sysTemplates); tid > 0 {
 				sysIDs[tid] = append(sysIDs[tid], id)
 				matched = true
 			}
 		}
-		if usrID == 0 {
-			if tid := matchBackfillID(userPrompt, usrTemplates); tid > 0 {
+		if usrIDVal == 0 {
+			if tid := matchBackfillID(usrPromptVal, usrTemplates); tid > 0 {
 				usrIDs[tid] = append(usrIDs[tid], id)
 				matched = true
 			}

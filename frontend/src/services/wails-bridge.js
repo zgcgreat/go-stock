@@ -4918,6 +4918,22 @@ export function GetTdxUnusualEventList(query = {}) {
     .catch(err => wiringFail('GetTdxUnusualEventList', null, err));
 }
 
+// 044 上游同步：单股异动画像（看板点击股票名后的弹窗），公开数据（共享型）
+export function GetTdxUnusualStockProfile(stockCode, days = 10) {
+  if (isWailsMode()) return window.go.main.App.GetTdxUnusualStockProfile(stockCode, days);
+  return apiService.client.get('/tdx/unusual/stock-profile', { params: { stockCode: stockCode || '', days }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetTdxUnusualStockProfile', null, err));
+}
+
+// 044 上游同步：模板归因幂等回填（模板列表页「归因回填」按钮），全局维护操作
+export function BackfillTemplateAttribution() {
+  if (isWailsMode()) return window.go.main.App.BackfillTemplateAttribution();
+  return apiService.client.post('/prompts/templates/backfill-attribution', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('BackfillTemplateAttribution', null, err));
+}
+
 // 股东户数/环比/筹码集中度（公开市场数据）
 export function GetStockHolderNumData(stockCode) {
   if (isWailsMode()) return window.go.main.App.GetStockHolderNumData(stockCode);
@@ -4948,4 +4964,101 @@ export function GetLongTermMemoryRetentionSetting() {
 }
 export function SetLongTermMemoryRetentionSetting(maxCount, retentionDays) {
   return SetLtmRetention(maxCount, retentionDays)
+}
+
+// ===== 044 上游同步：币安 USDT-M 合约交易面板（桌面走 Wails 绑定，Web 走 HTTP）=====
+// 读行情/持仓/委托全员可用；写操作（下单/撤单/平仓/杠杆）走服务端全局凭据，仅管理员可执行。
+// simulated=true 走 testnet 模拟盘，false 走主网实盘（真实资金），两套密钥相互独立。
+
+export function GetBinanceTradingOverviewEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceTradingOverviewEnv(simulated);
+  return apiService.client.get('/binance/trading-overview', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceTradingOverviewEnv', null, err));
+}
+
+export function GetBinanceCandleListEnv(simulated = true, symbol = '', bar = '15m', limit = 200) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceCandleListEnv(simulated, symbol, bar, limit);
+  return apiService.client.get('/binance/candles', { params: { simulated, symbol, bar, limit }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceCandleListEnv', [], err));
+}
+
+export function GetBinanceLeverageMapEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceLeverageMapEnv(simulated);
+  return apiService.client.get('/binance/leverage-map', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceLeverageMapEnv', {}, err));
+}
+
+export function GetBinanceWalletEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceWalletEnv(simulated);
+  return apiService.client.get('/binance/wallet', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceWalletEnv', null, err));
+}
+
+export function GetBinanceAccountConfigVMEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceAccountConfigVMEnv(simulated);
+  return apiService.client.get('/binance/account-config', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceAccountConfigVMEnv', null, err));
+}
+
+export function GetBinancePositionListEnv(simulated = true, symbol = '') {
+  if (isWailsMode()) return window.go.main.App.GetBinancePositionListEnv(simulated, symbol);
+  return apiService.client.get('/binance/positions', { params: { simulated, symbol }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinancePositionListEnv', [], err));
+}
+
+export function GetBinanceOpenOrdersEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceOpenOrdersEnv(simulated);
+  return apiService.client.get('/binance/orders/open', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceOpenOrdersEnv', [], err));
+}
+
+export function GetBinanceHistoryOrdersEnv(simulated = true) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceHistoryOrdersEnv(simulated);
+  return apiService.client.get('/binance/orders/history', { params: { simulated }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceHistoryOrdersEnv', [], err));
+}
+
+export function GetBinanceFillsHistoryEnv(simulated = true, symbol = '', limit = 50) {
+  if (isWailsMode()) return window.go.main.App.GetBinanceFillsHistoryEnv(simulated, symbol, limit);
+  return apiService.client.get('/binance/fills', { params: { simulated, symbol, limit }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('GetBinanceFillsHistoryEnv', [], err));
+}
+
+export function SubmitBinanceOrderEnv(simulated = true, req = {}) {
+  if (isWailsMode()) return window.go.main.App.SubmitBinanceOrderEnv(simulated, req);
+  return apiService.client.post('/binance/orders', { simulated, orderRequest: req }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('SubmitBinanceOrderEnv', null, err));
+}
+
+export function RevokeBinanceOrderEnv(simulated = true, symbol = '', orderId = '') {
+  if (isWailsMode()) return window.go.main.App.RevokeBinanceOrderEnv(simulated, symbol, orderId);
+  return apiService.client.delete('/binance/orders', { params: { simulated, symbol, orderId }, headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('RevokeBinanceOrderEnv', null, err));
+}
+
+export function CloseBinancePositionEnv(simulated = true, symbol = '', positionSide = '', positionAmt = '') {
+  if (isWailsMode()) return window.go.main.App.CloseBinancePositionEnv(simulated, symbol, positionSide, positionAmt);
+  return apiService.client.post('/binance/positions/close',
+    { simulated, symbol, positionSide, positionAmt }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('CloseBinancePositionEnv', null, err));
+}
+
+export function SetBinanceLeverageEnv(simulated = true, symbol = '', lever = '') {
+  if (isWailsMode()) return window.go.main.App.SetBinanceLeverageEnv(simulated, symbol, lever);
+  return apiService.client.put('/binance/leverage',
+    { simulated, symbol, lever }, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(err => wiringFail('SetBinanceLeverageEnv', null, err));
 }

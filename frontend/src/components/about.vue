@@ -312,24 +312,10 @@ onMounted(() => {
         }
       }
     })
-
-  // 以「当前是否生效」为准展示，与 K线分析 / AI助手 等功能的门控同源
-  getEffectiveVip().then((res) => {
-    const lvl = Number(res?.vipLevel ?? 0);
-    vipLevel.value = Number.isNaN(lvl) ? 0 : lvl;
-    vipActive.value = !!res?.active;
-    vipReason.value = res?.reason ?? "";
-    vipStartTime.value = res?.startTime ?? "";
-    vipEndTime.value = res?.endTime ?? "";
-  }).catch(() => {
-    vipLevel.value = 0;
-    vipActive.value = false;
-    vipReason.value = "";
-  });
-
-
+  })
 
 })
+
 onBeforeUnmount(() => {
   document.removeEventListener('paste', onGlobalPaste)
   notify.destroyAll()

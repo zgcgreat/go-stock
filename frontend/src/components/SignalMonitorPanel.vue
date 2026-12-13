@@ -507,12 +507,6 @@ watch(visible, (v) => {
       bnMonitor.loadSignalStats()
       bnLiveMonitor.loadSignalStats()
     }
-    // 跨天常驻后打开面板：未改过筛选时把默认「今天」区间滚到当前自然日并重查（改过则不动）
-    const refreshed = [
-      stockMonitor.refreshDefaultFilter(),
-      ...(!isCustomBuild.value ? [okxMonitor.refreshDefaultFilter(), okxLiveMonitor.refreshDefaultFilter()] : []),
-    ]
-    if (refreshed.some(Boolean)) echoFilterInputs()
     return
   }
   // 关闭时刷新当前页签回第 1 页；全市场扫描类页签无监控实例，跳过

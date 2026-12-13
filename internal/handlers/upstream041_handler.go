@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"go-stock/backend/data"
+	tdxapi "go-stock/backend/data/tdx"
 )
 
 // wiringOK/wiringBad 定义在 legacy_api_wiring_handler.go（同包复用）。
@@ -61,6 +62,19 @@ func GetTdxUnusualEventListHandler(c *gin.Context) {
 		strings.TrimSpace(c.Query("startDate")),
 		strings.TrimSpace(c.Query("endDate")),
 	))
+}
+
+// GetTdxUnusualStockProfileHandler GET /tdx/unusual/stock-profile?stockCode=xxx&days=10
+// 044 上游新增：单股异动画像（看板点击股票名后的弹窗），公开数据（共享型）。
+// 平铺 data 包未提供包装且不可反向导入 tdx 子包（循环依赖），故 handler 直连 tdxapi。
+func GetTdxUnusualStockProfileHandler(c *gin.Context) {
+	stockCode := strings.TrimSpace(c.Query("stockCode"))
+	if stockCode == "" {
+		wiringBad(c, "stockCode 参数不能为空")
+		return
+	}
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "10"))
+	wiringOK(c, tdxapi.GetTdxUnusualStockProfile(stockCode, days))
 }
 
 // GetStockHolderNumDataHandler GET /stocks/holder-num?stockCode=xxx

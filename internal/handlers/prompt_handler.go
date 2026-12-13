@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"go-stock/backend/agent"
 	"go-stock/backend/data"
 	"go-stock/backend/db"
 	"go-stock/backend/models"
@@ -263,4 +264,16 @@ func DeletePromptTemplate(c *gin.Context) {
 		"code":    0,
 		"message": "Prompt template deleted successfully",
 	})
+}
+
+// BackfillTemplateAttributionHandler POST /prompts/templates/backfill-attribution
+// 044 上游同步：幂等回填历史推荐/回测记录缺失的模板归因（sys_prompt_id / user_prompt_id）。
+// 全局维护操作（幂等、共享数据），不区分调用用户。
+func BackfillTemplateAttributionHandler(c *gin.Context) {
+	result, err := agent.NewRecommendBacktestApi().BackfillTemplateAttribution()
+	if err != nil {
+		wiringBad(c, err.Error())
+		return
+	}
+	wiringOK(c, result)
 }

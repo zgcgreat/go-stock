@@ -333,7 +333,6 @@ import { MdPreview } from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import { ref } from 'vue'
 import { sanitizeMd } from './format'
-import { ref } from 'vue'
 
 // 043 T10：工具调用参数下钻展开状态（组件内局部状态，键为 assistantIndex-ci）
 const toolCardDetailMap = ref({})

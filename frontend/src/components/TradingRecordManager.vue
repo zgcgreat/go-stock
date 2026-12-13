@@ -39,7 +39,6 @@ import {
 import sparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
-import { GetEffectiveSponsorVip } from '../../wailsjs/go/main/App'
 import { getEffectiveVip } from '../utils/vipStatus'
 
 const message = useMessage()

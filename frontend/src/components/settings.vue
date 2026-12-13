@@ -417,24 +417,6 @@ const okxLeverOptions = [
   { label: '20x', value: '20' },
 ]
 
-// 信号下单的 K 线周期多选（options 同信号监控面板口径）
-const okxKltOptions = [
-  { label: '1 分钟', value: '1' },
-  { label: '5 分钟', value: '5' },
-  { label: '15 分钟', value: '15' },
-  { label: '30 分钟', value: '30' },
-  { label: '60 分钟', value: '60' },
-  { label: '日K', value: '101' },
-  { label: '周K', value: '102' },
-  { label: '月K', value: '103' },
-]
-
-// 交易周期过滤的多选绑定：formValue.okxSignalTradeKlts 为逗号分隔串
-const okxSignalTradeKltsSel = computed({
-  get: () => (formValue.value.okxSignalTradeKlts || '').split(',').map(s => s.trim()).filter(Boolean),
-  set: (v) => { formValue.value.okxSignalTradeKlts = (v || []).join(',') },
-})
-
 async function fetchAiModels(aiConfig) {
   if (!aiConfig.baseUrl || !aiConfig.apiKey) {
     message.warning('请先填写接口地址和 apiKey')
@@ -1045,7 +1027,7 @@ function saveConfig() {
     updateChannel: formValue.value.updateChannel,
     // 广场服务地址：提交当前选中值，后端 UpdateConfig 会按白名单校验、非法值回退默认
     promptPlazaApiBase: formValue.value.promptPlazaApiBase,
-  })
+  }
 
   if (!isWebMode.value && config.sponsorCode) {
     CheckSponsorCode(config.sponsorCode).then(res => {

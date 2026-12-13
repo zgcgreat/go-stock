@@ -697,7 +697,7 @@ const {
   renamingSessionId, renamingTitle,
   startRenameSession, confirmRenameSession, cancelRenameSession, togglePinSession,
   refreshSessionList, onSessionSearchInput,
-  setActiveSession, deleteSession, createSession, loadHistory, initDefaultExpanded
+  setActiveSession, deleteSession, createSession, loadHistory
 } = sessionsApi
 
 // ===== 044 断点续跑：列出可恢复运行 → 选一个恢复 =====

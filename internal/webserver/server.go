@@ -238,6 +238,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/tdx/unusual/type-leaders", handlers.GetTdxUnusualTypeLeadersHandler)
 			protected.GET("/tdx/unusual/type-options", handlers.GetTdxUnusualTypeOptionsHandler)
 			protected.GET("/tdx/unusual/events", handlers.GetTdxUnusualEventListHandler)
+			// 044 上游同步：单股异动画像（看板点击股票名弹窗）
+			protected.GET("/tdx/unusual/stock-profile", handlers.GetTdxUnusualStockProfileHandler)
 			protected.GET("/stocks/holder-num", handlers.GetStockHolderNumDataHandler)
 			// 041：长期记忆保留策略（全局配置）
 			protected.GET("/settings/long-term-memory-retention", handlers.GetLtmRetentionHandler)
@@ -257,6 +259,8 @@ func (ws *WebServer) initRouter() {
 			protected.POST("/stocks/ai-cron", handlers.SetStockAICronHandler)
 			protected.POST("/prompts/legacy-add", handlers.AddPromptLegacyHandler)
 			protected.POST("/prompts/legacy-del", handlers.DelPromptLegacyHandler)
+			// 044 上游同步：模板归因幂等回填（模板列表页「归因回填」按钮）
+			protected.POST("/prompts/templates/backfill-attribution", handlers.BackfillTemplateAttributionHandler)
 			// C 类 · 现有能力复用 / 确定性移植
 			protected.GET("/market/concept-fund-flow/series", handlers.GetConceptFundFlowSeriesHandler)
 			protected.GET("/market/concept-fund-flow/top-series", handlers.GetConceptFundFlowTopSeriesHandler)
@@ -280,6 +284,26 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/contracts/bitget/ticker", handlers.GetBitgetFuturesTickerHandler)
 			protected.GET("/contracts/bitget/derivatives", handlers.GetBitgetFuturesDerivativesHandler)
 			protected.GET("/contracts/bitget/funding-rate", handlers.GetBitgetFundingRateHistoryHandler)
+
+			// 044 上游同步：币安合约交易面板（读行情/持仓/委托对全员开放，
+			// 写操作用服务端全局凭据仅管理员可执行——同 OKX 011 隔离加固口径）
+			protected.GET("/binance/trading-overview", handlers.GetBinanceTradingOverviewHandler)
+			protected.GET("/binance/candles", handlers.GetBinanceCandleListHandler)
+			protected.GET("/binance/leverage-map", handlers.GetBinanceLeverageMapHandler)
+			protected.GET("/binance/wallet", handlers.GetBinanceWalletHandler)
+			protected.GET("/binance/account-config", handlers.GetBinanceAccountConfigHandler)
+			protected.GET("/binance/positions", handlers.GetBinancePositionListHandler)
+			protected.GET("/binance/orders/open", handlers.GetBinanceOpenOrdersHandler)
+			protected.GET("/binance/orders/history", handlers.GetBinanceHistoryOrdersHandler)
+			protected.GET("/binance/fills", handlers.GetBinanceFillsHistoryHandler)
+			binanceAdmin := protected.Group("")
+			binanceAdmin.Use(middleware.AdminRequired())
+			{
+				binanceAdmin.POST("/binance/orders", handlers.SubmitBinanceOrderHandler)
+				binanceAdmin.DELETE("/binance/orders", handlers.RevokeBinanceOrderHandler)
+				binanceAdmin.POST("/binance/positions/close", handlers.CloseBinancePositionHandler)
+				binanceAdmin.PUT("/binance/leverage", handlers.SetBinanceLeverageHandler)
+			}
 
 			// 007 同步：OKX（欧易）交易 + 交易所快讯（桌面端走 app_okx.go Wails 绑定）
 			protected.GET("/okx/trading-overview", handlers.GetOKXTradingOverviewHandler)
