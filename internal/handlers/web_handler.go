@@ -400,13 +400,15 @@ func GetAllStocks(c *gin.Context) {
 	})
 }
 
-// GetSponsorInfo 获取赞助信息（综合用户管理和本地配置）
+// GetSponsorInfo 获取 VIP 信息（Web 端）。
+// 2026-12-13 修订：Web 端 VIP 控制只由 Web 用户自身决定（users 表 vipLevel/vipEndAt +
+// 角色自动映射），不再读取桌面赞助码（EffectiveSponsorVipLevelForUser 是桌面解密逻辑，
+// Web 用户与桌面赞助码是两套独立来源，混用会出现「没填赞助码却按赞助码判级」的歧义）。
 func GetSponsorInfo(c *gin.Context) {
-	// 获取本地配置的赞助信息（Web 端按用户隔离解析）
 	userID, _ := middleware.GetUserIDFromContext(c)
-	level, active := data.EffectiveSponsorVipLevelForUser(userID)
+	level := 0
+	active := false
 
-	// 检查用户管理中的 VIP 信息
 	if userID > 0 {
 		var user models.User
 		if err := db.Dao.Where("id = ?", userID).First(&user).Error; err == nil {

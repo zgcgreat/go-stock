@@ -7,7 +7,10 @@
  * - 广场服务端已有权威校验：POST /user/vip 由服务端解密赞助码（客户端提交值仅作参考），
  *   GET /user/me 返回服务端裁定的 vipLevel / vipExpireAt。客户端不持有服务端私钥，无法伪造。
  *
- * 判定优先级（2026-12-07 修订：本地赞助码为第一道硬门槛）：
+ * 判定优先级（2026-12-13 修订）：
+ * - Web 端：只看 Web 用户自身 VIP（users 表 vipLevel/vipEndAt，admin 自动 VIP2），
+ *   source=web-user。不读赞助码、不查广场。
+ * - 桌面端（2026-12-07 修订：本地赞助码为第一道硬门槛）：
  *   0. 先做本地校验；本地无有效赞助码（未填/解密失败/过期）→ 直接判非 VIP，
  *      不再用服务端账号状态放行。原因：服务端账号 VIP 与本地赞助码是两套独立来源，
  *      账号可能因历史同步/试用等带有 VIP，但用户当前并未持有/填写赞助码，
@@ -29,7 +32,8 @@
 import {
   GetConfig,
   GetEffectiveSponsorVip,
-  PromptPlazaRequest
+  PromptPlazaRequest,
+  isWailsMode
 } from '../../wailsjs/go/main/App'
 
 /** 单次联网校验的硬超时：绑定调用若挂起，不能让门控点无限等待 */
@@ -154,9 +158,21 @@ async function queryServerVip() {
 
 /**
  * 获取统一 VIP 状态。返回结构与 GetEffectiveSponsorVip() 一致，额外附 source。
+ *
+ * Web 端（2026-12-13 修订）：VIP 控制只由 Web 用户自身的 VIP 等级决定
+ * （users 表 vipLevel/vipEndAt，管理员角色自动 VIP2，由管理端 PUT /users/:id/vip 维护）。
+ * 不走桌面赞助码门槛、不做广场在线强校验 —— 桌面赞助码与 Web 用户是两套独立来源。
+ *
+ * 桌面端保持原逻辑：本地赞助码为第一道硬门槛 + 广场在线强校验。
  * 无 token / 联网失败 / 服务端无记录时回退本地离线校验。
  */
 export async function getEffectiveVip() {
+  // Web 端：GetEffectiveSponsorVip() 的 Web 分支已按 Web 用户 VIP（vipLevel/vipEndAt）判定，
+  // 直接采用，不叠加任何桌面侧来源。
+  if (!isWailsMode()) {
+    return await safeLocalVip('web-user')
+  }
+
   if (inflight) return inflight
   inflight = (async () => {
     let timerHandle = null
