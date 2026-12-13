@@ -770,3 +770,109 @@ func marshalEvent(data map[string]interface{}) string {
 	bytes, _ := json.Marshal(data)
 	return string(bytes)
 }
+
+// ResumeAgentChatHandler 从 Agent 运行快照恢复对话（043 T06）。
+// SSE 输出格式与 AgentChat 完全一致（data: {...}\n\n，无 event 行，agent-DONE 哨兵），
+// 前端可直接复用现有 ChatWithAgent 的流解析，只换请求 URL。
+//
+// 隔离：快照 rootDir 按 UserRootDir(userID) 分片（保存端与恢复端对称），
+// 跨用户 runID 加载失败（Load 找不到文件）；恢复轮 ChatRequest.UserID=userID 保证工具/缓存隔离。
+// ListResumableAgentRunsHandler 列出当前用户可恢复的 Agent 运行（按 userID 分片）。
+// 只返回轻量快照元信息（ID/问题/会话/状态/时间），不含工具结果原始数据。
+func ListResumableAgentRunsHandler(c *gin.Context) {
+	userID, _ := middleware.GetUserIDFromContext(c)
+	root := agent.UserRootDir(userID)
+	runs, err := agent.NewAgentRunCheckpointStore(root).ListIncomplete()
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": -1, "message": "获取可恢复任务失败: " + err.Error(), "data": []interface{}{}})
+		return
+	}
+	items := make([]gin.H, 0, len(runs))
+	for _, r := range runs {
+		items = append(items, gin.H{
+			"runId":     r.ID,
+			"sessionId": r.SessionID,
+			"question":  r.Question,
+			"mode":      string(r.Mode),
+			"state":     string(r.State),
+			"startedAt": r.StartedAt,
+			"updatedAt": r.UpdatedAt,
+			"toolCalls": r.ToolCalls,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": items})
+}
+
+func ResumeAgentChatHandler(c *gin.Context) {
+	var req struct {
+		RunID       string `json:"runId" binding:"required"`
+		AIConfigID  int    `json:"aiConfigId"`
+		SysPromptID *int   `json:"sysPromptId"`
+		SessionID   string `json:"sessionId"`
+		MemoryCount int    `json:"memoryCount"`
+		Thinking    bool   `json:"thinking"`
+		AgentMode   string `json:"agentMode"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data", "message": "请求参数错误: " + err.Error()})
+		return
+	}
+
+	userID, _ := middleware.GetUserIDFromContext(c)
+	settingConfig := data.GetSettingConfigByUserID(userID)
+	if settingConfig == nil || len(settingConfig.AiConfigs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "AI config not found", "message": "请先配置AI模型"})
+		return
+	}
+	aiConfigID := req.AIConfigID
+	if aiConfigID == 0 {
+		aiConfigID = int(settingConfig.AiConfigs[0].ID)
+	}
+	memoryCount := req.MemoryCount
+	if memoryCount <= 0 {
+		memoryCount = 10
+	}
+
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Streaming not supported"})
+		return
+	}
+
+	aiAgent := agent.NewStockAiAgentApi()
+	msgCh := aiAgent.ResumeAgentRun(ctx, req.RunID, aiConfigID, req.SysPromptID, true, memoryCount, req.Thinking, req.AgentMode, userID)
+
+	for msg := range msgCh {
+		if msg == nil {
+			continue
+		}
+		responseData := map[string]interface{}{"role": "assistant", "sessionId": req.SessionID}
+		if msg.ReasoningContent != "" {
+			responseData["reasoning_content"] = msg.ReasoningContent
+		}
+		if msg.Content != "" {
+			responseData["content"] = msg.Content
+		}
+		if len(msg.ToolCalls) > 0 {
+			var toolCalls []map[string]interface{}
+			for _, tc := range msg.ToolCalls {
+				toolCalls = append(toolCalls, map[string]interface{}{
+					"id": tc.ID, "type": tc.Type,
+					"function": map[string]interface{}{"name": tc.Function.Name, "arguments": tc.Function.Arguments},
+				})
+			}
+			responseData["tool_calls"] = toolCalls
+		}
+		_, _ = c.Writer.Write([]byte("data: " + marshalEvent(responseData) + "\n\n"))
+		flusher.Flush()
+	}
+	donePayload := map[string]interface{}{"role": "assistant", "content": "agent-DONE", "sessionId": req.SessionID}
+	_, _ = c.Writer.Write([]byte("data: " + marshalEvent(donePayload) + "\n\n"))
+	flusher.Flush()
+}

@@ -134,8 +134,9 @@ var toolGroupMap = map[string]ToolGroup{
 	"SearchAnnouncement": GroupNewsResearch,
 
 	// DeepSeek 联网搜索/网页抓取：通用资讯类能力，归 news_research 常驻组
-	"WebSearch": GroupNewsResearch,
-	"WebFetch":  GroupNewsResearch,
+	"WebSearch":    GroupNewsResearch,
+	"WebFetch":     GroupNewsResearch,
+	"BrowserFetch": GroupNewsResearch,
 
 	// 路透社全球新闻
 	"GetReutersNews": GroupNewsResearch,

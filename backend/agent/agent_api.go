@@ -203,7 +203,9 @@ func archiveAnalysisReport(ctx context.Context, question, response string, mode 
 
 	// 异步入库长期记忆向量库（切片+embedding+写入）。
 	// 失败仅记日志，不影响归档主流程；reportPath 用于检索时追溯全文。
-	AddMemory(question, response, mode, reportPath, CurrentUserKey(""))
+	// 043 T02：userKey 从 machineID 级 CurrentUserKey("") 改为 WebUserKey(userID)，
+	// 消除多用户 Web 部署下 qa_history 的跨用户串味；桌面 userID=0 回落原 key。
+	AddMemory(question, response, mode, reportPath, WebUserKey(userID))
 }
 
 // sanitizeReportFilename 将问题文本转换为安全的文件名片段：
@@ -320,7 +322,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 		runtimeSections := buildAgentTimeContext()
 		// 注入自进化层：SOUL.md（进化规则）+ MEMORY.md（长期记忆）+ 最近 LEARNINGS + 历史相关经验。
 		// 历史相关经验优先走向量检索（按当前问题语义召回 Top-K），向量库未就绪时降级到文件名扫描。
-		runtimeSections += buildSelfEvolutionPrompt(deepAgentRootDir(), question)
+		runtimeSections += buildSelfEvolutionPrompt(deepAgentRootDir(), question, req.UserID)
 		// 项目级指令 + 用户偏好（按 userID 隔离）均可能为空。
 		runtimeSections += loadProjectInstructions("")
 		runtimeSections += loadUserProfileFor(req.UserID)
@@ -499,7 +501,8 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 			durationLabel = budget.MaxDuration.String()
 		}
 		logger.SugaredLogger.Infof("运行预算: mode=%s duration=%s maxToolCalls=%d", mode, durationLabel, budget.MaxToolCalls)
-		ctx, runner := NewAgentRunner(ctx, question, stockAiAgent.sessionID, budget, deepAgentRootDir())
+		// 043 T06：快照 rootDir 按 userID 分片（Web 多用户隔离）；桌面 userID=0 走 UserRootDir(0)=root，行为零变化。
+		ctx, runner := NewAgentRunner(ctx, question, stockAiAgent.sessionID, budget, UserRootDir(req.UserID))
 		runner.Start(mode)
 		run := runner.Run()
 		run.SetAIConfigID(aiConfigId)

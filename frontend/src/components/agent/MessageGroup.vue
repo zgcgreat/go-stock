@@ -57,6 +57,11 @@
         </div>
         <div class="msg-bubble">
           <div class="msg-content">
+            <!-- 043 T09：流式错误卡片（bridge emit 的 error 字段此前被静默吞掉） -->
+            <div v-if="group.assistantMsg.error" class="msg-error-card" role="alert">
+              <span class="msg-error-label">请求失败</span>
+              <span class="msg-error-text">{{ group.assistantMsg.error }}</span>
+            </div>
             <!-- 任务清单进度面板：write_todos 快照（[STEP]📝）与 PlanExecute content 清单（- [N] 步骤 [状态]）均解析至此 -->
             <div v-if="!conclusionOnly && group.assistantMsg.todos && group.assistantMsg.todos.length > 0" class="msg-todos-wrapper">
               <div class="msg-todos-header" @click="emit('toggle-reasoning', 'p-' + group.assistantIndex)">
@@ -98,14 +103,26 @@
                 <span v-else class="msg-tool-cards-done">已完成</span>
               </div>
               <div v-show="reasoningMap['t-' + group.assistantIndex]" class="msg-tool-cards-content">
-                <div v-for="(card, ci) in group.assistantMsg.toolCards" :key="ci" class="msg-tool-card" :title="card.args">
-                  <span class="msg-tool-status" :class="'tool-' + card.status">
-                    <span v-if="card.status === 'running'" class="msg-tool-spinner"></span>
-                    <template v-else>{{ card.status === 'success' ? '✅' : card.status === 'error' ? '❌' : '⏹' }}</template>
-                  </span>
-                  <span class="msg-tool-name">{{ card.name }}</span>
-                  <span class="msg-tool-args">{{ card.argsPreview }}</span>
-                  <span class="msg-tool-duration">{{ card.duration }}</span>
+                <div v-for="(card, ci) in group.assistantMsg.toolCards" :key="ci" class="msg-tool-card-wrap">
+                  <div
+                    class="msg-tool-card"
+                    :class="{ 'msg-tool-card-expandable': !!card.args }"
+                    :title="card.args"
+                    @click="toggleToolCardDetail(group.assistantIndex, ci)"
+                  >
+                    <span class="msg-tool-status" :class="'tool-' + card.status">
+                      <span v-if="card.status === 'running'" class="msg-tool-spinner"></span>
+                      <template v-else>{{ card.status === 'success' ? '✅' : card.status === 'error' ? '❌' : '⏹' }}</template>
+                    </span>
+                    <span class="msg-tool-name">{{ card.name }}</span>
+                    <span class="msg-tool-args">{{ card.argsPreview }}</span>
+                    <span class="msg-tool-duration">{{ card.duration }}</span>
+                    <span v-if="card.args" class="msg-tool-expand-icon">{{ toolCardDetailMap[group.assistantIndex + '-' + ci] ? '▾' : '▸' }}</span>
+                  </div>
+                  <!-- 043 T10：工具调用参数下钻（完整 JSON，核对数据来源） -->
+                  <div v-if="toolCardDetailMap[group.assistantIndex + '-' + ci] && card.args" class="msg-tool-detail">
+                    <pre>{{ formatToolArgs(card.args) }}</pre>
+                  </div>
                 </div>
               </div>
             </div>
@@ -151,6 +168,20 @@
                   class="msg-markdown"
                   @onHtmlChanged="emit('md-html-changed')"
                 />
+              </div>
+            </div>
+            <!-- 044 产物卡片：从回答提取的代码块/表格，独立折叠 + 复制 -->
+            <div v-if="!conclusionOnly && group.assistantMsg.artifacts && group.assistantMsg.artifacts.length" class="msg-artifacts-wrapper">
+              <div v-for="(art, ai) in group.assistantMsg.artifacts" :key="'art-' + ai" class="msg-artifact">
+                <div class="msg-artifact-header" @click="emit('toggle-reasoning', 'a-' + group.assistantIndex + '-' + ai)">
+                  <NIcon :component="reasoningMap['a-' + group.assistantIndex + '-' + ai] ? ChevronDownOutline : ChevronForwardOutline" size="14" />
+                  <span class="msg-artifact-title">{{ art.type === 'table' ? '📊' : '💻' }} {{ art.title }}</span>
+                  <span class="msg-artifact-lines">{{ art.lines }} 行</span>
+                  <button type="button" class="msg-artifact-copy" title="复制产物内容" @click.stop="copyArtifact(art)">复制</button>
+                </div>
+                <div v-show="reasoningMap['a-' + group.assistantIndex + '-' + ai]" class="msg-artifact-body">
+                  <pre>{{ art.body }}</pre>
+                </div>
               </div>
             </div>
             <MdPreview
@@ -301,6 +332,45 @@ import {
 import { MdPreview } from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import { sanitizeMd } from './format'
+import { ref } from 'vue'
+
+// 043 T10：工具调用参数下钻展开状态（组件内局部状态，键为 assistantIndex-ci）
+const toolCardDetailMap = ref({})
+function toggleToolCardDetail(assistantIndex, ci) {
+  const key = assistantIndex + '-' + ci
+  toolCardDetailMap.value = { ...toolCardDetailMap.value, [key]: !toolCardDetailMap.value[key] }
+}
+function formatToolArgs(args) {
+  if (!args) return ''
+  try {
+    return JSON.stringify(JSON.parse(args), null, 2)
+  } catch (_) {
+    return String(args)
+  }
+}
+
+// 044 产物卡片复制：优先 Clipboard API，失败时回退 textarea + execCommand
+function copyArtifact(art) {
+  const text = String(art?.body || '')
+  if (!text) return
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
+  } else {
+    fallbackCopy(text)
+  }
+}
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+  } catch (_) { /* 复制失败静默，不影响主流程 */ }
+}
 
 const props = defineProps({
   /** 消息组：{ id, userMsg, userIndex, assistantMsg, assistantIndex } */
@@ -510,6 +580,28 @@ function runningToolName(item) {
   min-width: 0;
   flex: 1;
 }
+/* 043 T09：流式错误卡片（light 主题 flat 风格） */
+.msg-error-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e24b4a;
+  border-radius: 8px;
+  background: #fcebeb;
+}
+.msg-error-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #a32d2d;
+}
+.msg-error-text {
+  font-size: 13px;
+  color: #791f1f;
+  line-height: 1.6;
+  word-break: break-word;
+}
 .msg-reasoning-wrapper {
   margin-bottom: 12px;
   border: 1px solid var(--n-border-color);
@@ -623,8 +715,34 @@ function runningToolName(item) {
   font-size: 12px;
   line-height: 1.5;
 }
-.msg-tool-card + .msg-tool-card {
+.msg-tool-card-wrap + .msg-tool-card-wrap {
   border-top: 1px dashed var(--n-border-color);
+}
+.msg-tool-card-expandable {
+  cursor: pointer;
+}
+.msg-tool-card-expandable:hover .msg-tool-name {
+  text-decoration: underline;
+}
+.msg-tool-expand-icon {
+  margin-left: auto;
+  color: var(--n-text-color-3);
+}
+.msg-tool-detail {
+  margin: 2px 0 8px 22px;
+  padding: 8px 10px;
+  border: 1px solid var(--n-border-color);
+  border-radius: 6px;
+  background: var(--n-color-hover);
+  max-height: 240px;
+  overflow: auto;
+}
+.msg-tool-detail pre {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .msg-tool-status {
   width: 14px;
@@ -1122,5 +1240,43 @@ function runningToolName(item) {
   height: 120px;
   border-radius: 8px;
   overflow: hidden;
+}
+
+/* ---- 044 产物卡片：代码块 / 表格折叠展示 ---- */
+.msg-artifacts-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.msg-artifact {
+  border: 1px solid var(--td-component-stroke, #e0e0e6);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.msg-artifact-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  cursor: pointer;
+  background: var(--td-bg-color-container-hover, rgba(0,0,0,.03));
+}
+.msg-artifact-header:hover { background: var(--td-bg-color-container-active, rgba(0,0,0,.06)); }
+.msg-artifact-title { flex: 1; font-size: 12px; color: var(--td-text-color-primary, inherit); }
+.msg-artifact-lines { font-size: 11px; color: var(--td-text-color-placeholder, #999); }
+.msg-artifact-copy {
+  border: none; background: transparent; cursor: pointer;
+  font-size: 11px; color: var(--td-brand-color, #0052d9); padding: 1px 4px; border-radius: 3px;
+}
+.msg-artifact-copy:hover { background: var(--td-bg-color-container-active, rgba(0,0,0,.06)); }
+.msg-artifact-body {
+  max-height: 320px; overflow: auto; padding: 8px 10px;
+  background: var(--td-bg-color-container, transparent);
+}
+.msg-artifact-body pre {
+  margin: 0; font-size: 12px; line-height: 1.6; white-space: pre-wrap;
+  word-break: break-word; color: var(--td-text-color-secondary, inherit);
+  font-family: var(--font-mono, monospace);
 }
 </style>

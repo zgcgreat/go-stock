@@ -15,7 +15,30 @@ import (
 var (
 	appCtx   context.Context
 	appCtxMu sync.RWMutex
+
+	// webRuntime Web 服务器运行时标识（Web 入口显式设置；桌面端为 false）。
+	// 用于 DeepAgents shell 默认只读等「仅 Web 多用户环境需要」的收紧策略。
+	webRuntime bool
 )
+
+// SetWebRuntime 由 web/main.go 在启动时调用，标识当前进程为 Web 服务器。
+// 桌面端不调用，保持 false，避免影响桌面既有行为。
+func SetWebRuntime(v bool) {
+	appCtxMu.Lock()
+	webRuntime = v
+	appCtxMu.Unlock()
+}
+
+// IsWebRuntime 判断是否运行在 Web 服务器进程。
+// 043 Phase6 Y1：只用显式 setter 判定，不做环境变量兜底——
+// 桌面进程若残留 GO_STOCK_WEB_PORT 环境变量会被误判为 Web，导致 shell 静默只读，
+// 违反「桌面零影响」铁律。Web 入口 web/main.go 已显式调用 SetWebRuntime(true)。
+func IsWebRuntime() bool {
+	appCtxMu.RLock()
+	v := webRuntime
+	appCtxMu.RUnlock()
+	return v
+}
 
 // SetAppCtx 设置全局 Wails 应用上下文（app startup 时调用）
 func SetAppCtx(ctx context.Context) {

@@ -2163,29 +2163,89 @@ func GetFuturesPositionTrend(c *gin.Context) {
 // 长期记忆（qa_history）本批**只做存储隔离**（向量库按 userID 分片），
 // 业务语义（记忆跨会话继承规则）不变，故此处仍返回 stub 形状。
 
-// GetLongTermMemoryAiConfigIdHandler 返回 0（自动模式默认值，前端读裸数值）
+// GetLongTermMemoryAiConfigIdHandler 返回绑定配置 ID（前端读裸数值）。
+// 043 T03：向量 embedding 配置是全局设置（非用户私有），沿用 KnowledgeBaseApi 的真实值。
 func GetLongTermMemoryAiConfigIdHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, 0)
+	c.JSON(http.StatusOK, agent.NewKnowledgeBaseApi().GetLongTermMemoryAiConfigId())
 }
 
-// SetLongTermMemoryAiConfigIdHandler Web 未启用向量库，返回 501 让前端走失败分支提示
+// SetLongTermMemoryAiConfigIdHandler 设置绑定配置 ID。
+// 043 T03：embedding 配置是全局的，Web 端仅管理员可改（fail-closed），普通用户拒绝。
 func SetLongTermMemoryAiConfigIdHandler(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
+	userID, exists := middleware.GetUserIDFromContext(c)
+	// 043 Phase6 Y3/M3：IsUserAdmin(0)=true 是桌面单用户语义，Web 不可沿用。
+	// 必须拒绝「取不到 userID」与「userID=0」两种 fail-open 边界，避免伪造/历史 token 改全局配置。
+	if !exists || userID == 0 || !data.IsUserAdmin(userID) {
+		c.JSON(http.StatusForbidden, gin.H{"code": -1, "message": "仅管理员可修改全局向量服务配置"})
+		return
+	}
+	var body struct {
+		ID int `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": -1, "message": "参数错误"})
+		return
+	}
+	if err := agent.NewKnowledgeBaseApi().SetLongTermMemoryAiConfigId(body.ID); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": -1, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
 }
 
-// GetLongTermMemoryInfoHandler 长期记忆信息（前端读 ready 等字段）
+// GetLongTermMemoryInfoHandler 长期记忆信息（前端读 ready/docCount/aiConfigId 裸对象）。
+// 043 T03：向量库全局就绪；docCount 为全局切片数（元信息，不含问答内容，不泄露隐私）。
 func GetLongTermMemoryInfoHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"ready": false, "documentCount": 0, "message": "Web端暂未启用长期记忆"})
+	info := agent.NewKnowledgeBaseApi().GetLongTermMemoryInfo()
+	if info == nil {
+		c.JSON(http.StatusOK, gin.H{"ready": false, "docCount": 0})
+		return
+	}
+	c.JSON(http.StatusOK, info)
 }
 
-// SearchLongTermMemoryHandler 长期记忆检索（前端直接当数组消费）
+// SearchLongTermMemoryHandler 长期记忆检索（前端直接当数组消费）。
+// 043 T03：userKey 从 machineID 级改为 WebUserKey(userID)，严格按用户分片；
+// 桌面 userID=0 回落原 machineID 口径。只读检索，无需 admin 门控。
 func SearchLongTermMemoryHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, []interface{}{})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	var body struct {
+		Query string `json:"query"`
+		TopK  int    `json:"topK"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Query) == "" {
+		c.JSON(http.StatusOK, []interface{}{})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	recalls := agent.SearchRelevant(ctx, body.Query, body.TopK, agent.WebUserKey(userID))
+	if recalls == nil {
+		recalls = []agent.MemoryRecall{}
+	}
+	c.JSON(http.StatusOK, recalls)
 }
 
-// ChatWithAgentKBQAHandler 知识库问答（依赖向量库，Web 未启用）
+// ChatWithAgentKBQAHandler 知识库问答（043 T07 真实化）。
+// 复用 knowledge_base_handler.go 已真实化的检索（kbUserID 隔离），不新建检索逻辑。
 func ChatWithAgentKBQAHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"code": 1, "message": "知识库功能需要 chromem-go 向量数据库支持，Web端暂未启用"})
+	userID := kbUserID(c)
+	var body struct {
+		Query string `json:"query"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Query) == "" {
+		c.JSON(http.StatusOK, gin.H{"code": -1, "message": "查询不能为空"})
+		return
+	}
+	// 复用已真实化的统一知识检索（按 userID 隔离私有 KB + 共享 KB）。
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	results, err := agent.SearchAllKnowledgeByUserID(ctx, userID, body.Query, 5)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": -1, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": results})
 }
 
 // ========== 用户画像 Handler ==========

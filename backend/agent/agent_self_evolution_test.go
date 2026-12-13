@@ -57,7 +57,7 @@ func TestSeedSoulIfMissing(t *testing.T) {
 func TestBuildSelfEvolutionPromptWithSeed(t *testing.T) {
 	dir := t.TempDir()
 
-	prompt := buildSelfEvolutionPrompt(dir, "")
+	prompt := buildSelfEvolutionPrompt(dir, "", 0)
 	if prompt == "" {
 		t.Fatal("SOUL.md 种子落盘后，自进化 prompt 不应为空")
 	}

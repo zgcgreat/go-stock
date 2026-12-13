@@ -86,6 +86,39 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     return Math.floor(ms / 60000) + 'm' + Math.round((ms % 60000) / 1000) + 's'
   }
 
+  // 044 产物卡片：从回答原文独立提取代码块 / 表格，挂到消息 artifacts。
+  // 不改 formatMarkdown 正文解析，避免影响既有 jsonMarkdown/工具卡片。
+  function extractArtifacts(raw) {
+    if (!raw || typeof raw !== 'string') return []
+    const out = []
+    const codeRe = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g
+    let m
+    while ((m = codeRe.exec(raw)) !== null) {
+      const lang = (m[1] || 'text').toLowerCase()
+      const body = m[2]
+      out.push({
+        type: 'code',
+        title: lang === 'json' ? 'JSON 数据' : lang === 'python' ? 'Python 代码' : `${lang || '文本'} 代码`,
+        lang,
+        body,
+        lines: body.split('\n').length
+      })
+    }
+    // Markdown 表格：连续以 | 开头的行（至少 2 行：表头 + 分隔）
+    const lines = raw.split('\n')
+    let i = 0
+    while (i < lines.length) {
+      if (/^\s*\|/.test(lines[i]) && i + 1 < lines.length && /^\s*\|[\s|:-]+\|?\s*$/.test(lines[i + 1])) {
+        const start = i
+        const buf = []
+        while (i < lines.length && /^\s*\|/.test(lines[i])) { buf.push(lines[i]); i++ }
+        const body = buf.join('\n')
+        out.push({ type: 'table', title: '数据表格', body, lines: buf.length })
+      } else { i++ }
+    }
+    return out.slice(0, 8) // 避免超长回答产生过多卡片
+  }
+
   // 参数预览：JSON 对象取 key=value 拼接，数组报项数，其余截断原文
   function buildArgsPreview(args) {
     const raw = (args || '').trim()
@@ -194,6 +227,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
           const fmt = formatMarkdown(last.rawContent)
           last.content = fmt.content
           if (fmt.jsonMarkdown) last.jsonMarkdown = fmt.jsonMarkdown
+          last.artifacts = extractArtifacts(last.rawContent)
         }
         if (last.rawReasoning) {
           const fmt = formatMarkdown(last.rawReasoning)
@@ -230,6 +264,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
         const fmt = formatMarkdown(last.rawContent)
         last.content = fmt.content
         if (fmt.jsonMarkdown) last.jsonMarkdown = fmt.jsonMarkdown
+        last.artifacts = extractArtifacts(last.rawContent)
       }
       if (last.rawReasoning) {
         const fmt = formatMarkdown(last.rawReasoning)
@@ -328,9 +363,30 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     // 顺带消除与 agent-chat.vue 共用全局 agent-message 事件的串扰。
     const sid = msg?.sessionId
     if (!sid) return
+    // 044 Plan 两段式：规划阶段的 SSE（独立 PLAN_SESSION_ID，不在 sessionStates 登记）
+    // 交给宿主的 planHook 收集为可编辑步骤面板；返回 true 表示已消费，不再走会话消息流。
+    if (typeof config.planHook === 'function' && config.planHook(msg)) return
     const st = sessionStates[sid]
     if (!st || st.isAborted) return
     const list = st.messages
+
+    // 043 T09：流式错误渲染。bridge 在 HTTP/读取/连接错误时 emit {error, sessionId}；
+    // 此前未消费被静默吞掉。落到当前 assistant 消息的 error 字段，由 MessageGroup 渲染错误卡片。
+    if (msg?.error) {
+      const last = list[list.length - 1]
+      if (last && last.role === 'assistant') {
+        last.error = String(msg.error)
+        last.rawContent = last.rawContent || ''
+        last.content = last.content || ''
+      }
+      st.isStreamLoad = false
+      st.sentFromFloating = false
+      // 043 Phase6 M5：错误分支不清 isAborted——保留中断态，防止迟到消息写入已停止会话
+      stopFormatTimer(sid)
+      saveHistory(sid)
+      if (sid === activeSessionId.value) nextTick(scrollToBottom)
+      return
+    }
 
     if (msg.content === 'agent-DONE' || (msg?.response_meta?.finish_reason === 'stop')) {
       st.isStreamLoad = false
@@ -348,6 +404,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
           const fmt = formatMarkdown(last.rawContent)
           last.content = fmt.content
           if (fmt.jsonMarkdown) last.jsonMarkdown = fmt.jsonMarkdown
+          last.artifacts = extractArtifacts(last.rawContent)
         }
         if (last.rawReasoning) {
           const fmt = formatMarkdown(last.rawReasoning)

@@ -1,0 +1,19 @@
+{
+  "tasks": [
+    {"id": "T01", "name": "Web用户维度key生成器", "deps": [], "wave": 1},
+    {"id": "T02", "name": "LTM向量库按userID分片", "deps": ["T01"], "wave": 1},
+    {"id": "T03", "name": "LTM四个stub handler真实化", "deps": ["T02"], "wave": 1},
+    {"id": "T04", "name": "自进化recall带userID", "deps": ["T02"], "wave": 1},
+    {"id": "T05", "name": "画像自动学习Web启用", "deps": ["T01"], "wave": 1},
+    {"id": "T06", "name": "断点恢复Web路由", "deps": [], "wave": 1},
+    {"id": "T07", "name": "Agent KB QA链路真实化", "deps": ["T01"], "wave": 1},
+    {"id": "T08", "name": "SSE多会话key派生", "deps": [], "wave": 2},
+    {"id": "T09", "name": "流式错误渲染", "deps": ["T08"], "wave": 2},
+    {"id": "T10", "name": "工具结果下钻", "deps": [], "wave": 2},
+    {"id": "T11", "name": "内置工具接ToolSearch", "deps": [], "wave": 3},
+    {"id": "T12", "name": "工具检索负向回归", "deps": ["T11"], "wave": 3},
+    {"id": "T13", "name": "WebFetch浏览器工具增强", "deps": [], "wave": 4},
+    {"id": "T14", "name": "只读沙箱Web可达", "deps": [], "wave": 4},
+    {"id": "T15", "name": "横切隔离负向回归", "deps": ["T07", "T09", "T12"], "wave": 4}
+  ]
+}

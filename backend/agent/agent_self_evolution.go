@@ -99,7 +99,8 @@ func seedSoulIfMissing(rootDir string) {
 // 全部内容缺失时返回空字符串，不向系统提示词注入空段落。
 //
 // question 参数：当前用户问题，用于向量检索语义匹配；为空时跳过向量检索，直接走文件名扫描。
-func buildSelfEvolutionPrompt(rootDir, question string) string {
+// userID 参数（043 T04）：Web 用户 ID，用于向量召回按用户分片；桌面 userID=0 回落 machineID 口径。
+func buildSelfEvolutionPrompt(rootDir, question string, userID uint) string {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.SugaredLogger.Errorf("panic in buildSelfEvolutionPrompt: %v", r)
@@ -120,7 +121,7 @@ func buildSelfEvolutionPrompt(rootDir, question string) string {
 	seedSoulIfMissing(rootDir)
 	soul := loadSoul(rootDir)
 	memory := loadMemory(rootDir)
-	recall := loadLastSessionRecall(rootDir, question)
+	recall := loadLastSessionRecall(rootDir, question, userID)
 
 	soulLines, memoryLines := maxSoulLines, maxMemoryLines
 	learnCount := maxRecentLearnings
@@ -285,12 +286,12 @@ func rebuildLearnings(head string, records []string) string {
 //	文件名格式：HHMMSS_问题摘要.md（由 sanitizeReportFilename 生成）。
 //
 // 无任何历史数据时返回空字符串。
-func loadLastSessionRecall(rootDir, question string) string {
-	// 主路径：向量检索
+func loadLastSessionRecall(rootDir, question string, userID uint) string {
+	// 主路径：向量检索（043 T04：userKey 从 machineID 级改为 WebUserKey(userID)，消除跨用户串味）
 	if strings.TrimSpace(question) != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if recalls := SearchRelevant(ctx, question, recallMaxQuestions, CurrentUserKey("")); len(recalls) > 0 {
+		if recalls := SearchRelevant(ctx, question, recallMaxQuestions, WebUserKey(userID)); len(recalls) > 0 {
 			return FormatMemoryRecall(recalls, recallMaxQuestions)
 		}
 	}

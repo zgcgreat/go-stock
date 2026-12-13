@@ -42,8 +42,12 @@ func BuildAgentResumePrompt(snapshot AgentRunSnapshot) string {
 
 // ResumeAgentRun 从本地快照启动一个新的恢复批次，旧快照保留用于审计。
 // 新批次会使用原问题、原会话和快照上下文，但拥有新的运行 ID。
-func (receiver StockAiAgent) ResumeAgentRun(ctx context.Context, runID string, aiConfigID int, sysPromptID *int, memoryMode bool, memoryCount int, thinkingMode bool, agentMode string) chan *schema.Message {
-	store := NewAgentRunCheckpointStore(deepAgentRootDir())
+//
+// 043 T06：新增 userID 参数，快照 rootDir 按 UserRootDir(userID) 分片，
+// 与保存端（NewAgentRunner 传 UserRootDir(req.UserID)）对称，防止 Web 多用户跨用户加载快照。
+// 桌面 userID=0 走 UserRootDir(0)=root，行为零变化。
+func (receiver StockAiAgent) ResumeAgentRun(ctx context.Context, runID string, aiConfigID int, sysPromptID *int, memoryMode bool, memoryCount int, thinkingMode bool, agentMode string, userID uint) chan *schema.Message {
+	store := NewAgentRunCheckpointStore(UserRootDir(userID))
 	snapshot, err := store.Load(runID)
 	if err != nil {
 		return failedAgentMessageChannel(fmt.Sprintf("❌ 无法加载 Agent 运行快照：%v", err))
@@ -65,6 +69,7 @@ func (receiver StockAiAgent) ResumeAgentRun(ctx context.Context, runID string, a
 	}
 	return receiver.ChatWithContext(ctx, ChatRequest{
 		Question:              snapshot.Question,
+		UserID:                userID, // 043 T06：恢复轮注入 userID，保证工具/缓存隔离不失效
 		AIConfigID:            aiConfigID,
 		SysPromptID:           sysPromptID,
 		MemoryMode:            memoryMode,

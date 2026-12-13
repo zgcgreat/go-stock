@@ -111,7 +111,12 @@ function createSSEConnection(key) {
 }
 
 // 清理 SSE 连接记录（错误/中断分支统一调用，避免连接泄漏）
-function cleanupSSE(key) {
+// 043 Phase6 Y2：可传 conn 做身份校验——旧连接被 abort 后其异步回调不得误删同 key 的新连接。
+function cleanupSSE(key, conn) {
+  if (conn) {
+    const current = sseConnections.get(key);
+    if (current && current !== conn) return; // 已被同 key 新连接取代，不删
+  }
   sseConnections.delete(key);
   sseKeys.delete(key);
 }
@@ -220,8 +225,7 @@ function connectSSE(url, body, eventName, doneMsg = 'DONE') {
       // ===== 新增：检查是否已被取消 =====
       if (conn.aborted) {
         try { reader.releaseLock(); } catch(e) { /* ignore */ }
-        sseConnections.delete(connKey);
-        sseKeys.delete(connKey);
+        cleanupSSE(connKey, conn); // 身份校验：不误删同 key 新连接
         return;
       }
       reader.read().then(({ done, value }) => {
@@ -229,8 +233,7 @@ function connectSSE(url, body, eventName, doneMsg = 'DONE') {
           if (buffer.trim()) processLine(buffer);
           try { reader.releaseLock(); } catch(e) { /* ignore */ }
           EventsEmit(eventName, doneMsg);
-          sseConnections.delete(connKey);
-          sseKeys.delete(connKey);
+          cleanupSSE(connKey, conn);
           return;
         }
         buffer += decoder.decode(value, { stream: true });
@@ -239,12 +242,15 @@ function connectSSE(url, body, eventName, doneMsg = 'DONE') {
         lines.forEach(processLine);
         read();
       }).catch(err => {
-        console.error('SSE read error:', err);
         try { reader.releaseLock(); } catch(e) { /* ignore */ }
-        // ===== 修复：区分异常中断和正常完成 =====
+        // 043 Phase6 M5：主动取消（abort）不 emit error，避免用户点"停止"却闪红错误卡片
+        if (conn.aborted || (err && err.name === 'AbortError')) {
+          cleanupSSE(connKey, conn);
+          return;
+        }
+        console.error('SSE read error:', err);
         EventsEmit(eventName, { content: doneMsg, truncated: true, error: err.message });
-        sseConnections.delete(connKey);
-        sseKeys.delete(connKey);
+        cleanupSSE(connKey, conn);
       });
     }
     read();
@@ -1175,7 +1181,10 @@ export function Hide() {
 
 export function AbortChatWithAgent() {
   if (isWailsMode()) return window.go.main.App.AbortChatWithAgent();
-  abortSSEByKey('ChatWithAgent');
+  // 043 T08：无参中止 = 中止所有会话的 Agent 流（含按 sessionId 派生的 key）。
+  for (const key of Array.from(sseKeys)) {
+    if (key === 'ChatWithAgent' || key.startsWith('ChatWithAgent:')) abortSSEByKey(key);
+  }
   return Promise.resolve();
 }
 
@@ -1548,7 +1557,8 @@ export function ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, ar
   if (isWailsMode()) return window.go.main.App.ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
 
   // ===== 使用 SSE 管理器替代全局 window._abortAgentStream =====
-  const connKey = 'ChatWithAgent';
+  // 043 T08：connKey 按 sessionId 派生，避免多会话并发时互相顶掉连接。
+  const connKey = arg8 ? `ChatWithAgent:${arg8}` : 'ChatWithAgent';
   const conn = createSSEConnection(connKey);
 
   // 视觉理解：arg10 = 图片列表 JSON 字符串（http(s) 外链或 base64 data URL），解析为数组随请求体下发
@@ -1635,8 +1645,7 @@ export function ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, ar
     function read() {
       if (conn.aborted) {
         try { reader.releaseLock(); } catch(e) { /* ignore */ }
-        sseConnections.delete(connKey);
-        sseKeys.delete(connKey);
+        cleanupSSE(connKey, conn);
         return;
       }
       reader.read().then(({ done, value }) => {
@@ -1645,8 +1654,7 @@ export function ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, ar
           try { reader.releaseLock(); } catch(e) { /* ignore */ }
           // 服务端正常流应有 agent-DONE 哨兵；流意外截断时兜底补发（带 sessionId 供前端路由）
           EventsEmit('agent-message', { content: 'agent-DONE', sessionId: arg8 || '' });
-          sseConnections.delete(connKey);
-          sseKeys.delete(connKey);
+          cleanupSSE(connKey, conn);
           return;
         }
         buffer += decoder.decode(value, { stream: true });
@@ -1655,12 +1663,16 @@ export function ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, ar
         lines.forEach(processLine);
         read();
       }).catch(err => {
-        console.error('ChatWithAgent SSE read error:', err);
         try { reader.releaseLock(); } catch(e) { /* ignore */ }
+        // 043 Phase6 M5/Y2：主动取消不 emit error，不误删同 key 新连接
+        if (conn.aborted || (err && err.name === 'AbortError')) {
+          cleanupSSE(connKey, conn);
+          return;
+        }
+        console.error('ChatWithAgent SSE read error:', err);
         EventsEmit('agent-message', { role: 'assistant', content: '', error: `流式读取错误: ${err.message || '连接中断'}`, sessionId: arg8 || '' });
         EventsEmit('agent-message', { content: 'agent-DONE', sessionId: arg8 || '' });
-        sseConnections.delete(connKey);
-        sseKeys.delete(connKey);
+        cleanupSSE(connKey, conn);
       });
     }
     read();
@@ -1672,6 +1684,109 @@ export function ChatWithAgent(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, ar
     EventsEmit('agent-message', { content: 'agent-DONE', sessionId: arg8 || '' });
   });
 
+  return Promise.resolve();
+}
+
+// ===== 044 断点续跑 =====
+// ListResumableAgentRuns：列出当前用户可恢复的运行快照（桌面端无此能力，返回空数组）
+export function ListResumableAgentRuns() {
+  if (isWailsMode()) return Promise.resolve([]);
+  return apiService.client.get('/ai/agent-runs', { headers: getAuthHeaders() })
+    .then(r => {
+      const body = r.data;
+      if (body && body.code !== 0) return [];
+      return Array.isArray(body?.data) ? body.data : [];
+    })
+    .catch(() => []);
+}
+
+// ResumeAgentChat：恢复指定 runID 的运行，SSE 事件沿用 agent-message（带 sessionId 供组件路由）。
+// 签名对齐 ChatWithAgent 的 sessionId/配置参数，返回 Promise<void>；中止走 AbortChatWithAgentBySession。
+export function ResumeAgentChat(runId, aiConfigId, sessionId, thinking, agentMode) {
+  if (isWailsMode()) return Promise.resolve();
+  const sid = sessionId || '';
+  const key = sid ? `ChatWithAgent:${sid}` : 'ChatWithAgent';
+  const conn = createSSEConnection(key);
+  const controller = new AbortController();
+  conn.controller = controller;
+  const baseURL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+  const token = localStorage.getItem('token');
+  const origin = window.location.origin;
+  const fullUrl = baseURL.startsWith('http')
+    ? `${baseURL}/ai/agent-resume`
+    : `${origin}${baseURL}/ai/agent-resume`;
+
+  fetch(fullUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      runId,
+      aiConfigId: toIntOrZero(aiConfigId),
+      sessionId: sid,
+      thinking: !!thinking,
+      agentMode: agentMode || '',
+    }),
+    signal: controller.signal,
+  }).then(response => {
+    if (!response.ok) {
+      handleSSEHttpError(response, key).then(errorMsg => {
+        EventsEmit('agent-message', { role: 'assistant', content: '', error: errorMsg, sessionId: sid });
+        EventsEmit('agent-message', { content: 'agent-DONE', sessionId: sid });
+      });
+      return;
+    }
+    const reader = response.body.getReader();
+    conn.reader = reader;
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    function processLine(line) {
+      if (conn.aborted) return;
+      if (!line.trim()) return;
+      if (!line.startsWith('data:')) return;
+      const raw = line.slice(5).trim();
+      try {
+        const parsed = JSON.parse(raw);
+        EventsEmit('agent-message', parsed);
+      } catch {
+        if (raw) EventsEmit('agent-message', { role: 'assistant', content: raw, sessionId: sid });
+      }
+    }
+    function read() {
+      if (conn.aborted) {
+        try { reader.releaseLock(); } catch (e) { /* ignore */ }
+        cleanupSSE(key, conn);
+        return;
+      }
+      reader.read().then(({ done, value }) => {
+        if (done) {
+          if (buffer.trim()) processLine(buffer);
+          try { reader.releaseLock(); } catch (e) { /* ignore */ }
+          EventsEmit('agent-message', { content: 'agent-DONE', sessionId: sid });
+          cleanupSSE(key, conn);
+          return;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        lines.forEach(processLine);
+        read();
+      }).catch(err => {
+        try { reader.releaseLock(); } catch (e) { /* ignore */ }
+        if (conn.aborted || (err && err.name === 'AbortError')) { cleanupSSE(key, conn); return; }
+        EventsEmit('agent-message', { role: 'assistant', content: '', error: `恢复读取失败: ${err.message || '连接中断'}`, sessionId: sid });
+        EventsEmit('agent-message', { content: 'agent-DONE', sessionId: sid });
+        cleanupSSE(key, conn);
+      });
+    }
+    read();
+  }).catch(err => {
+    if (err.name === 'AbortError') return;
+    EventsEmit('agent-message', { role: 'assistant', content: '', error: `恢复连接失败: ${err.message || '网络错误'}`, sessionId: sid });
+    EventsEmit('agent-message', { content: 'agent-DONE', sessionId: sid });
+  });
   return Promise.resolve();
 }
 
@@ -4005,11 +4120,11 @@ export function AbortSummaryStockNewsByEvent(eventName) {
 }
 
 // [007] AbortChatWithAgentBySession 中断指定会话进行中的 Agent 运行。
-// Web 模式：/ai/agent-chat SSE 用固定连接 key（ChatWithAgent），新请求自动顶掉旧流；
-// 此处中断当前活跃流即等价桌面的按会话中止（服务端 ctx 随断连取消）。
+// 043 T08：SSE key 改为按 sessionId 派生（与 ChatWithAgent 对称），实现真正的按会话中止；
+// 服务端 ctx 随断连取消。无 sessionId 时回落旧固定 key。
 export function AbortChatWithAgentBySession(sessionId) {
   if (isWailsMode()) return window.go.main.App.AbortChatWithAgentBySession(sessionId);
-  abortSSEByKey('ChatWithAgent');
+  abortSSEByKey(sessionId ? `ChatWithAgent:${sessionId}` : 'ChatWithAgent');
   return Promise.resolve();
 }
 

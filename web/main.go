@@ -32,6 +32,8 @@ func main() {
 		BuildKey = "cc1e0d684e32f176c56ff1fcf384dcd9"
 	}
 	data.SponsorDecryptKeyHex = BuildKey
+	// Web 服务器运行时标识：DeepAgents shell 默认只读等收紧策略据此启用。
+	data.SetWebRuntime(true)
 
 	port := os.Getenv("GO_STOCK_WEB_PORT")
 	if port == "" {

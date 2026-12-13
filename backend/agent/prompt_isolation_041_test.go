@@ -65,8 +65,16 @@ func TestRecallCacheNotUsed(t *testing.T) {
 			t.Fatalf("禁止引入无 user 键的召回缓存符号：%s（L-70 跨用户串味）", forbidden)
 		}
 	}
-	if !strings.Contains(src, "loadLastSessionRecall(rootDir, question)") {
-		t.Fatal("recall 必须直连 loadLastSessionRecall（用户维度检索）")
+	if !strings.Contains(src, "loadLastSessionRecall(rootDir, question, userID)") {
+		t.Fatal("recall 必须直连 loadLastSessionRecall(rootDir, question, userID)（043 T04：按 userID 分片检索）")
+	}
+	// 043 T04 增强：recall 的 SearchRelevant 必须用 WebUserKey(userID)，
+	// 禁止退回 machineID 级 CurrentUserKey("")（多用户 Web 串味）。
+	if strings.Contains(src, "SearchRelevant(ctx, question, recallMaxQuestions, CurrentUserKey(\"\"))") {
+		t.Fatal("recall 禁止使用 CurrentUserKey(\"\")（无 userID，跨用户串味）")
+	}
+	if !strings.Contains(src, "SearchRelevant(ctx, question, recallMaxQuestions, WebUserKey(userID))") {
+		t.Fatal("recall 必须使用 WebUserKey(userID)（043 T04 用户维度分片）")
 	}
 }
 

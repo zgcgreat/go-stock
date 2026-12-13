@@ -122,6 +122,8 @@ func (ws *WebServer) initRouter() {
 
 			protected.POST("/ai/analyze", handlers.AITradeAnalyze)
 			protected.POST("/ai/agent-chat", handlers.AgentChat)
+			protected.POST("/ai/agent-resume", handlers.ResumeAgentChatHandler) // 043 T06：断点恢复（按 userID 分片）
+			protected.GET("/ai/agent-runs", handlers.ListResumableAgentRunsHandler) // 044：列出可恢复运行（按 userID 分片）
 			protected.POST("/ai/upload-image", handlers.UploadImageHandler)
 			protected.GET("/ai/configs", handlers.GetAIConfigs)
 			protected.PUT("/ai/configs", handlers.UpdateAiConfigs)

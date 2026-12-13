@@ -35,6 +35,9 @@
             <div class="panel-header">
               <span class="panel-title">go-stock AI Agent 助手</span>
               <div class="panel-actions">
+                <NButton size="small" quaternary @click="openResumeDialog" title="恢复中断的任务">
+                  ⟲ 继续上次
+                </NButton>
                 <NButton size="small" quaternary @click="createSession" title="开始新对话">
                   新对话
                 </NButton>
@@ -206,6 +209,33 @@
             <Transition name="hint-fade">
               <button v-if="userScrolledUp" class="scroll-bottom-btn" :class="{ dark: darkTheme }" title="回到底部（恢复跟随最新输出）" @click="scrollToBottom(true)">↓</button>
             </Transition>
+
+            <!-- 044 Plan 两段式：执行计划预览/编辑面板 -->
+            <div v-if="planStage !== 'idle'" class="floating-plan-panel" :class="{ dark: darkTheme }">
+              <div class="floating-plan-header">
+                <span class="floating-plan-title">🧠 执行计划 · 请先确认</span>
+                <span v-if="planStage === 'planning'" class="floating-plan-status">正在生成步骤…</span>
+                <button v-else type="button" class="floating-plan-icon-btn" title="关闭并放弃计划" @click="cancelPlan">✕</button>
+              </div>
+              <div class="floating-plan-question" :title="planQuestion">{{ planQuestion }}</div>
+              <div v-if="planError" class="floating-plan-error">{{ planError }}</div>
+              <div v-if="planStage === 'review'" class="floating-plan-steps">
+                <div v-for="(td, i) in planTodos" :key="i" class="floating-plan-step">
+                  <span class="floating-plan-step-idx">{{ i + 1 }}</span>
+                  <input v-if="td.editing" v-model="td.text" class="floating-plan-step-input"
+                         :ref="el => { planEditRefs[i] = el }"
+                         @keyup.enter="togglePlanEdit(i)" />
+                  <span v-else class="floating-plan-step-text" @click="togglePlanEdit(i)" title="点击编辑">{{ td.text }}</span>
+                  <button type="button" class="floating-plan-icon-btn" :title="td.editing ? '完成编辑' : '编辑步骤'" @click="togglePlanEdit(i)">{{ td.editing ? '✓' : '✏️' }}</button>
+                  <button type="button" class="floating-plan-icon-btn" title="删除此步骤" @click="removePlanStep(i)">✕</button>
+                </div>
+                <button type="button" class="floating-plan-add" @click="addPlanStep">+ 添加步骤</button>
+              </div>
+              <div v-if="planStage === 'review'" class="floating-plan-actions">
+                <button type="button" class="floating-plan-confirm" :disabled="planTodos.every(t => !t.text.trim())" @click="confirmPlan">▶ 确认并执行</button>
+                <button type="button" class="floating-plan-cancel" @click="cancelPlan">取消</button>
+              </div>
+            </div>
             </div>
 
             <div class="chat-footer">
@@ -521,6 +551,22 @@
       />
     </div>
   </NModal>
+
+  <!-- 044 断点续跑：恢复中断的任务 -->
+  <NModal v-model:show="resumeDialogShow" preset="card" title="⟲ 恢复中断的任务" style="width: min(520px, 92vw)" :z-index="10010">
+    <div v-if="resumeLoading" class="resume-loading"><NSpin size="small" /> 正在获取可恢复任务…</div>
+    <NEmpty v-else-if="resumableRuns.length === 0" description="暂无中断的任务。中断运行中的对话后，这里会出现可继续的任务。">
+      <template #extra>
+        <NButton size="small" @click="resumeDialogShow = false">知道了</NButton>
+      </template>
+    </NEmpty>
+    <div v-else class="resume-run-list">
+      <div v-for="run in resumableRuns" :key="run.runId" class="resume-run-item" @click="resumeRun(run)">
+        <div class="resume-run-title">{{ run.question || run.title || '未命名任务' }}</div>
+        <div class="resume-run-meta">{{ run.mode || '默认模式' }} · {{ run.updatedAt || run.createdAt || '' }}</div>
+      </div>
+    </div>
+  </NModal>
 </template>
 
 <script setup>
@@ -555,7 +601,11 @@ import {
   SaveImage,
   SubmitAgentFeedback,
   UploadImageToImageBed,
-  ExportSessionMarkdown
+  ExportSessionMarkdown,
+  ChatWithAgent,
+  AbortChatWithAgentBySession,
+  ListResumableAgentRuns,
+  ResumeAgentChat
 } from '../../wailsjs/go/main/App'
 import { models } from '../../wailsjs/go/models'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
@@ -640,8 +690,43 @@ const {
   renamingSessionId, renamingTitle,
   startRenameSession, confirmRenameSession, cancelRenameSession, togglePinSession,
   refreshSessionList, onSessionSearchInput,
-  setActiveSession, deleteSession, createSession, loadHistory
+  setActiveSession, deleteSession, createSession, loadHistory, ensureSessionState
 } = sessionsApi
+
+// ===== 044 断点续跑：列出可恢复运行 → 选一个恢复 =====
+const resumeDialogShow = ref(false)
+const resumableRuns = ref([])
+const resumeLoading = ref(false)
+function openResumeDialog() {
+  if (isStreamLoad.value) {
+    message.warning('请等待当前回答结束')
+    return
+  }
+  if (planStage.value === 'planning') {
+    message.warning('请先完成或取消当前规划')
+    return
+  }
+  resumeLoading.value = true
+  resumableRuns.value = []
+  resumeDialogShow.value = true
+  ListResumableAgentRuns().then((list) => {
+    resumableRuns.value = Array.isArray(list) ? list : []
+  }).catch((e) => {
+    message.error('获取可恢复任务失败：' + String(e?.message || e))
+  }).finally(() => { resumeLoading.value = false })
+}
+function resumeRun(run) {
+  if (!run?.runId) return
+  const configId = aiConfigId.value ?? aiConfigOptions.value[0]?.value ?? 0
+  // 新建会话承载恢复流：登记状态后激活，SSE 事件按新 sessionId 走常规渲染
+  const sid = `resume-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  ensureSessionState(sid)
+  setActiveSession(sid)
+  resumeDialogShow.value = false
+  ResumeAgentChat(run.runId, configId, sid, thinkingMode.value, run.mode || agentMode.value).catch((e) => {
+    message.error('恢复任务失败：' + String(e?.message || e))
+  })
+}
 
 const aiConfigOptions = ref([])
 const aiConfigId = ref(null)
@@ -703,9 +788,113 @@ const agentMode = ref(localStorage.getItem(sk(STORAGE_KEY_AGENT_MODE)) || 'deepa
 const agentModeOptions = [
   { label: '🤖 自动选择', value: 'auto' },
   { label: '⚡ 快速模式', value: 'react' },
-  { label: '🧠 规划模式', value: 'plan_execute' },
+  { label: '🧠 规划模式（先确认）', value: 'plan_execute' },
   { label: '🔬 DeepAgents', value: 'deepagents' },
 ]
+
+// ===== 044 Plan 两段式（浮标）：规划请求 → 可编辑步骤面板 → 确认后才执行 =====
+// 用独立 sessionId 收流，不进 sessionStates（由 useAgentStream 的 planHook 拦截）。
+const PLAN_SESSION_ID = `agent-plan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+const planStage = ref('idle') // idle | planning | review
+const planDraft = ref('')
+const planTodos = ref([])
+const planQuestion = ref('')
+const planError = ref('')
+const planEditRefs = ref({})
+
+// 把模型回复里的编号步骤解析为可编辑清单（与独立页 planLinesToTodos 同口径）
+function parsePlanLines(raw) {
+  const out = []
+  const seen = new Set()
+  for (const line of String(raw || '').split('\n')) {
+    const m = line.match(/^\s*(?:\d+[.、)]|[-*])\s*(.+?)\s*$/)
+    if (!m) continue
+    let text = m[1].trim()
+    // 去掉模型爱加的 [FACT_CHECK] 之类尾注，避免污染步骤文案
+    text = text.replace(/\s*\[[A-Z_]+\][\s\S]*$/, '').trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    out.push({ text, editing: false })
+  }
+  return out
+}
+
+// planHook：由 useAgentStream.onAgentMessage 在会话路由前调用；返回 true 表示已消费该事件
+function planHook(msg) {
+  if (planStage.value !== 'planning' || msg?.sessionId !== PLAN_SESSION_ID) return false
+  if (msg?.error) {
+    planError.value = String(msg.error)
+    planStage.value = 'review'
+    return true
+  }
+  if (msg.content === 'agent-DONE' || msg?.response_meta?.finish_reason === 'stop') {
+    const todos = parsePlanLines(planDraft.value)
+    planTodos.value = todos
+    if (!todos.length) planError.value = '未能从模型回复中解析出步骤，可手动添加'
+    planStage.value = 'review'
+    return true
+  }
+  if (msg.reasoning_content && !msg.reasoning_content.startsWith('[STATS]') && !msg.reasoning_content.startsWith('[STEP]')) {
+    planDraft.value += msg.reasoning_content
+  }
+  if (msg.content && msg.content !== 'agent-DONE') planDraft.value += msg.content
+  return true
+}
+
+function resetPlan() {
+  planStage.value = 'idle'
+  planDraft.value = ''
+  planTodos.value = []
+  planQuestion.value = ''
+  planError.value = ''
+  planEditRefs.value = {}
+}
+
+// 第一段：只让模型列步骤，不执行工具
+function startPlanning(text, images) {
+  const configId = aiConfigId.value ?? aiConfigOptions.value[0]?.value ?? 0
+  if (!configId) {
+    message.warning('请先配置并选择 AI 模型')
+    return
+  }
+  planQuestion.value = text
+  planDraft.value = ''
+  planTodos.value = []
+  planError.value = ''
+  planStage.value = 'planning'
+  const planningPrompt = `请仅为下面这个任务制定执行计划，不要执行任何工具、不要给出最终答案。\n要求：只输出一个编号步骤列表，每行一步，格式为「1. 步骤描述」，不要输出其它解释文字，步骤控制在 3-8 步。\n\n任务：${text}`
+  ChatWithAgent(
+    planningPrompt, configId,
+    selectedSkillDirs.value.length ? null : sysPromptId.value,
+    memoryMode.value, memoryCount.value, thinkingMode.value,
+    'react', PLAN_SESSION_ID,
+    selectedSkillDirs.value.join(','), images.length ? JSON.stringify(images) : ''
+  ).catch((error) => {
+    planError.value = String(error?.message || error)
+    planStage.value = 'review'
+  })
+}
+
+function addPlanStep() { planTodos.value = [...planTodos.value, { text: '', editing: true }] }
+function removePlanStep(i) { planTodos.value = planTodos.value.filter((_, idx) => idx !== i) }
+function togglePlanEdit(i) {
+  const next = planTodos.value.slice()
+  next[i] = { ...next[i], editing: !next[i].editing }
+  planTodos.value = next
+}
+function cancelPlan() {
+  if (planStage.value === 'planning') AbortChatWithAgentBySession(PLAN_SESSION_ID).catch(() => {})
+  resetPlan()
+}
+function confirmPlan() {
+  const steps = planTodos.value.map(t => t.text.trim()).filter(Boolean)
+  if (!steps.length) { planError.value = '请至少保留一个步骤'; return }
+  const confirmed = `${planQuestion.value}\n\n请严格按以下已确认的执行计划完成任务：\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\n执行时不要修改计划，如需调整请先说明。`
+  resetPlan()
+  inputValue.value = confirmed
+  const images = pendingImages.value.map(i => i.url).filter(Boolean)
+  nextTick(() => dispatchAgentMessage(confirmed, images))
+}
 
 watch(agentMode, (val) => {
   if (val === 'react') showHint('⚡ 快速模式推荐使用DeepSeek最新版')
@@ -764,7 +953,8 @@ const {
   config: {
     aiConfigId, aiConfigOptions, sysPromptId, selectedSkillDirs,
     memoryMode, memoryCount, thinkingMode, agentMode,
-    inputValue, pendingImages, panelVisible
+    inputValue, pendingImages, panelVisible,
+    planHook
   }
 })
 
@@ -1714,6 +1904,11 @@ function sendMessage() {
   stockResults.value = []
   // @引用标记展开：@我的持仓/@我的自选股 替换为上下文数据块（引用在前、正文在后）
   text = expandAtReferences(text)
+  // 044 Plan 两段式：规划模式先出可编辑计划，确认后才执行（不直接落库消息对）
+  if (agentMode.value === 'plan_execute' && planStage.value !== 'review') {
+    startPlanning(text, images)
+    return
+  }
   dispatchAgentMessage(text, images)
 }
 
@@ -2835,6 +3030,90 @@ onBeforeUnmount(() => {
 .fade-leave-to {
   opacity: 0;
 }
+
+/* ---- 044 Plan 两段式：执行计划面板 ---- */
+.floating-plan-panel {
+  flex-shrink: 0;
+  max-height: 42%;
+  overflow: auto;
+  margin: 6px 14px 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--n-border-color, #e0e0e6);
+  border-radius: 8px;
+  background: var(--n-color, #fff);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .06);
+}
+.floating-plan-panel.dark {
+  background: var(--n-color, #252528);
+  border-color: var(--n-border-color, #3a3a3d);
+}
+.floating-plan-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.floating-plan-title { font-size: 13px; font-weight: 600; color: var(--n-text-color-1); flex: 1; }
+.floating-plan-status { font-size: 11px; color: var(--n-text-color-3); }
+.floating-plan-icon-btn {
+  border: none; background: transparent; cursor: pointer;
+  color: var(--n-text-color-3); font-size: 12px; padding: 1px 5px; border-radius: 4px;
+}
+.floating-plan-icon-btn:hover { color: var(--n-primary-color, #18a058); background: var(--n-color-hover, rgba(0,0,0,.04)); }
+.floating-plan-question {
+  font-size: 11px; color: var(--n-text-color-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px;
+}
+.floating-plan-error { font-size: 11px; color: var(--n-error-color, #d03050); margin-bottom: 6px; }
+.floating-plan-steps { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.floating-plan-step {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--n-text-color-2);
+  padding: 3px 4px; border-radius: 4px;
+}
+.floating-plan-step:hover { background: var(--n-color-hover, rgba(0,0,0,.03)); }
+.floating-plan-step-idx {
+  flex-shrink: 0; width: 18px; height: 18px; line-height: 18px; text-align: center;
+  border-radius: 50%; font-size: 10px;
+  background: var(--n-color-hover, rgba(0,0,0,.06)); color: var(--n-text-color-3);
+}
+.floating-plan-step-text { flex: 1; cursor: pointer; line-height: 1.5; }
+.floating-plan-step-input {
+  flex: 1; min-width: 0; border: 1px solid var(--n-border-color, #ddd);
+  border-radius: 4px; padding: 3px 6px; font-size: 12px;
+  background: var(--n-color, #fff); color: var(--n-text-color-1);
+}
+.floating-plan-add {
+  align-self: flex-start; border: 1px dashed var(--n-border-color, #ddd);
+  border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer;
+  color: var(--n-text-color-3); background: transparent;
+}
+.floating-plan-add:hover { color: var(--n-primary-color, #18a058); }
+.floating-plan-actions { display: flex; align-items: center; gap: 8px; }
+.floating-plan-confirm {
+  border: none; border-radius: 5px; padding: 5px 12px; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: #fff;
+  background: var(--n-primary-color, #18a058);
+}
+.floating-plan-confirm:hover:not(:disabled) { filter: brightness(1.08); }
+.floating-plan-confirm:disabled { opacity: .5; cursor: not-allowed; }
+.floating-plan-cancel {
+  border: 1px solid var(--n-border-color, #ddd); border-radius: 5px;
+  padding: 5px 12px; cursor: pointer; font-size: 12px;
+  color: var(--n-text-color-2); background: transparent;
+}
+.floating-plan-cancel:hover { background: var(--n-color-hover, rgba(0,0,0,.04)); }
+
+/* ---- 044 断点续跑弹窗 ---- */
+.resume-loading { display: flex; align-items: center; gap: 8px; padding: 12px; color: var(--n-text-color-3); font-size: 12px; }
+.resume-run-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.resume-run-item {
+  padding: 9px 11px; border: 1px solid var(--n-border-color, #e0e0e6);
+  border-radius: 6px; cursor: pointer; transition: background-color .15s;
+}
+.resume-run-item:hover { background: var(--n-color-hover, rgba(0,0,0,.04)); }
+.resume-run-title { font-size: 13px; color: var(--n-text-color-1); line-height: 1.5; }
+.resume-run-meta { font-size: 11px; color: var(--n-text-color-3); margin-top: 3px; }
 </style>
 
 <style>

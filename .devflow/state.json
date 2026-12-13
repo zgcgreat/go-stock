@@ -1,157 +1,157 @@
 {
-  "currentPhase": 0,
+  "currentPhase": 8,
   "gates": {
     "G0": {
       "passed": true,
-      "at": "2026-11-13T11:46:00.372Z",
+      "at": "2026-11-28T04:30:14.638Z",
       "type": "auto"
     },
     "G1": {
       "passed": true,
-      "at": "2026-11-13T11:47:20.191Z",
+      "at": "2026-11-28T04:31:19.726Z",
       "type": "auto"
     },
     "G2": {
       "passed": true,
-      "at": "2026-11-13T11:47:20.319Z",
+      "at": "2026-11-28T04:31:26.245Z",
       "type": "manual"
     },
     "G2.5": {
       "passed": true,
-      "at": "2026-11-13T11:48:29.375Z",
+      "at": "2026-11-28T04:56:08.274Z",
       "type": "manual"
     },
     "G3": {
       "passed": true,
-      "at": "2026-11-13T11:52:04.545Z",
+      "at": "2026-11-28T04:57:26.151Z",
       "type": "manual"
     },
     "G3.5": {
       "passed": true,
-      "at": "2026-11-13T11:52:04.824Z",
+      "at": "2026-11-28T05:00:43.973Z",
       "type": "manual"
     },
     "G4": {
       "passed": true,
-      "at": "2026-11-13T11:52:05.066Z",
+      "at": "2026-11-28T05:01:36.534Z",
       "type": "auto"
     },
     "G5": {
       "passed": true,
-      "at": "2026-11-13T12:53:22.160Z",
+      "at": "2026-11-28T10:47:38.313Z",
       "type": "manual"
     },
     "G6": {
       "passed": true,
-      "at": "2026-11-22T12:54:40.125Z",
+      "at": "2026-11-28T10:58:40.348Z",
       "type": "auto"
     },
     "G7": {
       "passed": true,
-      "at": "2026-11-13T12:53:22.917Z",
+      "at": "2026-11-28T11:19:40.182Z",
       "type": "manual"
     },
     "G7.5": {
       "passed": true,
-      "at": "2026-11-13T12:53:23.178Z",
+      "at": "2026-11-28T11:21:10.940Z",
       "type": "manual"
     },
     "G8": {
       "passed": true,
-      "at": "2026-11-13T12:53:23.445Z",
+      "at": "2026-11-28T11:22:01.144Z",
       "type": "auto"
     }
   },
   "outputs": {
     "00-strategy.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\00-strategy.md",
-      "at": "2026-11-13T11:46:00.370Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\00-strategy.md",
+      "at": "2026-11-28T04:30:14.633Z"
     },
     "01-analysis.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\01-analysis.md",
-      "at": "2026-11-13T11:47:20.189Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\01-analysis.md",
+      "at": "2026-11-28T04:31:19.723Z"
     },
-    "02-design.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\02-design.md",
-      "at": "2026-11-13T11:52:04.539Z"
+    "01b-context.md": {
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\01b-context.md",
+      "at": "2026-11-28T04:56:08.267Z"
     },
     "02a-variants.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\02a-variants.md",
-      "at": "2026-11-13T11:52:04.817Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\02a-variants.md",
+      "at": "2026-11-28T04:57:39.444Z"
     },
     "03-tasks.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\03-tasks.md",
-      "at": "2026-11-13T11:52:05.063Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\03-tasks.md",
+      "at": "2026-11-28T05:01:36.531Z"
     },
     "04-wave-logs.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\04-wave-logs.md",
-      "at": "2026-11-13T12:53:22.154Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\04-wave-logs.md",
+      "at": "2026-11-28T10:47:38.152Z"
     },
     "05-test-report.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\038-agent-assistant-menu-2026-11-22\\05-test-report.md",
-      "at": "2026-11-22T12:54:40.122Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\05-test-report.md",
+      "at": "2026-11-28T10:58:40.345Z"
     },
     "06-review.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\06-review.md",
-      "at": "2026-11-13T12:53:22.910Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\06-review.md",
+      "at": "2026-11-28T11:19:40.174Z"
     },
     "07-canary.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\07-canary.md",
-      "at": "2026-11-13T12:53:23.172Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\07-canary.md",
+      "at": "2026-11-28T11:21:10.933Z"
     },
     "08-archive.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\017-upstream-web-sync-2026-11-13\\08-archive.md",
-      "at": "2026-11-13T12:53:23.442Z"
+      "path": "E:\\LLM\\go-stock\\.devflow\\043-agent-web-benchmark-2026-11-28\\08-archive.md",
+      "at": "2026-11-28T11:22:01.142Z"
     }
   },
   "mode": "strict",
   "skips": [],
   "approvals": {
     "G2": {
-      "note": "用户 2026-11-13 通过选择题确认：全量审计+同步(推荐) / 全链路三层接线(推荐) / Strict(推荐)；需求原话『上游有更新，同步到web端，并且逐一对比每一个功能、每一个页面，是否存在没有同步到的』",
-      "noteHash": "5842dc734e405601",
-      "at": "2026-11-13T11:47:20.317Z",
+      "note": "用户2026-11-28在能力对标后确认四方向全做：补齐Web短板/前端体验对齐/通用Agent能力/工具检索架构，并选Strict全流程",
+      "noteHash": "9a2813cb817a8c4b",
+      "at": "2026-11-28T04:31:26.242Z",
       "via": "cli"
     },
     "G2.5": {
-      "note": "用户 2026-11-13 确认全量审计+同步、全链路三层接线、Strict；01b 捕获 9 段决策与 4 项 Open Questions 处置",
-      "noteHash": "f39f8006230e0313",
-      "at": "2026-11-13T11:48:29.372Z",
+      "note": "用户四项决策全选推荐档：userID分片/浏览器优先沙箱只读/健壮性优先/内置工具接ToolSearch",
+      "noteHash": "3f8d2c42cebcf2d3",
+      "at": "2026-11-28T04:56:08.273Z",
       "via": "cli"
     },
     "G3": {
-      "note": "用户确认全链路三层接线(推荐)；02-design 含 10 项决策/7 条 ADR/8 项风险，VD 枪战见 02a",
-      "noteHash": "c0546b4917bc89be",
-      "at": "2026-11-13T11:52:04.544Z",
+      "note": "用户已确认技术栈沿用Go+Vue3+eino不升级、四方向范围锁定、01b四项决策全推荐档；架构方向以02-design为准",
+      "noteHash": "b890cea0b8cdfac8",
+      "at": "2026-11-28T04:57:26.149Z",
       "via": "cli"
     },
     "G3.5": {
-      "note": "用户确认低回归风险路线；枪战胜出 A2/B1/C2，加权 4.35/4.60/4.35",
-      "noteHash": "7ce7b652fbd8d0b2",
-      "at": "2026-11-13T11:52:04.823Z",
+      "note": "用户选V2风险递进：Web补线→前端健壮→工具检索→通用能力",
+      "noteHash": "b44ac828ae6ff49d",
+      "at": "2026-11-28T05:00:43.970Z",
       "via": "cli"
     },
     "G5": {
-      "note": "用户确认全链路三层接线且不引入新问题；W1-W4 完成，构建/单测/守卫/实机全绿",
-      "noteHash": "601da1d4f257ce09",
-      "at": "2026-11-13T12:53:22.159Z",
+      "note": "四Wave全完成: Wave1 Web补线+Wave2前端健壮+Wave3验证加固+Wave4浏览器工具/沙箱只读; 全量build绿+agent/tools回归绿+9+测试全绿+3组守卫负向验证通过",
+      "noteHash": "cb7b82285f819714",
+      "at": "2026-11-28T10:47:38.312Z",
       "via": "cli"
     },
     "G7": {
-      "note": "三层对抗审查 P0/P1 零遗留，未闭环项全部显式登记去向",
-      "noteHash": "d08ee5f70d90a3b1",
-      "at": "2026-11-13T12:53:22.916Z",
+      "note": "双agent对抗审查揪出8个Major(M1-M5+Y1-Y3)全修复+回归; 无Critical; AC覆盖13/13; G7通过",
+      "noteHash": "a84d0b7d0bd698c8",
+      "at": "2026-11-28T11:19:40.181Z",
       "via": "cli"
     },
     "G7.5": {
-      "note": "本地单实例灰度 C0-C3 阈值全部达标，无生产部署/CI-CD 不可逆操作",
-      "noteHash": "f9302017438864b5",
-      "at": "2026-11-13T12:53:23.177Z",
+      "note": "灰度方案就绪: Canary-1编译门全绿; Canary-2/3实机待用户执行; 4个回滚开关明确; 全量发布前置5项列出",
+      "noteHash": "2054af3cdd37e16e",
+      "at": "2026-11-28T11:21:10.939Z",
       "via": "cli"
     }
   },
   "aiContextDoc": ".workbuddy/memory/MEMORY.md",
   "lastIntelScan": null,
   "createdAt": "2026-11-05T03:34:16.349Z",
-  "updatedAt": "2026-11-22T14:14:01.893Z"
+  "updatedAt": "2026-11-28T11:22:01.145Z"
 }
