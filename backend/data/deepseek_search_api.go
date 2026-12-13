@@ -30,7 +30,7 @@ const (
 	deepSeekFetchAPI  = "https://api.deepseek.com/v1/tools/fetch"
 
 	deepSeekSearchMaxQueryLen = 128 // query 最大 Unicode 字符数
-	deepSeekSearchMaxCount    = 50 // count 上限
+	deepSeekSearchMaxCount    = 50  // count 上限
 	deepSeekFetchMaxURLLen    = 8192
 )
 
@@ -84,12 +84,12 @@ type DeepSeekSearchResult struct {
 	RerankScore float64 `json:"rerank_score"` // 排序分数 0~3，>=1.5 为优质结果
 	Title       string  `json:"title"`
 	URL         string  `json:"url"`
-	Snippet     string  `json:"snippet"`  // 短摘要（100~200 字符），适合前端展示
-	Summary     string  `json:"summary"`  // 长摘要（600~800 字符），适合模型阅读
+	Snippet     string  `json:"snippet"` // 短摘要（100~200 字符），适合前端展示
+	Summary     string  `json:"summary"` // 长摘要（600~800 字符），适合模型阅读
 	Content     string  `json:"content"` // 网页正文，need_content=false 时恒为空
 	SiteName    string  `json:"site_name"`
 	SiteIcon    string  `json:"site_icon"`
-	Date        string  `json:"date"`     // RFC 3339 (UTC)，未知为空
+	Date        string  `json:"date"`      // RFC 3339 (UTC)，未知为空
 	Authority   int     `json:"authority"` // 权威性 0~4，-1 未知
 }
 

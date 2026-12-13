@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"go-stock/backend/data"
+	stockapi "go-stock/backend/data/stock"
 	"go-stock/backend/db"
 	"strings"
 
@@ -43,7 +44,7 @@ func findGroupByNameEino(name string, userID uint) (int, bool) {
 // findConceptByNameEino 按名称查找概念（大小写无关），不创建。
 func findConceptByNameEino(name string) (int, bool) {
 	lower := strings.ToLower(name)
-	for _, c := range data.NewStockConceptApi(db.Dao).GetConceptList() {
+	for _, c := range stockapi.NewStockConceptApi(db.Dao).GetConceptList() {
 		if strings.ToLower(c.Name) == lower {
 			return int(c.ID), true
 		}
@@ -72,7 +73,7 @@ func findOrCreateConceptEino(name string) (int, error) {
 	if id, ok := findConceptByNameEino(name); ok {
 		return id, nil
 	}
-	conceptApi := data.NewStockConceptApi(db.Dao)
+	conceptApi := stockapi.NewStockConceptApi(db.Dao)
 	if !conceptApi.AddConcept(data.Concept{Name: name, Sort: 1}) {
 		return 0, fmt.Errorf("创建概念失败：%s", name)
 	}
@@ -120,7 +121,7 @@ func groupConceptAddStock(args, kind string, userID uint) (string, error) {
 	if err != nil || cid <= 0 {
 		return fmt.Sprintf("❌ 创建概念失败：%s", name), nil
 	}
-	if data.NewStockConceptApi(db.Dao).AddStockConcept(cid, normalized) {
+	if stockapi.NewStockConceptApi(db.Dao).AddStockConcept(cid, normalized) {
 		return fmt.Sprintf("✅ 已为 %s 打上概念「%s」", stockCode, name), nil
 	}
 	return fmt.Sprintf("⚠️ 打标签失败：%s", stockCode), nil
@@ -157,7 +158,7 @@ func groupConceptRemoveStock(args, kind string, userID uint) (string, error) {
 	if !ok {
 		return fmt.Sprintf("❌ 概念「%s」不存在", name), nil
 	}
-	if data.NewStockConceptApi(db.Dao).RemoveStockConcept(normalized, name, cid) {
+	if stockapi.NewStockConceptApi(db.Dao).RemoveStockConcept(normalized, name, cid) {
 		return fmt.Sprintf("✅ 已移除 %s 的概念「%s」", stockCode, name), nil
 	}
 	return fmt.Sprintf("⚠️ 移除失败：%s（可能未打该标签）", stockCode), nil
@@ -191,7 +192,7 @@ func batchAddStocks(args, kind string, userID uint) (string, error) {
 	}
 	ok, fail := 0, []string{}
 	if kind == "group" {
-		groupApi := data.NewStockGroupApi(db.Dao)
+		groupApi := stockapi.NewStockGroupApi(db.Dao)
 		for _, c := range codesRaw {
 			code := strings.TrimSpace(c.String())
 			if code == "" {
@@ -204,7 +205,7 @@ func batchAddStocks(args, kind string, userID uint) (string, error) {
 			}
 		}
 	} else {
-		conceptApi := data.NewStockConceptApi(db.Dao)
+		conceptApi := stockapi.NewStockConceptApi(db.Dao)
 		for _, c := range codesRaw {
 			code := strings.TrimSpace(c.String())
 			if code == "" {

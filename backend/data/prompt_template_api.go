@@ -199,6 +199,7 @@ func (t PromptTemplateApi) GetUserPromptTemplateByID(id int, userID uint) string
 // 两个共享分支是**独立**的，含义不同，不可压成一维：
 //   - user_id = 0      → 实例级平台预置，物理只存一份，无人可改；
 //   - is_public = true → 发布者主动公开自己的模板，仍是发布者那一份，**发布者保留写权限**。
+//
 // 谓词只负责「可见性」，写权限归属由写路径单独处理（私有优先 → 平台预置回落）。
 //
 // 本函数是原先五处分散口径的**唯一来源**（024 批次审计结论）：

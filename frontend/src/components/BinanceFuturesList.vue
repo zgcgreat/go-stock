@@ -11,6 +11,8 @@ const props = defineProps({
   darkTheme: {type: Boolean, default: false},
   // 品种过滤：all=全部，crypto=加密永续，tradfi=美股/TradFi 永续（TRADIFI_PERPETUAL）
   market: {type: String, default: 'all'},
+  // 页签激活状态：只有激活的列表才启动轮询（多页签同时轮询会挤占后端 4 并发通道导致全部转圈）
+  active: {type: Boolean, default: false},
 })
 
 const REFRESH_MS = 5000
@@ -159,6 +161,12 @@ function stopRefresh() {
   }
 }
 
+// 仅激活页签才轮询：切走即停，切回立即刷新并重启轮询
+watch(() => props.active, (v) => {
+  if (v) startRefresh()
+  else stopRefresh()
+})
+
 function openDetail(row: any) {
   detailSymbol.value = row.symbol
   detailName.value = row.name || row.symbol
@@ -166,7 +174,7 @@ function openDetail(row: any) {
 }
 
 onBeforeMount(() => {
-  startRefresh()
+  if (props.active) startRefresh()
 })
 
 onBeforeUnmount(() => {

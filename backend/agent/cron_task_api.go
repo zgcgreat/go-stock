@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"go-stock/backend/data"
+	stockdata "go-stock/backend/data"
+	newsapi "go-stock/backend/data/news"
+	stockapi "go-stock/backend/data/stock"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -340,10 +342,10 @@ func (a *CronTaskApi) executeStockAnalysis(ctx context.Context, task *models.Cro
 	// 原实现 GetUserPromptTemplateByID 只匹配 user_id = task.UserID，
 	// 于是「平台预置模板 / 已公开发布模板」守卫放行、执行期却读不到 → 定时任务静默以空提示词运行。
 	prompt = resolveCronPromptTemplate(task.UserID, params.PromptId)
-	var tools []data.Tool
-	tools = data.Tools(tools)
+	var tools []stockdata.Tool
+	tools = stockdata.Tools(tools)
 	// 014 批次 F12：带上任务归属用户，老 SSE 工具链据此过滤私有数据。
-	msgs := data.NewDeepSeekOpenAi(ctx, params.AiConfigId, task.UserID).NewChatStream(params.StockName, data.ConvertTushareCodeToStockCode(params.StockCode), prompt, &params.SysPromptId, tools, params.Thinking)
+	msgs := stockdata.NewDeepSeekOpenAi(ctx, params.AiConfigId, task.UserID).NewChatStream(params.StockName, stockdata.ConvertTushareCodeToStockCode(params.StockCode), prompt, &params.SysPromptId, tools, params.Thinking)
 	content := &strings.Builder{}
 	for msg := range msgs {
 		if v, ok := msg["content"].(string); ok {
@@ -351,7 +353,7 @@ func (a *CronTaskApi) executeStockAnalysis(ctx context.Context, task *models.Cro
 		}
 	}
 	logger.SugaredLogger.Infof("content:%s", content.String())
-	data.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult(params.StockCode, params.StockName, content.String(), "", prompt, task.UserID)
+	stockdata.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult(params.StockCode, params.StockName, content.String(), "", prompt, task.UserID)
 	return nil
 }
 
@@ -386,7 +388,7 @@ func (a *CronTaskApi) executeNewsFetch(ctx context.Context, task *models.CronTas
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
-		data.NewMarketNewsApi().TelegraphList(30)
+		newsapi.NewMarketNewsApi().TelegraphList(30)
 		logger.SugaredLogger.Info("新闻抓取完成")
 		return nil
 	}
@@ -465,7 +467,7 @@ func (a *CronTaskApi) executeMarketAnalysis(ctx context.Context, task *models.Cr
 		content.WriteString(msg.Content)
 	}
 	logger.SugaredLogger.Infof("content:%s", content.String())
-	data.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult("市场分析", "市场分析", content.String(), "", prompt, task.UserID)
+	stockdata.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult("市场分析", "市场分析", content.String(), "", prompt, task.UserID)
 	return nil
 }
 
@@ -574,7 +576,7 @@ func (a *CronTaskApi) executeGlobalStockIndexCache(ctx context.Context, task *mo
 	if params.CrawlTimeOut == 0 {
 		params.CrawlTimeOut = 30
 	}
-	return data.NewMarketNewsApi().CacheGlobalStockIndexes(params.CrawlTimeOut)
+	return newsapi.NewMarketNewsApi().CacheGlobalStockIndexes(params.CrawlTimeOut)
 }
 
 func (a *CronTaskApi) executeStockChangeSave(ctx context.Context, task *models.CronTask) error {
@@ -605,14 +607,14 @@ func (a *CronTaskApi) executeStockChangeSave(ctx context.Context, task *models.C
 		}
 	}
 
-	api := data.NewStockChangesApi()
+	api := stockapi.NewStockChangesApi()
 	result := api.GetStockChanges(params.ChangeTypes, 0, 500)
 	if result == nil || len(result.Data) == 0 {
 		logger.SugaredLogger.Info("没有获取到异动数据")
 		return nil
 	}
 
-	savedCount, err := data.NewStockChangeHistoryService().SaveStockChangesWithDedup(result.Data)
+	savedCount, err := stockapi.NewStockChangeHistoryService().SaveStockChangesWithDedup(result.Data)
 	if err != nil {
 		logger.SugaredLogger.Errorf("保存异动数据失败：%v", err)
 		return err
@@ -621,7 +623,7 @@ func (a *CronTaskApi) executeStockChangeSave(ctx context.Context, task *models.C
 	logger.SugaredLogger.Infof("成功保存 %d 条异动数据（去重后）", savedCount)
 
 	if params.DeleteDays > 0 {
-		err = data.NewStockChangeHistoryService().DeleteOldData(params.DeleteDays)
+		err = stockapi.NewStockChangeHistoryService().DeleteOldData(params.DeleteDays)
 		if err != nil {
 			logger.SugaredLogger.Warnf("删除旧数据失败：%v", err)
 		} else {
@@ -689,7 +691,7 @@ func (a *CronTaskApi) executePromptPlazaSync(ctx context.Context, task *models.C
 		return err
 	}
 
-	sync := data.NewPlazaSyncService(params.ApiBase)
+	sync := stockdata.NewPlazaSyncService(params.ApiBase)
 
 	// 1. 登录
 	if err := sync.Login(params.Username, params.Password); err != nil {
@@ -732,7 +734,7 @@ func resolveCronPromptTemplate(userID uint, promptID int) string {
 	if promptID <= 0 {
 		return ""
 	}
-	tmpl, ok := data.ResolvePromptTemplateForUser(userID, promptID)
+	tmpl, ok := stockdata.ResolvePromptTemplateForUser(userID, promptID)
 	if !ok {
 		return ""
 	}

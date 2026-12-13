@@ -65,19 +65,19 @@ type BinanceDerivativesBundle struct {
 	Name   string `json:"name"`
 
 	// 实时
-	MarkPrice         float64 `json:"markPrice"`         // 标记价
-	IndexPrice        float64 `json:"indexPrice"`        // 指数价
-	LastPrice         float64 `json:"lastPrice"`         // 最新成交价
-	Basis             float64 `json:"basis"`             // 基差 (mark-index)/index*100，单位 %
-	LastFundingRate   float64 `json:"lastFundingRate"`   // 当期资金费率（小数）
-	NextFundingTime   int64   `json:"nextFundingTime"`   // 下次结算时间（毫秒）
-	AnnualizedRate    float64 `json:"annualizedRate"`    // 当期费率年化（%，按 8h 一期 *3*365）
-	OpenInterest      float64 `json:"openInterest"`      // 未平仓量（币数）
-	OpenInterestValue float64 `json:"openInterestValue"` // 未平仓名义价值（USDT）
-	LongShortRatio    float64 `json:"longShortRatio"`    // 全局多空账户比
-	LongAccount       float64 `json:"longAccount"`       // 多头账户占比
-	ShortAccount      float64 `json:"shortAccount"`      // 空头账户占比
-	TakerBuySellRatio float64 `json:"takerBuySellRatio"` // 主动买卖量比
+	MarkPrice          float64 `json:"markPrice"`          // 标记价
+	IndexPrice         float64 `json:"indexPrice"`         // 指数价
+	LastPrice          float64 `json:"lastPrice"`          // 最新成交价
+	Basis              float64 `json:"basis"`              // 基差 (mark-index)/index*100，单位 %
+	LastFundingRate    float64 `json:"lastFundingRate"`    // 当期资金费率（小数）
+	NextFundingTime    int64   `json:"nextFundingTime"`    // 下次结算时间（毫秒）
+	AnnualizedRate     float64 `json:"annualizedRate"`     // 当期费率年化（%，按 8h 一期 *3*365）
+	OpenInterest       float64 `json:"openInterest"`       // 未平仓量（币数）
+	OpenInterestValue  float64 `json:"openInterestValue"`  // 未平仓名义价值（USDT）
+	LongShortRatio     float64 `json:"longShortRatio"`     // 全局多空账户比
+	LongAccount        float64 `json:"longAccount"`        // 多头账户占比
+	ShortAccount       float64 `json:"shortAccount"`       // 空头账户占比
+	TakerBuySellRatio  float64 `json:"takerBuySellRatio"`  // 主动买卖量比
 	OpenInterestChange float64 `json:"openInterestChange"` // 区间 OI 变化率（%）
 
 	// 历史序列

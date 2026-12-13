@@ -94,6 +94,54 @@ const officialStatement= ref("")
 const marketStatus = ref('')
 let marketStatusTimer = null
 
+const downloadState = ref({
+  active: false, percentage: 0, speed: 0, avgSpeed: 0,
+  downloaded: 0, total: 0, version: '', proxy: '',
+  proxySpeed: 0, message: '', retrying: false,
+})
+let downloadNotification = null
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let val = bytes, i = 0
+  while (val >= 1024 && i < units.length - 1) { val /= 1024; i++ }
+  return val.toFixed(2) + ' ' + units[i]
+}
+function formatSpeed(bps) {
+  if (!bps || bps <= 0) return '0 B/s'
+  return formatBytes(bps) + '/s'
+}
+function renderDownloadContent() {
+  const children = []
+  if (downloadState.value.message) {
+    // Release Notes 是 Markdown，渲染成标题/列表/链接而不是原始标记文本
+    children.push(renderMarkdown(downloadState.value.message, {
+      'color': '#999', 'margin-bottom': '8px', 'max-height': '160px'
+    }))
+  }
+  children.push(h(NProgress, {
+    type: 'line',
+    status: downloadState.value.retrying ? 'warning' : 'success',
+    percentage: Math.round(downloadState.value.percentage),
+    showIndicator: false,
+    height: 8,
+    borderRadius: 4,
+  }))
+  const detail = downloadState.value.retrying
+    ? '正在尝试其他下载源...'
+    : `${formatBytes(downloadState.value.downloaded)} / ${formatBytes(downloadState.value.total)} · ${formatSpeed(downloadState.value.speed)}`
+  children.push(h('div', {
+    style: { 'margin-top': '6px', 'font-size': '12px', 'color': '#888' }
+  }, { default: () => detail }))
+  if (downloadState.value.proxy) {
+    children.push(h('div', {
+      style: { 'margin-top': '2px', 'font-size': '11px', 'color': '#aaa' }
+    }, { default: () => `下载源: ${downloadState.value.proxy}` }))
+  }
+  return h('div', { style: { 'text-align': 'left', 'font-size': '14px', 'min-width': '280px' } }, { default: () => children })
+}
+
 const investmentMottos = [
   "投资有风险，入市需谨慎",
   "别人贪婪我恐惧，别人恐惧我贪婪",
@@ -136,6 +184,48 @@ function updateMarketStatus() {
     WindowSetTitle("go-stock " + marketStatus.value + " " + officialStatement.value + "  「" + currentMotto.value + "」  [数据来源于网络，仅供参考；投资有风险，入市需谨慎]")
   })
 }
+
+/** 用于功能权限：仅在赞助有效期内为解密等级，否则为 0（与 EffectiveSponsorVipStatus 一致） */
+const vipLevel = ref(0)
+/** 未生效原因，用于向用户解释为什么 VIP2 权益仍被拦截（如"尚未生效/已到期"） */
+const vipInactiveReason = ref('')
+let discreteMessage = null
+function getDiscreteMessage() {
+  if (!discreteMessage) {
+    discreteMessage = createDiscreteApi(['message'], {
+      configProviderProps: {
+        theme: enableDarkTheme.value ? darkTheme : lightTheme,
+      },
+    })
+  }
+  return discreteMessage.message
+}
+async function refreshEffectiveVip() {
+  try {
+    const r = await getEffectiveVip()
+    const active = !!r?.active
+    const lvl = Number(r?.vipLevel ?? 0)
+    vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
+    vipInactiveReason.value = active ? '' : String(r?.reason ?? '')
+  } catch (_) {
+    vipLevel.value = 0
+    vipInactiveReason.value = ''
+  }
+}
+async function handleKlineAnalysisClick() {
+  await refreshEffectiveVip()
+  if (vipLevel.value < 2) {
+    // 有赞助码但未生效时给出具体原因（如尚未生效 / 已到期 / 字段异常），
+    // 避免"关于页显示 VIP2，这里却只说需要升级"的认知冲突
+    getDiscreteMessage().warning(vipInactiveReason.value
+      ? `K线分析需要 VIP2 及以上有效赞助：${vipInactiveReason.value}`
+      : 'K线分析功能需要 VIP2 及以上赞助用户才能使用，请升级后体验')
+    return
+  }
+  activeKey.value = 'klineAnalysis'
+  router.push({ name: 'klineAnalysis' })
+}
+
 const menuOptions = ref([
   {
     label: () =>
@@ -932,21 +1022,38 @@ const menuOptions = ref([
     },
   {
     label: () =>
-        h(
-            RouterLink,
+        h(NDropdown, {
+          trigger: 'click',
+          placement: 'top-start',
+          options: [
             {
-              to: {
-                name: 'settings',
-                query: {
-                  name:"设置",
-                },
-                onClick: () => {
-                  activeKey.value = 'settings'
-                },
-              }
+              label: '基础设置',
+              key: 'settings',
+              icon: () => h(NIcon, { size: 18 }, () => h(SettingsOutline)),
             },
-            {default: () => '设置'}
-        ),
+            {
+              label: 'AI模型服务',
+              key: 'aiConfigs',
+              icon: () => h(NIcon, { size: 18 }, () => h(SparklesOutline)),
+            },
+            {
+              label: '我的画像',
+              key: 'userProfile',
+              icon: () => h(NIcon, { size: 18 }, () => h(BookmarkOutline)),
+            },
+          ],
+          onSelect: (key) => {
+            const names = {
+              settings: '设置',
+              aiConfigs: 'AI模型服务',
+              userProfile: '我的画像',
+            }
+            activeKey.value = key
+            router.push({ name: key, query: { name: names[key] || '' } })
+          },
+        }, {
+          default: () => h('span', { style: 'cursor:pointer' }, '设置')
+        }),
     key: 'settings',
     icon: renderIcon(SettingsOutline),
   },
@@ -1210,6 +1317,33 @@ onMounted(() => {
     })
     EventsOn("newsPush", (data) => {
       //console.log(data)
+      // 异动类通知（携带 lines，如通达信异动每条一行）：不折行，卡片宽度自适应最长一行，限高滚动；
+      // 新闻类通知（财联社/新浪/外媒/格隆汇等）：固定 480px 宽度折行，避免长文撑满整屏
+      const hasLines = Array.isArray(data.lines) && data.lines.length > 0
+      const renderContent = (color, source) => () => {
+        const baseStyle = hasLines
+            ? {
+              "text-align": "left",
+              "font-size": "14px",
+              "color": color,
+              "white-space": "pre",
+              "max-height": "260px",
+              "overflow": "auto",
+            }
+            : {
+              "text-align": "left",
+              "font-size": "14px",
+              "color": color,
+              "white-space": "pre-line",
+              "max-width": "480px",
+            }
+        if (hasLines) {
+          const lineColor = (trend) => trend === 1 ? "#ef4444" : trend === -1 ? "#22c55e" : color
+          return h('div', {style: baseStyle, "data-widen": "1"},
+            {default: () => data.lines.map(l => h('div', {style: {"white-space": "pre", "color": lineColor(l.trend)}}, {default: () => l.text}))})
+        }
+        return h('div', {style: baseStyle}, {default: () => data.content})
+      }
       if(data.isRed){
         notification.create({
           //type:"error",
@@ -1318,5 +1452,145 @@ onMounted(() => {
   </n-config-provider>
 </template>
 <style>
+/* 通知卡片默认固定宽度（新闻/复盘/提醒等）；
+   异动类通知（内容带 data-widen 标记，如通达信异动每条一行）保持按最长一行自适应 */
+.n-notification-container .n-notification {
+  width: 480px !important;
+  max-width: calc(100vw - 48px);
+}
+.n-notification-container .n-notification:has([data-widen="1"]) {
+  width: max-content !important;
+}
+.app-shell,
+.app-config-provider,
+.app-layout {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.app-layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+.app-main {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.app-main > .n-spin-content {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-marquee {
+  position: relative;
+  flex: 0 0 auto;
+  top: 0;
+  z-index: 19;
+  width: 100%;
+}
+.app-content {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.app-route-host {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.app-route-page {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.app-route-page::-webkit-scrollbar {
+  display: none;
+}
+.app-content--fixed .app-route-page {
+  overflow: hidden;
+}
+.app-route-page > .n-card {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-route-page > .n-card > .n-card-content,
+.app-route-page > .n-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app-route-page > .n-card > .n-card-content {
+  overflow: auto;
+  scrollbar-width: none;
+}
+.app-route-page > .n-card > .n-card-content::-webkit-scrollbar {
+  display: none;
+}
+.app-route-page > .n-tabs,
+.app-route-page > .n-card > .n-card-content > .n-tabs {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app-route-page > .n-tabs > .n-tabs-nav,
+.app-route-page > .n-card > .n-card-content > .n-tabs > .n-tabs-nav {
+  flex: 0 0 auto;
+}
+.app-route-page > .n-tabs > .n-tabs-pane-wrapper,
+.app-route-page > .n-card > .n-card-content > .n-tabs > .n-tabs-pane-wrapper {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.app-route-page .n-tabs-pane-wrapper > .n-tab-pane {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.app-navigation {
+  position: relative;
+  z-index: 9;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 全局滚动条美化：细滚动条 + 半透明圆角滑块，明暗主题通用 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.4) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(128, 128, 128, 0.4);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(128, 128, 128, 0.75);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
 
 </style>

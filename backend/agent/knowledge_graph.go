@@ -30,6 +30,7 @@ import (
 	"github.com/samber/lo"
 
 	"go-stock/backend/data"
+	llmapi "go-stock/backend/data/llm"
 	"go-stock/backend/logger"
 )
 
@@ -469,7 +470,7 @@ func callLLMSync(aiConfigID uint, systemPrompt, userContent string) (string, err
 	ctx, cancel := context.WithTimeout(context.Background(), kbGraphLLMTotalTimeout)
 	defer cancel()
 
-	o := data.NewDeepSeekOpenAi(ctx, int(aiConfigID))
+	o := llmapi.NewDeepSeekOpenAi(ctx, int(aiConfigID))
 	if o.GetAPIKey() == "" || o.GetBaseURL() == "" {
 		return "", fmt.Errorf("AI 服务配置不完整（ApiKey 或 BaseUrl 为空）")
 	}
@@ -480,7 +481,7 @@ func callLLMSync(aiConfigID uint, systemPrompt, userContent string) (string, err
 	}
 
 	ch := make(chan map[string]any, 100)
-	go data.AskAi(o, nil, messages, ch, "", false)
+	go llmapi.AskAi(o, nil, messages, ch, "", false)
 
 	var sb strings.Builder
 	for {

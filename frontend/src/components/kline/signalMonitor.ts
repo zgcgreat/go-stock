@@ -41,7 +41,8 @@ import { buySellPointsValues, temaTurnPointsValues, hullTurnPointsValues, BUY_SE
 import { runOkxTrendScan, scanOneTrend } from './okxTrendScanner'
 import { extractOHLCV } from './bars'
 import { BUY_SELL_SCORE_OPTIONS, CN_TZ, DAILY_LIKE_KLT, DEFAULT_ADJUST, INTERVALS } from './constants'
-import { chartTimeToUtcMs } from './time'
+import { chartTimeToUtcMs, correctAshareLunchBarMs } from './time'
+import { getEffectiveVip } from '../../utils/vipStatus'
 import { priceDecimalsFor } from './format'
 import { claimAlertToneOnce, playBuySellAlertTone, playTemaConfirmAlertTone, primeAlertAudio, primeAlertSpeech, speakAlertText } from './alertSound'
 // 014 批次 W3：本地持久化 key 按用户命名空间化（u:<userId>: 前缀），
@@ -107,6 +108,8 @@ export const AUTO_TREND_INTERVAL_OPTIONS = [
 const STOCK_PERSIST_KEY = 'signal-monitor-settings'
 const OKX_PERSIST_KEY = 'okx-signal-monitor-settings'
 const OKX_LIVE_PERSIST_KEY = 'okx-live-signal-monitor-settings'
+const BN_PERSIST_KEY = 'bn-signal-monitor-settings'
+const BN_LIVE_PERSIST_KEY = 'bn-live-signal-monitor-settings'
 const TICK_EVENT = 'signalMonitorTick'
 
 /** 监控的信号族 */
@@ -129,6 +132,21 @@ export const SIGNAL_INTERVAL_OPTIONS = INTERVALS.filter((it) => it.limit >= MIN_
 /** 加密标的代码：ok:=OKX、bn:=币安、bt:=Bitget 前缀 */
 export function isCryptoCode(code) {
   return /^(ok|bn|bt):/i.test(String(code || '').trim())
+}
+
+/** 币安 USDT-M 合约代码（bn: 前缀）。币安监控池只收这类代码。 */
+export function isBinanceCode(code) {
+  return /^bn:/i.test(String(code || '').trim())
+}
+
+/** A股 6 位代码（含 sh/sz/bj 前缀与 .SH/.SZ/.BJ 后缀）。港美股、指数别名、加密合约不算。 */
+export function isAshareCode(code) {
+  const raw = String(code || '').trim()
+  if (!raw || isCryptoCode(raw)) return false
+  const upper = raw.toUpperCase()
+  if (/\.(HK|US|CSI)$/.test(upper) || /^(HK|GB_)/.test(upper) || /^100\.[A-Z]/.test(upper)) return false
+  const digits = upper.replace(/^(SH|SZ|BJ)/, '').replace(/\.(SH|SZ|BJ)$/, '')
+  return /^\d{6}$/.test(digits)
 }
 
 /**
@@ -246,15 +264,14 @@ migrateOkxPoolTo15m()
 export const SIGNAL_MONITOR_VIP_LEVEL = 2
 
 /**
- * 当前生效的 VIP 等级：仅在赞助有效期内为解密等级，否则为 0。
- * 刻意不做缓存 —— 后端每次同步本地解密并判断有效期（无网络 IO），
- * 缓存会在启动早期读到空值并把 0 固化，导致 VIP2 用户被误拦。
+ * 当前生效的 VIP 等级：仅在 VIP 有效期内为服务端/本地判定等级，否则为 0。
+ * 统一走联网强校验 helper（服务端权威 + 失败回退本地）；刻意不做缓存，避免启动早期把 0 固化。
  */
 export async function currentVipLevel() {
   try {
     // 3 秒兜底：绑定调用若异常挂起（不 reject 也不 resolve），不能让面板点击陷入无响应
     const res = await Promise.race([
-      GetEffectiveSponsorVip(),
+      getEffectiveVip(),
       new Promise((_, rej) => setTimeout(() => rej(new Error('VIP 查询超时（绑定调用无响应）')), 3000)),
     ])
     const lvl = Number(res?.vipLevel ?? 0)
@@ -279,27 +296,30 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => { if (timer) clearTimeout(timer) })
 }
 
-/** 信号所在 K 线时间的可读形式（yyyy-MM-dd HH:mm，东八区）。与筛选框的日期格式保持一致 */
-export function formatSignalTime(t) {
-  const ms = chartTimeToUtcMs(t)
+/**
+ * 信号所在 K 线的可读时间（东八区）。
+ * 日K及以上只显示交易日：数据源会把纯日期钉在 12:00、通达信日K钉在 15:00，带上时分会像未来或盘中某一刻。
+ * A股分钟线把被标成 13:00 的上午收盘棒显示成 11:30。
+ * klt/code 缺省时保持「日期+时分」旧口径。
+ */
+export function formatSignalTime(t, klt, code) {
+  let ms = chartTimeToUtcMs(t)
   if (!Number.isFinite(ms)) return ''
-  // Intl 的 zh-CN 用 “/” 分隔（2026/09/17），换成 “-” 才能和 NDatePicker 的 yyyy-MM-dd 对上
-  return new Intl.DateTimeFormat('zh-CN', {
+  const daily = DAILY_LIKE_KLT.has(String(klt ?? ''))
+  if (!daily && klt != null && klt !== '' && isAshareCode(code)) ms = correctAshareLunchBarMs(ms)
+  const opts = {
     timeZone: CN_TZ,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
     hour12: false,
-  }).format(new Date(ms)).replace(/\//g, '-')
+    ...(daily ? {} : { hour: '2-digit', minute: '2-digit' }),
+  }
+  // Intl 的 zh-CN 用 “/” 分隔（2026/09/17），换成 “-” 才能和 NDatePicker 的 yyyy-MM-dd 对上
+  return new Intl.DateTimeFormat('zh-CN', opts).format(new Date(ms)).replace(/\//g, '-')
 }
 
-/**
- * 037 上游同步：触发时间（墙钟 epoch 毫秒）的可读形式（yyyy-MM-dd HH:mm，东八区）。
- * 信号展示统一用触发时间：通达信分钟线跨午休边界会把上午收盘棒标成 13:00，
- * K 线时间仅作参考（tooltip 里看），不作为信号时间。
- */
+/** 触发时间（墙钟 epoch 毫秒）的可读形式（yyyy-MM-dd HH:mm，东八区）。 */
 export function formatSignalTriggerTime(ms) {
   const n = Number(ms)
   if (!Number.isFinite(n) || n <= 0) return ''
@@ -424,10 +444,10 @@ if (typeof window !== 'undefined') {
 // ===== 引擎工厂 =====
 
 interface MonitorOptions {
-  /** 实例标识：stock=股票监控 / okx=OKX 模拟盘池 / okxLive=OKX 实盘池 */
-  id: 'stock' | 'okx' | 'okxLive'
+  /** 实例标识：stock / okx / okxLive / bn / bnLive */
+  id: 'stock' | 'okx' | 'okxLive' | 'bn' | 'bnLive'
   persistKey: string
-  /** 后端流水/统计的来源过滤：stock=仅股票，crypto=仅加密标的（ok:/bn:/bt:） */
+  /** 后端流水/统计的来源过滤：stock / crypto / bn */
   source: string
   /** 监控池代码白名单：股票池拒绝加密代码，OKX 池只收加密代码 */
   acceptCode: (code: string) => boolean
@@ -792,7 +812,12 @@ export function createSignalMonitor(opts: MonitorOptions) {
     const c = String(code || '').trim()
     if (!c) return { ok: false, msg: '代码不能为空' }
     if (!opts.acceptCode(c)) {
-      return { ok: false, msg: opts.id === 'stock' ? '股票监控池不收加密标的（请放到 OKX 监控页签）' : 'OKX 监控池只收加密标的（ok:/bn:/bt:）' }
+      const msg = opts.id === 'stock'
+        ? '股票监控池不收加密标的（请放到 OKX 或币安监控页签）'
+        : (opts.id === 'bn' || opts.id === 'bnLive')
+          ? '币安监控池只收 bn: 合约'
+          : 'OKX 监控池只收加密标的（ok:/bn:/bt:）'
+      return { ok: false, msg }
     }
     if (state.pool.some((e) => e.code === c)) return { ok: false, msg: '该代码已在监控池中' }
     if (state.pool.length >= SIGNAL_POOL_LIMIT) {
@@ -892,6 +917,17 @@ export function createSignalMonitor(opts: MonitorOptions) {
     return null
   }
 
+  /**
+   * 只把最新一根和前一根上的新信号推出去。
+   * 簇起点落在更早的 K 线上时，是历史重算或换数据源后时间戳前移，不是此刻可执行的信号。
+   */
+  const SIGNAL_PUSH_MAX_LAG = 1
+  function withinPushWindow(times, item) {
+    const i = item && item.i
+    if (typeof i !== 'number' || i < 0) return false
+    return times.length - 1 - i <= SIGNAL_PUSH_MAX_LAG
+  }
+
   /** 计算单只票在指定周期上的信号并返回「新增」信号（无新增返回空数组） */
   function detectEntry(entry, rows, klt) {
     const minScore = state.minScore
@@ -968,6 +1004,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
         const prev = st[baseField]
         st[baseField] = time
         if (fresh || time == null || prev == null || time <= prev) return
+        if (!withinPushWindow(times, item)) return
         if (trendBlocked({ ...item, kind })) return
         out.push({
           id: `${entry.code}|${klt}|bs|${kind}|${time}`,
@@ -1003,6 +1040,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
         const prev = st[baseField]
         st[baseField] = time
         if (fresh || time == null || prev == null || time <= prev) return
+        if (!withinPushWindow(times, item)) return
         out.push({
           id: `${entry.code}|${klt}|tema|${kind}|${time}`,
           code: entry.code,
@@ -1034,6 +1072,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
         const prev = st[baseField]
         st[baseField] = time
         if (fresh || time == null || prev == null || time <= prev) return
+        if (!withinPushWindow(times, item)) return
         out.push({
           id: `${entry.code}|${klt}|hull|${kind}|${time}`,
           code: entry.code,
@@ -1271,7 +1310,8 @@ export function createSignalMonitor(opts: MonitorOptions) {
       if (s.family === 'hull') return s.kind === 'buy' ? 'H确买点' : 'H确卖点'
       return s.kind === 'buy' ? '买点' : '卖点'
     }
-    const kltLabel = (SIGNAL_INTERVAL_OPTIONS.find((it) => it.klt === state.klt) || {}).label || '日K'
+    const kltLabelOf = (klt) => (INTERVALS.find((it) => it.klt === klt) || {}).label || '日K'
+    const barTimeOf = (s) => formatSignalTime(s.time, s.klt, s.code)
     if (signals.length === 1) {
       const s = signals[0]
       // 037：any/all 组合模式下 score 语义是「窗口内命中路由数」而非共振强度，文案区分避免误读
@@ -1284,24 +1324,23 @@ export function createSignalMonitor(opts: MonitorOptions) {
       const detailText = s.detail ? `\n- **命中信号**: ${s.detail}` : ''
       const priceText = s.price != null ? `\n- **信号价格**: ${s.price.toFixed(priceDecimalsFor(s.price))}` : ''
       const title = `【${labelOf(s)}】${s.name}`
-      const trig = formatSignalTriggerTime(s.at) || formatSignalTime(s.time)
-      const content = `## ${labelOf(s)} · ${s.name}\n\n- **代码**: ${s.code}\n- **周期**: ${kltLabel}\n- **触发时间**: ${trig}\n- **信号K线**: ${formatSignalTime(s.time)}${priceText}${scoreText}${detailText}\n\n⚠️ 共振信号只是概率优势，请结合仓位与止损执行`
+      const trig = formatSignalTriggerTime(s.at) || barTimeOf(s)
+      const content = `## ${labelOf(s)} · ${s.name}\n\n- **代码**: ${s.code}\n- **周期**: ${kltLabelOf(s.klt)}\n- **触发时间**: ${trig}\n- **信号K线**: ${barTimeOf(s)}${priceText}${scoreText}${detailText}\n\n⚠️ 共振信号只是概率优势，请结合仓位与止损执行`
       const plain = `${s.name}(${s.code}) ${labelOf(s)} ${trig}${s.price != null ? ` 价格 ${s.price.toFixed(priceDecimalsFor(s.price))}` : ''}`
       return { title, content, plain }
     }
     const lines = signals.map(
-      (s) => `- **${s.name}**（${s.code}）${labelOf(s)} · ${formatSignalTriggerTime(s.at) || formatSignalTime(s.time)}${s.price != null ? ` · ${s.price.toFixed(priceDecimalsFor(s.price))}` : ''}`,
+      (s) => `- **${s.name}**（${s.code}）${labelOf(s)} · ${kltLabelOf(s.klt)} · 触发 ${formatSignalTriggerTime(s.at) || '—'} · K线 ${barTimeOf(s)}${s.price != null ? ` · ${s.price.toFixed(priceDecimalsFor(s.price))}` : ''}`,
     )
     const title = `【买卖点信号】${signals.length} 条`
-    const content = `## 后台监控信号（${kltLabel}）\n\n${lines.join('\n')}\n\n⚠️ 共振信号只是概率优势，请结合仓位与止损执行`
+    const content = `## 后台监控信号\n\n${lines.join('\n')}\n\n⚠️ 共振信号只是概率优势，请结合仓位与止损执行`
     const plain = signals.map((s) => `${s.name}(${s.code}) ${labelOf(s)}`).join('；')
     return { title, content, plain }
   }
 
   async function dispatchSignals(hit) {
     hit.sort((a, b) => a.time - b.time)
-    // at = 触发墙钟时间（与 K 线时间区分）：落库、通知文案、面板展示统一用它。
-    // 通达信分钟线跨午休会把上午收盘棒标成 13:00，展示 K 线时间会显得「时间不对」。
+    // at = 触发墙钟时间。信号K线另用 K 线时间，展示时再按周期修正（日K只留日期、A股分钟线 13:00→11:30）。
     const now = Date.now()
     for (const s of hit) s.at = now
     // 落库（SQLite）：不阻塞提醒流程；同一根 K 线重复上报由唯一索引兜住
@@ -1434,7 +1473,7 @@ export const stockMonitor = createSignalMonitor({
 export const okxMonitor = createSignalMonitor({
   id: 'okx',
   persistKey: OKX_PERSIST_KEY,
-  source: 'crypto',
+  source: 'okx',
   acceptCode: isCryptoCode,
   gateMarketOpen: false,
   tradeEnv: 'sim',
@@ -1448,7 +1487,7 @@ export const okxMonitor = createSignalMonitor({
 export const okxLiveMonitor = createSignalMonitor({
   id: 'okxLive',
   persistKey: OKX_LIVE_PERSIST_KEY,
-  source: 'crypto',
+  source: 'okx',
   acceptCode: isCryptoCode,
   gateMarketOpen: false,
   tradeEnv: 'live',
@@ -1457,11 +1496,37 @@ export const okxLiveMonitor = createSignalMonitor({
   trendFilter: true,
 })
 
+/** 币安模拟盘池：只收 bn: 合约，买卖点策略与 OKX 池分开保存，信号只在币安测试网下单。 */
+export const bnMonitor = createSignalMonitor({
+  id: 'bn',
+  persistKey: BN_PERSIST_KEY,
+  source: 'bn',
+  acceptCode: isBinanceCode,
+  gateMarketOpen: false,
+  tradeEnv: 'sim',
+  trendFilter: true,
+  defaultKlt: '60',
+})
+
+/** 币安实盘池：与模拟盘池独立，信号只在币安主网下单。 */
+export const bnLiveMonitor = createSignalMonitor({
+  id: 'bnLive',
+  persistKey: BN_LIVE_PERSIST_KEY,
+  source: 'bn',
+  acceptCode: isBinanceCode,
+  gateMarketOpen: false,
+  tradeEnv: 'live',
+  trendFilter: true,
+  defaultKlt: '60',
+})
+
 /** 供面板在任意设置变更后调用（各实例各自的设置都落盘） */
 export function persistMonitorSettings() {
   stockMonitor.persist()
   okxMonitor.persist()
   okxLiveMonitor.persist()
+  bnMonitor.persist()
+  bnLiveMonitor.persist()
 }
 
 // ===== 生命周期 =====
@@ -1474,7 +1539,7 @@ let customBuild = false
 
 /** 当前参与监控的实例集合（定制版只保留股票监控） */
 function activeMonitors() {
-  return customBuild ? [stockMonitor] : [stockMonitor, okxMonitor, okxLiveMonitor]
+  return customBuild ? [stockMonitor] : [stockMonitor, okxMonitor, okxLiveMonitor, bnMonitor, bnLiveMonitor]
 }
 
 /** 三套（或定制版仅股票）实例的最小扫描周期，作为 Go tick 的注册节拍 */
@@ -1558,6 +1623,8 @@ function applyScanInterval(sec: number) {
     stockMonitor.runSignalTick('timer')
     okxMonitor.runSignalTick('timer')
     okxLiveMonitor.runSignalTick('timer')
+    bnMonitor.runSignalTick('timer')
+    bnLiveMonitor.runSignalTick('timer')
     okxMonitor.runTrendFollowTick()
     okxLiveMonitor.runTrendFollowTick()
   }, scanIntervalSec * 1000)

@@ -2,7 +2,7 @@ package agent
 
 import (
 	"fmt"
-	"go-stock/backend/data"
+	toolsapi "go-stock/backend/data/tools"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,10 +10,17 @@ import (
 	"time"
 )
 
+// assembleRuntimeSuffix 按前缀缓存的要求拼接运行时段落。
+// 项目指令、用户偏好、自我进化文件层在前；时间、大盘和本轮召回在后。
+// 任一参数为空则不占位置。
+func assembleRuntimeSuffix(project, profile, evolution, timeCtx, recall string) string {
+	return project + profile + evolution + timeCtx + recall
+}
+
 // buildAgentTimeContext 注入当前时间与市场状态，避免模型依赖训练数据中的过时时间/行情。
 func buildAgentTimeContext() string {
 	now := time.Now()
-	weekday := data.WeekdayCN(now.Weekday())
+	weekday := toolsapi.WeekdayCN(now.Weekday())
 
 	var sb strings.Builder
 	sb.WriteString("\n\n【当前环境】\n")

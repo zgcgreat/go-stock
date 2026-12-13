@@ -159,180 +159,95 @@ body {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
-/* 链接样式 */
-.md-editor-preview a {
-    color: var(--n-primary-color, #18a058);
-    text-decoration: none;
-    border-bottom: 1px solid transparent;
-    transition: border-color 0.2s;
+/* 更新通知中的 Release Notes（markdown-it 渲染结果），避免沿用页面级大字号 */
+.release-notes-markdown {
+    color: inherit;
 }
 
-.md-editor-preview a:hover {
-    border-bottom-color: var(--n-primary-color, #18a058);
+.release-notes-markdown > :first-child {
+    margin-top: 0 !important;
 }
 
-/* 代码块样式增强 */
-.md-editor-preview pre {
-    margin: 12px 0;
-    padding: 12px 16px;
-    border-radius: 8px;
+.release-notes-markdown > :last-child {
+    margin-bottom: 0 !important;
+}
+
+.release-notes-markdown h1,
+.release-notes-markdown h2,
+.release-notes-markdown h3,
+.release-notes-markdown h4,
+.release-notes-markdown h5,
+.release-notes-markdown h6 {
     font-size: 13px;
-    line-height: 1.5;
+    font-weight: 600;
+    line-height: 1.4;
+    margin: 8px 0 4px;
+}
+
+.release-notes-markdown p {
+    margin: 4px 0;
+}
+
+.release-notes-markdown ul,
+.release-notes-markdown ol {
+    margin: 4px 0;
+    padding-left: 18px;
+}
+
+.release-notes-markdown li {
+    margin: 2px 0;
+}
+
+.release-notes-markdown a {
+    color: #549EC8;
+    text-decoration: none;
+}
+
+.release-notes-markdown a:hover {
+    text-decoration: underline;
+}
+
+.release-notes-markdown code {
+    font-family: Consolas, Monaco, monospace;
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(127, 127, 127, 0.16);
+}
+
+.release-notes-markdown pre {
+    margin: 6px 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.12);
     overflow-x: auto;
 }
 
-.md-editor-preview code {
-    font-family: "Fira Code", "SF Mono", Monaco, Menlo, Consolas, monospace;
-    font-size: 13px;
+.release-notes-markdown pre code {
+    padding: 0;
+    background: none;
 }
 
-/* 段落样式 */
-.md-editor-preview p {
-    margin: 8px 0;
-    line-height: 1.7;
+.release-notes-markdown blockquote {
+    margin: 6px 0;
+    padding-left: 8px;
+    border-left: 2px solid rgba(127, 127, 127, 0.45);
+    opacity: 0.9;
 }
 
-/* 强调样式 */
-.md-editor-preview strong {
-    color: var(--n-primary-color, #18a058);
-    font-weight: 600;
+.release-notes-markdown hr {
+    border: 0;
+    border-top: 1px solid rgba(127, 127, 127, 0.35);
+    margin: 6px 0;
 }
 
-.md-editor-preview em {
-    color: var(--n-text-color-2, #666);
+.release-notes-markdown table {
+    border-collapse: collapse;
+    max-width: 100%;
 }
 
-/* 深色模式适配 */
-[theme-mode="dark"] .md-editor-preview th {
-    background: rgba(255, 255, 255, 0.08);
+.release-notes-markdown th,
+.release-notes-markdown td {
+    border: 1px solid rgba(127, 127, 127, 0.35);
+    padding: 2px 6px;
 }
-
-[theme-mode="dark"] .md-editor-preview tr:hover td {
-    background: rgba(255, 255, 255, 0.06);
-}
-
-[theme-mode="dark"] .md-editor-preview blockquote {
-    background: linear-gradient(135deg, rgba(24, 160, 88, 0.15) 0%, rgba(24, 160, 88, 0.08) 100%);
-    border-left-color: #63e2b7;
-}
-
-[theme-mode="dark"] .md-editor-preview h1 {
-    border-bottom-color: #63e2b7;
-}
-
-[theme-mode="dark"] .md-editor-preview hr {
-    background: linear-gradient(90deg, transparent, #63e2b7, transparent);
-}
-
-[theme-mode="dark"] .md-editor-preview strong {
-    color: #63e2b7;
-}
-
-/* Web 移动端通用兜底：集中处理 NaiveUI 常见溢出，减少逐页改动 */
-@media (max-width: 768px) {
-    #app {
-        height: 100dvh;
-        min-height: 100dvh;
-        overflow-x: hidden;
-    }
-
-    .n-data-table,
-    .n-data-table-wrapper,
-    .n-data-table-base-table,
-    .n-table-wrapper {
-        max-width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .n-modal,
-    .n-card {
-        max-width: calc(100vw - 24px);
-        box-sizing: border-box;
-    }
-
-    .n-form,
-    .n-form-item,
-    .n-input,
-    .n-input-number,
-    .n-select,
-    .n-date-picker,
-    .n-auto-complete,
-    .n-input-group {
-        max-width: 100%;
-        box-sizing: border-box;
-    }
-
-    .n-tabs-nav-scroll-wrapper {
-        overflow-x: auto !important;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-    }
-
-    .n-tabs-nav-scroll-wrapper::-webkit-scrollbar {
-        display: none;
-    }
-
-    /* 移动端去掉 NaiveUI Tab 导航两侧的阴影遮罩，避免遮挡触摸点击 */
-    .n-tabs-nav-scroll-wrapper::before,
-    .n-tabs-nav-scroll-wrapper::after {
-        display: none !important;
-    }
-
-    /* 移动端去掉 Tab 导航两侧的 scroll-padding 空白，让 Tab 从边缘开始 */
-    .n-tabs .n-tabs-scroll-padding {
-        display: none !important;
-        width: 0 !important;
-    }
-
-    /* 确保导航区域宽度不限制滚动内容 */
-    .n-tabs .n-tabs-nav {
-        max-width: 100% !important;
-        overflow: visible !important;
-    }
-
-    .n-tabs-nav-scroll-content {
-        display: flex !important;
-        flex-wrap: nowrap !important;
-        width: max-content !important;
-        min-width: max-content !important;
-    }
-
-    .n-tabs .n-tab {
-        flex: 0 0 auto !important;
-        white-space: nowrap;
-    }
-
-    /* VXScroll 容器在移动端也确保可触摸滑动 */
-    .v-x-scroll {
-        -webkit-overflow-scrolling: touch;
-    }
-
-    /* 移动端 segment 类型 Tab 改为可横向滚动（全球股指8项/重大指数19项等） */
-    .n-tabs--segment-type .n-tabs-rail {
-        width: max-content !important;
-        min-width: 100% !important;
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-    }
-    .n-tabs--segment-type .n-tabs-rail::-webkit-scrollbar {
-        display: none;
-    }
-    .n-tabs--segment-type .n-tabs-tab-wrapper {
-        flex-basis: auto !important;
-        flex-grow: 0 !important;
-        flex-shrink: 0 !important;
-    }
-}
-
-@supports not (height: 100dvh) {
-    @media (max-width: 768px) {
-        #app {
-            height: 100vh;
-            min-height: 100vh;
-        }
-    }
-}
-

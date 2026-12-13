@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go-stock/backend/agent/compact"
 	"go-stock/backend/agent/tools"
 	"go-stock/backend/apppath"
 	"go-stock/backend/data"
+	"go-stock/backend/data/assistant"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -65,6 +67,10 @@ type Instance struct {
 //   - PlanExecute：中等复杂度（综合分析、多标的、长问题），先规划再分步执行；
 //   - DeepAgents：最高复杂度（显式深度研究/多步任务/报告产出，或综合分析超长题），
 //     启用任务规划 + 子Agent委派 + 文件系统/Shell，token 与延迟开销最大，宁缺勿滥。
+
+// toolResultTokenLimit 工具结果回灌 token 上限（044 上游同步）
+const toolResultTokenLimit = 4000
+
 func classifyComplexity(question string) Mode {
 	intent := tools.DetectQuestionIntent(question)
 	wordCount := len([]rune(question))
@@ -179,7 +185,14 @@ func GetStockAiAgent(ctx *context.Context, aiConfig data.AIConfig, question stri
 	if mode != DeepAgents {
 		mcpCtx = mcpInjectContextFor(question, sysPromptHint)
 	}
-	allTools := getToolsByQuestion(question, mcpCtx, mode == DeepAgents)
+	// React/PlanExecute 每轮把全部工具 schema 注入提示词，按上下文窗口做 token 预算裁剪，
+	// 否则小上下文模型（如本地 Ollama）遇到 MCP 工具整台注入时会整体 400。
+	// DeepAgents 的 MCP 工具走 ToolSearch 延迟加载（提示词里只有工具名清单），不做裁剪。
+	toolBudget := 0
+	if mode != DeepAgents {
+		toolBudget = getToolsTokenBudget(aiConfig)
+	}
+	allTools := getToolsByQuestionWithinBudget(question, mcpCtx, mode == DeepAgents, toolBudget)
 
 	logger.SugaredLogger.Infof("Agent mode selected: %s (user=%q), question=%q, tools=%d", mode, agentMode, question, len(allTools))
 
@@ -382,7 +395,9 @@ func splitStaticAndDynamicTools(allTools []tool.BaseTool) (staticTools, dynamicT
 //   - 始终启用文件系统 Backend（ls/read_file/write_file/edit_file/glob/grep）、StreamingShell
 //     （execute）与 skill 中间件（渐进式展示），保证 DeepAgents 具备完整文件/工程能力。
 //   - 保留 write_todos（任务规划）和 general-purpose 子代理（上下文隔离委派）。
-//   - 自定义股票工具与内置工具自动合并，无需排除内置工具名。
+//   - 与内置工具同名的用户/MCP 工具必须丢掉：eino 会再注册 write_todos、task、
+//     文件系统工具和 execute，同名一起下发时 OpenAI 兼容接口返回
+//     400 "Tool names must be unique."。
 func createDeepAgent(ctx context.Context, chatModel model.ToolCallingChatModel, allTools []tool.BaseTool, aiConfig data.AIConfig) (*Instance, error) {
 	// 文件系统沙箱根：可执行文件所在目录，桌面应用启动时即为 go-stock 根目录
 	rootDir := deepAgentRootDir()
@@ -409,20 +424,36 @@ func createDeepAgent(ctx context.Context, chatModel model.ToolCallingChatModel, 
 
 	var handlers []adk.TypedChatModelAgentMiddleware[*schema.Message]
 	// 构建 skill 中间件：组合文件系统技能（SKILL.md）与数据库技能（models.Skill）
-	if skillHandler := buildSkillMiddleware(ctx, fsBackend, rootDir); skillHandler != nil {
+	skillHandler := buildSkillMiddleware(ctx, fsBackend, rootDir)
+	if skillHandler != nil {
 		handlers = append(handlers, skillHandler)
 		logger.SugaredLogger.Infof("DeepAgents 启用 skill 中间件（渐进式展示）")
 	}
 
 	// 仅外部 MCP 工具划分到 ToolSearch 动态检索，内置工具全部常驻可见。
+	// 先按名去重并让出 DeepAgents 内置工具名，避免 ToolSearch 因
+	// "duplicate dynamic tool name" 创建失败后把重名工具降级成常驻，
+	// 最终和 write_todos/execute/skill 等一起触发 400。
 	staticTools, dynamicTools := splitStaticAndDynamicTools(allTools)
+	builtinNames := deepAgentBuiltinToolNames(skillHandler != nil, false)
+	staticTools = omitToolsNamed(staticTools, builtinNames, "与 DeepAgents 内置工具重名，保留内置版本")
+	staticTools = dedupeToolsByName(staticTools, "常驻工具重名")
+	denyDynamic := deepAgentBuiltinToolNames(skillHandler != nil, false)
+	for name := range toolNamesOf(staticTools) {
+		denyDynamic[name] = struct{}{}
+	}
+	dynamicTools = omitToolsNamed(dynamicTools, denyDynamic, "与常驻或 DeepAgents 内置工具重名，保留内置版本")
+	dynamicTools = dedupeToolsByName(dynamicTools, "多台 MCP 暴露同名工具")
 	if len(dynamicTools) > 0 {
+		// tool_search 只有动态工具还在时才会注册，这时才需要让出这个名字。
+		staticTools = omitToolsNamed(staticTools, map[string]struct{}{"tool_search": {}}, "与 ToolSearch 元工具重名，保留内置版本")
 		tsHandler, tsErr := toolsearch.New(ctx, &toolsearch.Config{
 			DynamicTools: dynamicTools,
 		})
 		if tsErr != nil {
 			// 降级：动态检索中间件不可用时把工具放回常驻列表，
 			// 否则它们既不在 staticTools 也不在任何 handler 中，会凭空消失。
+			// 上面已去重并排除内置名，降级后不会再把重名工具发给模型。
 			logger.SugaredLogger.Warnf("创建 ToolSearch 中间件失败，非核心工具降级为常驻工具: %v", tsErr)
 			staticTools = append(staticTools, dynamicTools...)
 		} else {
@@ -430,8 +461,6 @@ func createDeepAgent(ctx context.Context, chatModel model.ToolCallingChatModel, 
 			logger.SugaredLogger.Infof("DeepAgents 启用 ToolSearch 动态工具检索: 常驻=%d, 动态=%d（MCP）",
 				len(staticTools), len(dynamicTools))
 		}
-	} else {
-		staticTools = allTools
 	}
 
 	// summarization 中间件：对话 token 超阈值时自动摘要历史，避免上下文溢出
@@ -787,8 +816,14 @@ func errorRecoveryMiddleware() compose.ToolMiddleware {
 						trace.RecordToolCallWithElapsed(input.Name, status, input.Arguments, elapsed)
 					}
 					output.Result = wrapToolResultMetadata(input.Name, output.Result, status)
-					if len(output.Result) > 8000 {
-						output.Result = trimToolResult(ctx, output.Result, 4000)
+					// 先无损压缩再按 token 判断。按字节长度一刀切会把尚未超上下文的
+					// K 线表送进截断（Markdown 管道符很占字节，但 token 并不多）。
+					output.Result = compact.Result(output.Result)
+					if estimateTokens(output.Result) > toolResultTokenLimit {
+						output.Result = trimToolResult(ctx, output.Result, toolResultTokenLimit)
+					}
+					if strings.Contains(output.Result, "\n# n=") {
+						logger.SugaredLogger.Debugf("工具结果超预算，已按序列压缩: %s", input.Name)
 					}
 					// 成功结果写入同轮去重缓存（仅只读工具；错误结果不缓存，允许修正后重试）
 					if cacheable && run != nil && (status == "ok" || status == "empty") {
@@ -863,7 +898,7 @@ func errorRecoveryMiddleware() compose.ToolMiddleware {
 }
 
 func buildSkillPrompt(question string) string {
-	skills := data.NewSkillApi().GetEnabledSkills()
+	skills := assistant.NewSkillApi().GetEnabledSkills()
 	if len(skills) == 0 {
 		return ""
 	}
@@ -923,7 +958,13 @@ func buildStaticTools() []tool.BaseTool {
 		var allTools []tool.BaseTool
 		allTools = append(allTools, tools.GetQueryStockCodeInfoTool())
 		allTools = append(allTools, tools.GetQueryStockNewsTool())
+		// 市场资讯/电报/会议/事件工具（财联社日历 + 本地库快讯检索），此前从未注册导致 AI 无法调用
+		allTools = append(allTools, tools.GetQueryMarketNewsTool())
 		allTools = append(allTools, tools.GetQueryBKDictTool())
+		// 实时股价查询工具：AllDataTools 包装列表中无实时行情等价工具，此前从未注册
+		allTools = append(allTools, tools.GetQueryStockPriceInfoTool())
+		// 注：GetSkillTools（DB 技能列表查询）不注册——启用的 DB 技能已全量注入 SystemPrompt，
+		// 文件系统 skills/ 目录技能走中间件按触发词自动激活，该查询工具属冗余
 
 		allTools = append(allTools, tools.GetAllDataTools()...)
 
@@ -961,24 +1002,40 @@ func buildStaticTools() []tool.BaseTool {
 	return staticToolsVal
 }
 
+// getToolsByQuestion 装配工具清单（静态内置工具 + 按问题注入的 MCP 工具，再按分组筛选），
+// 不做 token 预算裁剪。
 func getToolsByQuestion(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP bool) []tool.BaseTool {
+	return getToolsByQuestionWithinBudget(question, mcpCtx, alwaysIncludeMCP, 0)
+}
+
+// getToolsByQuestionWithinBudget 同 getToolsByQuestion，并在分组筛选后把工具 schema 裁剪到
+// toolBudget（估算 token）以内；toolBudget <= 0 表示不做预算裁剪（见 getToolsTokenBudget）。
+func getToolsByQuestionWithinBudget(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP bool, toolBudget int) []tool.BaseTool {
 	// 拷贝单例切片再追加 MCP 工具：避免 append 写入共享底层数组
 	allTools := append([]tool.BaseTool(nil), buildStaticTools()...)
 
 	// 外部 MCP 工具：React/PlanExecute 按问题 + 技能声明 + 系统提示词决定注入谁；
 	// DeepAgents 恒保留，交由 ToolSearch 中间件动态检索。避免 MCP 工具 schema 每轮固定占用 token。
-	mcpTools := maybeGetMCPTools(question, mcpCtx, alwaysIncludeMCP)
+	sel := selectMCPTools(question, mcpCtx, alwaysIncludeMCP)
+	var mcpTools []tool.BaseTool
+	if sel != nil {
+		mcpTools = sel.tools
+	}
 	if len(mcpTools) > 0 {
 		allTools = append(allTools, mcpTools...)
 	}
 
 	groups := tools.ClassifyQuestion(question)
 	filtered := tools.FilterToolsByGroups(allTools, groups)
+	// 静态工具在前、MCP 在后：同名时保留内置工具。多台 MCP 暴露 search 等同名工具时，
+	// 不去重会让 ToolSearch 创建失败，DeepAgents 再把重名工具整表发给模型，
+	// OpenAI 兼容接口返回 400 "Tool names must be unique."。
+	filtered = dedupeToolsByName(filtered, "工具清单重名")
 
 	logger.SugaredLogger.Infof("tool grouping: question=%q, matched_groups=%v, total=%d, filtered=%d, include_mcp=%v",
 		question, groupNames(groups), len(allTools), len(filtered), len(mcpTools) > 0)
 
-	return filtered
+	return trimToolsToBudget(filtered, question, mcpCtx.promptHint, sel, toolBudget)
 }
 
 // mcpInjectContext 承载「问题之外」的 MCP 注入线索。
@@ -1005,7 +1062,33 @@ func mcpInjectContextFor(question, promptHint string) mcpInjectContext {
 	}
 }
 
-// maybeGetMCPTools 决定并加载外部 MCP 工具。
+// maybeGetMCPTools 决定并加载外部 MCP 工具，只返回工具列表。
+// 需要「工具为何被注入」的来源信息（预算裁剪用）时走 selectMCPTools。
+//
+// 语义见 selectMCPTools。
+func maybeGetMCPTools(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP bool) []tool.BaseTool {
+	sel := selectMCPTools(question, mcpCtx, alwaysIncludeMCP)
+	if sel == nil {
+		return nil
+	}
+	return sel.tools
+}
+
+// mcpSelection 本轮注入的 MCP 工具，附带预算裁剪需要的来源信息（均以工具名为 key）。
+type mcpSelection struct {
+	// tools 已包装为动态工具（MarkMCPTools）的 MCP 工具列表。
+	tools []tool.BaseTool
+	// serverOf 工具名 → 所属 MCP 服务器 ID。
+	serverOf map[string]uint
+	// serverDesc 服务器 ID → 服务器描述（工具自身描述为空时的兜底匹配依据）。
+	serverDesc map[uint]string
+	// contentMatched 因工具名/描述命中问题（或提示词里写了工具全名）而注入的工具——必保。
+	contentMatched map[string]bool
+	// skillWholesale 因本轮技能声明依赖该服务器而整台注入的工具（工具自身未必命中问题）。
+	skillWholesale map[string]bool
+}
+
+// selectMCPTools 决定并加载外部 MCP 工具。
 //   - alwaysIncludeMCP：恒加载全部（DeepAgents 交由 ToolSearch 动态检索），并标记为动态工具。
 //   - 否则：先做廉价预判（问题/提示词命中服务器名、技能声明、问题含 MCP 相关信号、
 //     命中 mcp_server_tools 中已落库的工具名或描述），只有可能用到 MCP 时才初始化
@@ -1013,10 +1096,12 @@ func mcpInjectContextFor(question, promptHint string) mcpInjectContext {
 //     的整台注入，仅工具名/描述命中的只注入命中的工具并封顶（见 mcpMaxToolsPerServer）；
 //     完全不相关的服务器不注入，避免其 schema 每轮固定占用 token。
 //
+// 无工具可注入时返回 nil。
+//
 // 廉价预判与加载必须使用**同一份服务器集合**（activeMCPServers）：skill 显式依赖的
 // 服务器即使 Enable=false 也会被加载，若预判改用「启用且可用」的窄集合，这类服务器
 // 会在预判阶段被整体丢弃（React/PlanExecute 下工具直接消失，DeepAgents 却仍可用）。
-func maybeGetMCPTools(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP bool) []tool.BaseTool {
+func selectMCPTools(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP bool) *mcpSelection {
 	servers := activeMCPServers()
 	if len(servers) == 0 {
 		return nil
@@ -1029,20 +1114,26 @@ func maybeGetMCPTools(question string, mcpCtx mcpInjectContext, alwaysIncludeMCP
 	groups := loadMCPToolsForServers(servers)
 	if alwaysIncludeMCP {
 		// 标记为动态工具：DeepAgents 据此把 MCP 工具交给 ToolSearch 按需检索。
-		return tools.MarkMCPTools(flattenMCPTools(groups))
+		return &mcpSelection{tools: tools.MarkMCPTools(flattenMCPTools(groups))}
 	}
 
-	injected, hitServers, totalTools := selectMCPToolsForQuestion(question, mcpCtx, groups)
-	if len(injected) == 0 {
-		if len(hitServers) > 0 {
+	d := selectMCPToolsDetailed(question, mcpCtx, groups)
+	if len(d.injected) == 0 {
+		if len(d.hitServers) > 0 {
 			logger.SugaredLogger.Warnf("MCP 服务器命中但无工具可注入（连接失败或未暴露工具）: 命中服务器=%v, 候选工具=%d",
-				hitServers, totalTools)
+				d.hitServers, d.total)
 		}
 		return nil
 	}
 	logger.SugaredLogger.Infof("MCP 工具按服务器注入: 命中服务器=%v, 注入工具=%d/%d",
-		hitServers, len(injected), totalTools)
-	return tools.MarkMCPTools(injected)
+		d.hitServers, len(d.injected), d.total)
+	return &mcpSelection{
+		tools:          tools.MarkMCPTools(d.injected),
+		serverOf:       d.serverOf,
+		serverDesc:     d.serverDesc,
+		contentMatched: d.contentMatched,
+		skillWholesale: d.skillWholesale,
+	}
 }
 
 // mcpHintsRelevant 廉价预判：问题或注入线索是否可能用到 MCP 工具。
@@ -1120,6 +1211,53 @@ const mcpMaxToolsPerServer = 12
 //   - 仅工具名/描述命中 → 只注入命中的工具并封顶，避免弱命中放大成整台 schema。
 //     提示词侧在此档只认工具全名（强信号），不做描述窗口匹配。
 func selectMCPToolsForQuestion(question string, mcpCtx mcpInjectContext, groups []mcpServerTools) (injected []tool.BaseTool, hitServers []string, total int) {
+	d := selectMCPToolsDetailed(question, mcpCtx, groups)
+	return d.injected, d.hitServers, d.total
+}
+
+// mcpSelectionDetail MCP 工具选择结果，附带每个工具「为何被注入」的来源信息，
+// 供工具 token 预算裁剪分级（见 tool_budget.go）。各 map 均以工具名为 key。
+type mcpSelectionDetail struct {
+	injected   []tool.BaseTool
+	hitServers []string
+	total      int
+	// serverOf 工具名 → 所属 MCP 服务器 ID。
+	serverOf map[string]uint
+	// serverDesc 服务器 ID → 服务器描述（工具自身描述为空时的兜底匹配依据）。
+	serverDesc map[uint]string
+	// contentMatched 因工具名/描述命中问题（或提示词里写了工具全名）而注入的工具。
+	contentMatched map[string]bool
+	// skillWholesale 因本轮技能声明依赖该服务器而整台注入的工具。
+	skillWholesale map[string]bool
+}
+
+func (d *mcpSelectionDetail) recordServer(name string, g mcpServerTools) {
+	if name == "" {
+		return
+	}
+	if d.serverOf == nil {
+		d.serverOf = make(map[string]uint)
+		d.serverDesc = make(map[uint]string)
+	}
+	d.serverOf[name] = g.serverID
+	d.serverDesc[g.serverID] = g.serverDesc
+}
+
+// toolName 取工具名，Info 失败时返回空串。
+func toolName(t tool.BaseTool) string {
+	if t == nil {
+		return ""
+	}
+	if info, err := t.Info(context.Background()); err == nil && info != nil {
+		return info.Name
+	}
+	return ""
+}
+
+// selectMCPToolsDetailed selectMCPToolsForQuestion 的完整版：除注入结果外，
+// 记录每个工具的注入来源（内容命中 / 技能声明整台注入 / 服务器被点名整台注入）。
+func selectMCPToolsDetailed(question string, mcpCtx mcpInjectContext, groups []mcpServerTools) mcpSelectionDetail {
+	var d mcpSelectionDetail
 	// 技能声明的服务器按 ID 对齐（跳过 0：非持久化服务器无法被技能声明引用）。
 	skillServers := make(map[uint]bool, len(mcpCtx.skillServerIDs))
 	for _, id := range mcpCtx.skillServerIDs {
@@ -1128,23 +1266,42 @@ func selectMCPToolsForQuestion(question string, mcpCtx mcpInjectContext, groups 
 		}
 	}
 	for _, g := range groups {
-		total += len(g.tools)
+		d.total += len(g.tools)
+		skillDeclared := skillServers[g.serverID]
 		if serverNameMatchesQuestion(question, g.serverName) ||
-			skillServers[g.serverID] ||
+			skillDeclared ||
 			serverNameMatchesQuestion(mcpCtx.promptHint, g.serverName) {
-			injected = append(injected, g.tools...)
+			d.injected = append(d.injected, g.tools...)
+			for _, t := range g.tools {
+				name := toolName(t)
+				d.recordServer(name, g)
+				if skillDeclared {
+					if d.skillWholesale == nil {
+						d.skillWholesale = make(map[string]bool)
+					}
+					d.skillWholesale[name] = true
+				}
+			}
 		} else {
 			matched := mcpMatchedTools(question, mcpCtx.promptHint, g.tools, g.serverDesc)
 			if len(matched) == 0 {
 				continue
 			}
-			injected = append(injected, matched...)
+			d.injected = append(d.injected, matched...)
+			for _, t := range matched {
+				name := toolName(t)
+				d.recordServer(name, g)
+				if d.contentMatched == nil {
+					d.contentMatched = make(map[string]bool)
+				}
+				d.contentMatched[name] = true
+			}
 		}
 		if g.serverName != "" {
-			hitServers = append(hitServers, g.serverName)
+			d.hitServers = append(d.hitServers, g.serverName)
 		}
 	}
-	return injected, hitServers, total
+	return d
 }
 
 // mcpServerNamesMatchQuestion 判断文本（问题或系统提示词）是否命中任一 MCP 服务器名。
@@ -1466,7 +1623,7 @@ func getMCPTools() []tool.BaseTool {
 // 注意这与 buildSkillPrompt 的「无触发词则恒匹配」语义不同。buildSkillPrompt 目前没有
 // 调用方（历史死代码），此处不沿用其宽松语义，也不去改它以免影响其它潜在调用方。
 func activeSkillMCPServerIDs(question string) []uint {
-	skills := data.NewSkillApi().GetEnabledSkills()
+	skills := assistant.NewSkillApi().GetEnabledSkills()
 	if len(skills) == 0 {
 		return nil
 	}
@@ -1476,7 +1633,7 @@ func activeSkillMCPServerIDs(question string) []uint {
 		if skill.MCPServerIDs == "" || !skillTriggersQuestion(skill.TriggerKeywords, question) {
 			continue
 		}
-		for _, id := range data.NewSkillApi().GetMCPServerIDs(&skill) {
+		for _, id := range assistant.NewSkillApi().GetMCPServerIDs(&skill) {
 			if !seen[id] {
 				seen[id] = true
 				ids = append(ids, id)
@@ -1499,14 +1656,14 @@ func skillTriggersQuestion(triggerKeywords, question string) bool {
 // getSkillMCPServerIDs 返回所有启用技能声明的 MCP 服务器 ID（不看触发词），
 // 用于决定「加载」哪些服务器：技能引用的服务器即使 Enable=false 也要能加载。
 func getSkillMCPServerIDs() []uint {
-	skills := data.NewSkillApi().GetEnabledSkills()
+	skills := assistant.NewSkillApi().GetEnabledSkills()
 	var ids []uint
 	seen := make(map[uint]bool)
 	for _, skill := range skills {
 		if skill.MCPServerIDs == "" {
 			continue
 		}
-		for _, id := range data.NewSkillApi().GetMCPServerIDs(&skill) {
+		for _, id := range assistant.NewSkillApi().GetMCPServerIDs(&skill) {
 			if !seen[id] {
 				seen[id] = true
 				ids = append(ids, id)
@@ -1549,438 +1706,6 @@ func genPlannerInput(ctx context.Context, userInput []adk.Message) ([]adk.Messag
 	userMsg := schema.UserMessage(question)
 
 	return []adk.Message{systemMsg, userMsg}, nil
-}
-
-// safeTruncateString 安全地截断字符串，确保不会破坏UTF-8编码的中文字符
-func safeTruncateString(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-
-	// 找到最接近maxBytes的UTF-8字符边界
-	for i := maxBytes; i > maxBytes-4 && i >= 0; i-- {
-		if utf8.ValidString(s[:i]) {
-			if i < len(s) {
-				return s[:i] + "...(已截断)"
-			}
-			return s[:i]
-		}
-	}
-
-	// 如果找不到合适的边界，返回安全的前缀
-	return s[:maxBytes-10] + "...(已截断)"
-}
-
-// normalizeCompressLines 按行切分、去掉空行与装饰行、合并连续重复行（trim 后相同则丢弃），
-// 便于后续分类并减少无意义 tokens。
-func normalizeCompressLines(content string) []string {
-	raw := strings.Split(content, "\n")
-	out := make([]string, 0, len(raw))
-	var last string
-	for _, line := range raw {
-		t := strings.TrimSpace(line)
-		if t == "" || isSkippableNoiseLine(t) {
-			continue
-		}
-		if t == last {
-			continue
-		}
-		last = t
-		out = append(out, t)
-	}
-	return collapseLongMarkdownTableRuns(out)
-}
-
-// isMarkdownTableRow 判断是否为 Markdown 管道表格行（表头或数据行）。
-func isMarkdownTableRow(s string) bool {
-	t := strings.TrimSpace(s)
-	if !strings.HasPrefix(t, "|") {
-		return false
-	}
-	return strings.Count(t, "|") >= 2
-}
-
-// collapseLongMarkdownTableRuns 将超长连续表格行折叠为「前若干行 + 占位 + 后若干行」，显著省 tokens。
-func collapseLongMarkdownTableRuns(lines []string) []string {
-	if len(lines) == 0 {
-		return lines
-	}
-	const head, tail = 5, 5
-	const minRun = 16
-	res := make([]string, 0, len(lines))
-	i := 0
-	for i < len(lines) {
-		if !isMarkdownTableRow(lines[i]) {
-			res = append(res, lines[i])
-			i++
-			continue
-		}
-		start := i
-		for i < len(lines) && isMarkdownTableRow(lines[i]) {
-			i++
-		}
-		run := lines[start:i]
-		if len(run) < minRun || len(run) <= head+tail {
-			res = append(res, run...)
-			continue
-		}
-		omit := len(run) - head - tail
-		res = append(res, run[:head]...)
-		res = append(res, fmt.Sprintf("…（省略 %d 行 markdown 表格）…", omit))
-		res = append(res, run[len(run)-tail:]...)
-	}
-	return res
-}
-
-// isSupplementaryFactLine 将未命中 isDataLine 但含日期/证券代码/金额 等事实的行并入数据类，便于尾部保留策略覆盖。
-func isSupplementaryFactLine(s string) bool {
-	if len(s) > 260 {
-		return false
-	}
-	if containsApproxISODate(s) {
-		return true
-	}
-	if maxConsecutiveDigitRun(s) >= 6 {
-		return true
-	}
-	if strings.Contains(s, "元") && containsNumbers(s) {
-		return true
-	}
-	return false
-}
-
-func isASCIIDigit(b byte) bool {
-	return b >= '0' && b <= '9'
-}
-
-// containsApproxISODate 检测 YYYY-MM-DD 形式日期子串。
-func containsApproxISODate(s string) bool {
-	for i := 0; i+10 <= len(s); i++ {
-		if !isASCIIDigit(s[i]) {
-			continue
-		}
-		if isASCIIDigit(s[i+1]) && isASCIIDigit(s[i+2]) && isASCIIDigit(s[i+3]) &&
-			s[i+4] == '-' &&
-			isASCIIDigit(s[i+5]) && isASCIIDigit(s[i+6]) &&
-			s[i+7] == '-' &&
-			isASCIIDigit(s[i+8]) && isASCIIDigit(s[i+9]) {
-			return true
-		}
-	}
-	return false
-}
-
-func maxConsecutiveDigitRun(s string) int {
-	best, cur := 0, 0
-	for _, r := range s {
-		if r >= '0' && r <= '9' {
-			cur++
-			if cur > best {
-				best = cur
-			}
-		} else {
-			cur = 0
-		}
-	}
-	return best
-}
-
-// isSkippableNoiseLine 过滤对语义贡献极小的行（Markdown 装饰、分隔线等）。
-func isSkippableNoiseLine(s string) bool {
-	if len(s) > 120 {
-		return false
-	}
-	switch {
-	case strings.HasPrefix(s, "```"):
-		return true
-	case strings.HasPrefix(s, "---") && strings.Trim(s, "-") == "":
-		return true
-	case strings.HasPrefix(s, "***") && strings.Trim(s, "*") == "":
-		return true
-	case strings.HasPrefix(s, "___") && strings.Trim(s, "_") == "":
-		return true
-	}
-	// 仅由 | - : 空格构成的 Markdown 表格分隔行
-	allSep := true
-	for _, r := range s {
-		switch r {
-		case '|', '-', ':', ' ', '\t':
-		default:
-			allSep = false
-			break
-		}
-	}
-	// 至少 8 字符，避免把 Markdown 列表项「- x」或短横线误判为表格分隔行
-	return allSep && strings.Contains(s, "-") && len(s) >= 8
-}
-
-// smartContentCompress 按字节预算压缩文本：优先保留标题与摘要，其次数据与其它；
-// 摘要/数据/其它在截断时优先保留尾部（工具输出常见「结论在后」）。
-// 参数 maxBytes 为 UTF-8 字节上限（调用方如 compressExecutedStepResult 按字节给预算）。
-func smartContentCompress(content string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return content
-	}
-
-	metaLines, body := splitToolMetadataPrefix(content)
-	metaBytes := 0
-	if len(metaLines) > 0 {
-		metaBytes = len(joinToolMetadataAndBody(metaLines, ""))
-		if metaBytes >= maxBytes {
-			return safeTruncateString(joinToolMetadataAndBody(metaLines, ""), maxBytes)
-		}
-	}
-	bodyBudget := maxBytes - metaBytes
-	if bodyBudget < 1 {
-		bodyBudget = 1
-	}
-
-	lines := normalizeCompressLines(body)
-	if len(lines) == 0 {
-		return joinToolMetadataAndBody(metaLines, "")
-	}
-
-	var normJoined strings.Builder
-	for i, ln := range lines {
-		if i > 0 {
-			normJoined.WriteByte('\n')
-		}
-		normJoined.WriteString(ln)
-	}
-	nj := normJoined.String()
-	if len(nj) <= bodyBudget {
-		return joinToolMetadataAndBody(metaLines, nj)
-	}
-
-	var headers, dataLines, summaryLines, otherLines []string
-	for _, line := range lines {
-		switch {
-		case isHeaderLine(line):
-			headers = append(headers, line)
-		case isDataLine(line) || isSupplementaryFactLine(line):
-			dataLines = append(dataLines, line)
-		case isSummaryLine(line):
-			summaryLines = append(summaryLines, line)
-		default:
-			otherLines = append(otherLines, line)
-		}
-	}
-
-	result := make([]string, 0, len(lines))
-	used := 0
-	tryAdd := func(parts []string) bool {
-		for _, p := range parts {
-			need := len(p)
-			if used > 0 {
-				need++
-			}
-			if used+need > bodyBudget {
-				return false
-			}
-			result = append(result, p)
-			used += need
-		}
-		return true
-	}
-
-	// 1) 标题：保留前缀，且单独设上限，避免大量「#」标题占满预算
-	headerCap := bodyBudget / 5
-	if headerCap > 1000 {
-		headerCap = 1000
-	}
-	if headerCap < 120 && len(headers) > 0 {
-		headerCap = min(bodyBudget/3, 400)
-	}
-	tryAdd(smartTruncateLines(headers, headerCap))
-
-	remaining := bodyBudget - used
-	if remaining < 1 {
-		return joinToolMetadataAndBody(metaLines, strings.Join(result, "\n"))
-	}
-
-	// 2) 摘要：约 35% 剩余预算，从尾部取（「综上所述」等常出现在末尾）
-	summaryBudget := max(1, remaining*35/100)
-	if len(summaryLines) > 0 && summaryBudget < 80 {
-		summaryBudget = min(remaining, 240)
-	}
-	tryAdd(smartTruncateLinesFromEnd(summaryLines, summaryBudget))
-
-	remaining = bodyBudget - used
-	if remaining < 1 {
-		out := strings.Join(result, "\n")
-		if len(out) > bodyBudget {
-			out = safeTruncateString(out, bodyBudget)
-		}
-		return joinToolMetadataAndBody(metaLines, out)
-	}
-
-	// 3) 数据行：约 55% 剩余预算，从尾部取（最新行情/指标常靠后）
-	dataBudget := max(1, remaining*55/100)
-	if len(dataLines) > 0 && dataBudget < 80 {
-		dataBudget = min(remaining, 320)
-	}
-	tryAdd(smartTruncateLinesFromEnd(dataLines, dataBudget))
-
-	remaining = bodyBudget - used
-	if remaining > 48 {
-		tryAdd(smartTruncateLinesFromEnd(otherLines, remaining))
-	}
-
-	finalContent := strings.Join(result, "\n")
-	if len(finalContent) > bodyBudget {
-		finalContent = safeTruncateString(finalContent, bodyBudget)
-	}
-	return joinToolMetadataAndBody(metaLines, finalContent)
-}
-
-// compressExecutedStepResult 将已完成步骤的结果注入 executor/replanner 提示时的分级压缩：
-// 最近 2 步保留更多原文，更早步骤更强压缩，降低多轮 PlanExecute 中重复累计的 prompt tokens，
-// 对当前要执行的步骤影响很小（当前步由 FirstStep() 单独标出，且上一步往往仍在「最近」窗口内）。
-func compressExecutedStepResult(result string, stepIndex, totalSteps int, forReplanner bool) string {
-	const (
-		execRecent    = 1400
-		execOlder     = 750
-		replanRecent  = 800
-		replanOlder   = 480
-		minByteBudget = 400
-		recentTail    = 2
-	)
-	recent := totalSteps <= recentTail || stepIndex >= totalSteps-recentTail
-
-	var budget int
-	if forReplanner {
-		if recent {
-			budget = replanRecent
-		} else {
-			budget = replanOlder
-		}
-	} else {
-		if recent {
-			budget = execRecent
-		} else {
-			budget = execOlder
-		}
-	}
-	if budget < minByteBudget {
-		budget = minByteBudget
-	}
-	return smartContentCompress(result, budget)
-}
-
-// isHeaderLine 判断是否为标题行
-func isHeaderLine(line string) bool {
-	// 包含常见标题关键词
-	headerKeywords := []string{
-		"分析", "结论", "建议", "总结", "评估", "预测", "风险", "机会",
-		"价格", "涨跌", "涨幅", "成交量", "市值", "市盈率", "市净率",
-		"营收", "利润", "增长率", "ROE", "ROA", "毛利率", "净利率",
-	}
-
-	for _, keyword := range headerKeywords {
-		if strings.Contains(line, keyword) && len(line) < 100 {
-			return true
-		}
-	}
-
-	// 包含数字+单位的行（通常是关键指标）
-	if containsKeyMetrics(line) {
-		return true
-	}
-
-	return false
-}
-
-// isDataLine 判断是否为数据行
-func isDataLine(line string) bool {
-	// Markdown 表格行（以 | 开头，工具返回的常见格式）
-	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "|") && strings.Contains(trimmed, "|") {
-		return true
-	}
-	// 包含数字和百分比的行
-	return strings.Contains(line, "%") ||
-		strings.Contains(line, "亿元") ||
-		strings.Contains(line, "万元") ||
-		(strings.Count(line, " ") > 2 && containsNumbers(line))
-}
-
-// isSummaryLine 判断是否为摘要行
-func isSummaryLine(line string) bool {
-	summaryKeywords := []string{
-		"总体", "整体", "综合", "综上所述", "总体来看", "整体而言",
-		"建议", "推荐", "关注", "警惕", "规避",
-	}
-
-	for _, keyword := range summaryKeywords {
-		if strings.Contains(line, keyword) {
-			return true
-		}
-	}
-	return false
-}
-
-// containsKeyMetrics 检查是否包含关键指标
-func containsKeyMetrics(line string) bool {
-	metrics := []string{
-		"市盈率", "市净率", "ROE", "ROA", "毛利率", "净利率",
-		"营收", "利润", "增长率", "股价", "市值", "成交量",
-	}
-
-	for _, metric := range metrics {
-		if strings.Contains(line, metric) {
-			return true
-		}
-	}
-	return false
-}
-
-// containsNumbers 检查是否包含数字
-func containsNumbers(line string) bool {
-	for _, r := range line {
-		if r >= '0' && r <= '9' {
-			return true
-		}
-	}
-	return false
-}
-
-// smartTruncateLines 智能截断行列表
-func smartTruncateLines(lines []string, maxBytes int) []string {
-	var result []string
-	var currentSize int
-
-	for _, line := range lines {
-		if currentSize+len(line) > maxBytes {
-			break
-		}
-		result = append(result, line)
-		currentSize += len(line) + 1 // +1 for newline
-	}
-
-	return result
-}
-
-// smartTruncateLinesFromEnd 从列表尾部向前累加行，直到达到 maxBytes（含行间换行），
-// 适合保留工具输出末尾的结论与最新数据。
-func smartTruncateLinesFromEnd(lines []string, maxBytes int) []string {
-	if maxBytes <= 0 || len(lines) == 0 {
-		return nil
-	}
-	var result []string
-	currentSize := 0
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
-		lineLen := len(line)
-		if len(result) > 0 {
-			lineLen++ // newline before existing block
-		}
-		if currentSize+lineLen > maxBytes {
-			break
-		}
-		result = append([]string{line}, result...)
-		currentSize += lineLen
-	}
-	return result
 }
 
 // cleanUserInput 清理用户输入，确保UTF-8编码正确
@@ -2029,7 +1754,7 @@ func genExecutorInput(ctx context.Context, in *planexecute.ExecutionContext) ([]
 	nSteps := len(in.ExecutedSteps)
 	var stepsContent strings.Builder
 	for i, s := range in.ExecutedSteps {
-		result := compressExecutedStepResult(s.Result, i, nSteps, false)
+		result := compact.StepResult(s.Result, i, nSteps, false)
 		stepsContent.WriteString(fmt.Sprintf("步骤: %s\n结果: %s\n\n", s.Step, result))
 	}
 
@@ -2040,7 +1765,8 @@ func genExecutorInput(ctx context.Context, in *planexecute.ExecutionContext) ([]
 1. 只执行当前步骤，不要跳过；若步骤中指定了工具名，必须调用该工具
 2. 充分利用工具获取真实数据，不要编造数据；工具返回 status=empty/error 时如实说明，不得补数
 3. 回答中的具体数字必须来自本轮工具返回（含 [as_of=...] 元数据），不得引用训练记忆或历史对话；但 [as_of=...] 等元数据标记仅供内部判断，严禁写进回答正文
-4. 给出简洁、精准的分析结果`)
+4. 只写本步骤的结论和关键数字，不要粘贴工具返回的原始表格或 CSV
+5. 给出简洁、精准的分析结果`)
 
 	userMsg := schema.UserMessage(fmt.Sprintf("用户问题: %s\n\n当前计划:\n%s\n\n已完成的步骤及结果:\n%s\n【请执行当前步骤】: %s",
 		question, string(planContent), stepsContent.String(), in.Plan.FirstStep()))
@@ -2058,7 +1784,7 @@ func genReplannerInput(ctx context.Context, in *planexecute.ExecutionContext) ([
 	nSteps := len(in.ExecutedSteps)
 	var stepsContent strings.Builder
 	for i, s := range in.ExecutedSteps {
-		result := compressExecutedStepResult(s.Result, i, nSteps, true)
+		result := compact.StepResult(s.Result, i, nSteps, true)
 		stepsContent.WriteString(fmt.Sprintf("步骤: %s\n结果: %s\n\n", s.Step, result))
 	}
 

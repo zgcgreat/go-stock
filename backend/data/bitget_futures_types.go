@@ -32,23 +32,23 @@ type BitgetFuturesInfo struct {
 // 注意：接口不返回 priceChangePercent，只返回 ratio 形式的 change24h（小数），
 // 涨跌幅 = change24h * 100；涨跌额 = lastPr - open24h。
 type BitgetTicker struct {
-	Symbol         string `json:"symbol"`
-	LastPr         string `json:"lastPr"`
-	BidPr          string `json:"bidPr"`
-	BidSz          string `json:"bidSz"`
-	AskPr          string `json:"askPr"`
-	AskSz          string `json:"askSz"`
-	High24h        string `json:"high24h"`
-	Low24h         string `json:"low24h"`
-	Open24h        string `json:"open24h"`
-	Change24h      string `json:"change24h"` // 24h 涨跌，比率形式（小数）
-	BaseVolume     string `json:"baseVolume"`
-	QuoteVolume    string `json:"quoteVolume"`
-	FundingRate    string `json:"fundingRate"`
-	MarkPrice      string `json:"markPrice"`
-	IndexPrice     string `json:"indexPrice"`
-	HoldingAmount  string `json:"holdingAmount"` // 当前持仓量（OI）
-	Ts             string `json:"ts"`
+	Symbol        string `json:"symbol"`
+	LastPr        string `json:"lastPr"`
+	BidPr         string `json:"bidPr"`
+	BidSz         string `json:"bidSz"`
+	AskPr         string `json:"askPr"`
+	AskSz         string `json:"askSz"`
+	High24h       string `json:"high24h"`
+	Low24h        string `json:"low24h"`
+	Open24h       string `json:"open24h"`
+	Change24h     string `json:"change24h"` // 24h 涨跌，比率形式（小数）
+	BaseVolume    string `json:"baseVolume"`
+	QuoteVolume   string `json:"quoteVolume"`
+	FundingRate   string `json:"fundingRate"`
+	MarkPrice     string `json:"markPrice"`
+	IndexPrice    string `json:"indexPrice"`
+	HoldingAmount string `json:"holdingAmount"` // 当前持仓量（OI）
+	Ts            string `json:"ts"`
 }
 
 // BitgetFundingRate 单期资金费率。

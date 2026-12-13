@@ -240,20 +240,20 @@ type FeishuResponse struct {
 
 // SendFeishuMessageWithConfig 使用指定机器人地址发送（Web 端用户自定义机器人配置）。
 func (FeishuAPI) SendFeishuMessageWithConfig(message string, enabled bool, robotURL string) string {
- if !enabled {
- return "飞书推送未开启"
- }
- if strings.TrimSpace(robotURL) == "" {
- return "飞书推送未配置机器人地址"
- }
- resp, err := SharedHTTPClient.R().
- SetHeader("Content-Type", "application/json").
- SetBody(message).
- Post(robotURL)
- if err != nil {
- logger.SugaredLogger.Error(err.Error())
- return "发送飞书消息失败"
- }
- logger.SugaredLogger.Infof("send feishu message: %s", resp.String())
- return parseFeishuResponse(resp.String())
+	if !enabled {
+		return "飞书推送未开启"
+	}
+	if strings.TrimSpace(robotURL) == "" {
+		return "飞书推送未配置机器人地址"
+	}
+	resp, err := SharedHTTPClient.R().
+		SetHeader("Content-Type", "application/json").
+		SetBody(message).
+		Post(robotURL)
+	if err != nil {
+		logger.SugaredLogger.Error(err.Error())
+		return "发送飞书消息失败"
+	}
+	logger.SugaredLogger.Infof("send feishu message: %s", resp.String())
+	return parseFeishuResponse(resp.String())
 }

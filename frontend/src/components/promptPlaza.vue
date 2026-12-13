@@ -335,7 +335,7 @@ async function checkVipAndPromptLogin() {
   // Web 端已有登录体系，不弹二次登录
   if (isWebMode.value) return
   try {
-    const vipInfo = await GetEffectiveSponsorVip()
+    const vipInfo = await getEffectiveVip()
     if (vipInfo && vipInfo.vipLevel > 0 && vipInfo.active) {
       vipRequireLogin.value = true
       loginModal.show = true
@@ -855,7 +855,13 @@ async function showCreateModal() {
   createModal.category = ''
   createModal.tags = ''
   createModal.isPublic = true
-  createModal.vipOnly = isWebMode.value ? isLocalVip.value : !!(currentUser.value && currentUser.value.vipLevel > 0 && currentUser.value.vipExpireAt && new Date(currentUser.value.vipExpireAt) > new Date())
+  // VIP 专属预勾选走统一判定（本地赞助码为硬门槛），与全站口径一致
+  try {
+    const vipInfo = await getEffectiveVip()
+    createModal.vipOnly = !!(vipInfo && vipInfo.active && (Number(vipInfo.vipLevel) || 0) > 0)
+  } catch (e) {
+    createModal.vipOnly = false
+  }
   createModal.show = true
 }
 

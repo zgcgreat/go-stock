@@ -11,6 +11,7 @@ import klineChart from "./KLineChart.vue"
 import KLineChart from "./KLineChart.vue";
 import {DownloadOutline} from "@vicons/ionicons5";
 import {format} from "date-fns";
+import { getEffectiveVip } from '../utils/vipStatus'
 
 const notify = useNotification()
 const message = useMessage()
@@ -58,6 +59,145 @@ const vipStartTime=ref("");
 const vipEndTime=ref("");
 const expired=ref(false)
 const isValidVip=ref(false) // 是否是会员
+
+// 多周期 K 线（VIP2）
+const effectiveVipLevel = ref(0)
+const multiKlineModalShow = ref(false)
+const multiKlineCode = ref('')
+const multiKlineName = ref('')
+
+// K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
+const klineWrapRef = ref(null)
+const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
+watch(multiKlineModalShow, (v) => {
+  if (v) {
+    attachKlineFit()
+    return
+  }
+  detachKlineFit()
+})
+
+async function refreshEffectiveVip() {
+  try {
+    const r = await getEffectiveVip()
+    const active = !!r?.active
+    const lvl = Number(r?.vipLevel ?? 0)
+    effectiveVipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
+  } catch (_) {
+    effectiveVipLevel.value = 0
+  }
+}
+
+function toEastMoneyCodeFromSecucode(secucode) {
+  if (!secucode) return ''
+  const c = String(secucode).trim()
+  if (/\.(SH|SZ|BJ|HK|US|SS)$/i.test(c)) return c.toUpperCase()
+  const lower = c.toLowerCase()
+  if (lower.startsWith('sh')) return lower.slice(2) + '.SH'
+  if (lower.startsWith('sz')) return lower.slice(2) + '.SZ'
+  if (lower.startsWith('bj')) return lower.slice(2) + '.BJ'
+  if (lower.startsWith('hk')) return lower.slice(2).toUpperCase() + '.HK'
+  if (lower.startsWith('us')) return lower.slice(2).toUpperCase() + '.US'
+  return c.toUpperCase()
+}
+
+async function showMultiKline(row) {
+  const em = toEastMoneyCodeFromSecucode(row.SECUCODE)
+  if (!em) {
+    message.warning('当前代码暂不支持多周期K线图')
+    return
+  }
+  await refreshEffectiveVip()
+  if (effectiveVipLevel.value < 2) {
+    message.warning('多周期 K 线仅限 VIP2 及以上用户使用，您当前权限不足')
+    return
+  }
+  multiKlineCode.value = em
+  multiKlineName.value = row.SECURITY_NAME_ABBR || (await resolveStockName(em))
+  multiKlineModalShow.value = true
+}
+
+// 关注分组选择
+const groupList = ref([])
+const showFollowGroupModal = ref(false)
+const newGroupName = ref('')
+const pendingFollowRow = ref(null)
+
+const followGroupOptions = computed(() => {
+  const opts = [{label: '默认（不分组）', key: 0}]
+  groupList.value.forEach(g => opts.push({label: g.name, key: g.ID}))
+  opts.push({type: 'divider', key: 'divider'})
+  opts.push({label: '新建分组', key: 'new', icon: () => h(NIcon, null, {default: () => h(AddOutline)})})
+  return opts
+})
+
+function loadGroupList() {
+  GetGroupList().then(res => {
+    groupList.value = res || []
+  }).catch(() => {})
+}
+
+function handleFollowSelect(key, row) {
+  if (key === 'new') {
+    pendingFollowRow.value = row
+    newGroupName.value = ''
+    showFollowGroupModal.value = true
+    return
+  }
+  doFollow(row, Number(key))
+}
+
+function doFollow(row, groupId) {
+  let code = getStockCode(row.SECUCODE)
+  Follow(code).then(result => {
+    if (result === '关注成功') {
+      message.success(groupId > 0 ? `已关注，并加入分组「${groupNameById(groupId)}」` : '关注成功')
+    } else {
+      message.info(result)
+    }
+    if (groupId > 0) {
+      AddStockGroup(groupId, code).then(() => {
+        loadGroupList()
+      }).catch(() => {})
+    }
+  }).catch(err => {
+    message.error('关注失败: ' + err)
+  })
+}
+
+function groupNameById(id) {
+  const g = groupList.value.find(item => item.ID === id)
+  return g ? g.name : ''
+}
+
+function handleCreateGroupAndFollow() {
+  const name = newGroupName.value.trim()
+  if (!name) {
+    message.warning('请输入分组名称')
+    return
+  }
+  const maxSort = groupList.value.reduce((max, g) => Math.max(max, g.sort || 0), 0)
+  AddGroup({name, sort: maxSort + 1}).then(res => {
+    if (res === '添加成功') {
+      GetGroupList().then(list => {
+        groupList.value = list || []
+        // 通知 App.vue 菜单栏立即刷新分组子项
+        EventsEmit("groupListChanged")
+        showFollowGroupModal.value = false
+        const created = groupList.value.find(g => g.name === name)
+        if (created && pendingFollowRow.value) {
+          doFollow(pendingFollowRow.value, created.ID)
+        }
+        pendingFollowRow.value = null
+      })
+    } else {
+      message.error(res)
+    }
+  }).catch(err => {
+    message.error('新建分组失败: ' + err)
+  })
+}
+
 const columnsRef = ref([
   // {
   //   title: '数据时间',

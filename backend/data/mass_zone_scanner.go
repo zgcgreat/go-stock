@@ -414,6 +414,7 @@ func massUptrendScore(highs, lows, closes []float64) massUptrend {
 //  3. Supertrend(10,3) 方向为多
 //  4. ADX(14) >= 25 且 +DI > -DI
 //  5. 通道上半区：close >= Donchian(20) 中轨
+//
 // 所用指标均为因果指标（只用历史数据），取截至 i 的值即无未来函数。
 func massUptrendAt(highs, lows, closes []float64, i int) massUptrend {
 	n := len(closes)

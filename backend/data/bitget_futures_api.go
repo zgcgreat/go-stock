@@ -226,9 +226,9 @@ func bitgetRawInt(r json.RawMessage) int64 {
 
 // BitgetFundingNow 当期资金费率与结算信息。
 type BitgetFundingNow struct {
-	Symbol             string  `json:"symbol"`
-	FundingRate        float64 `json:"fundingRate"`
-	FundingRateInterval int    `json:"fundingRateInterval"`
+	Symbol              string  `json:"symbol"`
+	FundingRate         float64 `json:"fundingRate"`
+	FundingRateInterval int     `json:"fundingRateInterval"`
 	NextUpdate          int64   `json:"nextUpdate"`
 }
 
@@ -478,17 +478,17 @@ func BitgetRealtimeStockInfo(stockCode string) *StockInfo {
 		return nil
 	}
 	info := &StockInfo{
-		Code:     bitgetCodePrefix + strings.ToLower(symbol),
-		Name:     BitgetSymbolName(symbol),
-		Price:    bitgetTrimNum(ticker.LastPr),
-		Open:     bitgetTrimNum(ticker.Open24h),
-		High:     bitgetTrimNum(ticker.High24h),
-		Low:      bitgetTrimNum(ticker.Low24h),
-		Volume:   bitgetTrimNum(ticker.BaseVolume),
-		Amount:   bitgetTrimNum(ticker.QuoteVolume),
-		Market:   "Bitget美股永续",
-		Date:     time.Now().In(bitgetCST).Format("2006-01-02"),
-		Time:     time.Now().In(bitgetCST).Format("15:04:05"),
+		Code:   bitgetCodePrefix + strings.ToLower(symbol),
+		Name:   BitgetSymbolName(symbol),
+		Price:  bitgetTrimNum(ticker.LastPr),
+		Open:   bitgetTrimNum(ticker.Open24h),
+		High:   bitgetTrimNum(ticker.High24h),
+		Low:    bitgetTrimNum(ticker.Low24h),
+		Volume: bitgetTrimNum(ticker.BaseVolume),
+		Amount: bitgetTrimNum(ticker.QuoteVolume),
+		Market: "Bitget美股永续",
+		Date:   time.Now().In(bitgetCST).Format("2006-01-02"),
+		Time:   time.Now().In(bitgetCST).Format("15:04:05"),
 	}
 	info.ChangePercent = bitgetChangePercent(ticker)
 	info.ChangePrice = bitgetFloat(ticker.LastPr) - bitgetFloat(ticker.Open24h)

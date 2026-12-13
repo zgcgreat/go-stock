@@ -58,14 +58,16 @@ func TdxUnusualTrend(typeName string) int {
 
 // TdxUnusualDashboard 实时看板/统计分析汇总结果。
 type TdxUnusualDashboard struct {
-	Today      map[string]any   `json:"today"`      // 今日汇总：total/bull/bear/neutral/activeStocks
-	Trend      []map[string]any `json:"trend"`      // 近 N 日逐日趋势
-	HotStocks  []map[string]any `json:"hotStocks"`  // 近 N 日异动次数 Top N（含连续异动天数）
-	TopTypes   []map[string]any `json:"topTypes"`   // 近 N 日异动类型分布 Top N
-	TimeHeat   []map[string]any `json:"timeHeat"`   // 今日分时热度（按 30 分钟桶）
-	NewActive  []map[string]any `json:"newActive"`  // 今日首次异动的股票
-	MarketDist []map[string]any `json:"marketDist"` // 近 N 日市场分布（沪深北）
-	UpdatedAt  string           `json:"updatedAt"`
+	TopTypesToday []map[string]any `json:"topTypesToday,omitempty"`
+	TopSectors    []map[string]any `json:"topSectors,omitempty"`
+	Today         map[string]any   `json:"today"`      // 今日汇总：total/bull/bear/neutral/activeStocks
+	Trend         []map[string]any `json:"trend"`      // 近 N 日逐日趋势
+	HotStocks     []map[string]any `json:"hotStocks"`  // 近 N 日异动次数 Top N（含连续异动天数）
+	TopTypes      []map[string]any `json:"topTypes"`   // 近 N 日异动类型分布 Top N
+	TimeHeat      []map[string]any `json:"timeHeat"`   // 今日分时热度（按 30 分钟桶）
+	NewActive     []map[string]any `json:"newActive"`  // 今日首次异动的股票
+	MarketDist    []map[string]any `json:"marketDist"` // 近 N 日市场分布（沪深北）
+	UpdatedAt     string           `json:"updatedAt"`
 }
 
 // GetTdxUnusualDashboard 汇总近 N 日（含今日）异动统计。
@@ -632,4 +634,52 @@ func SaveTdxUnusualEvents(items []TdxUnusualEventInput) {
 	if err := db.Dao.Clauses(clause.OnConflict{DoNothing: true}).Create(&events).Error; err != nil {
 		logger.SugaredLogger.Warnf("通达信异动事件落库失败: %v", err)
 	}
+}
+
+// 044: 上游 tdx_models.go 新增类型（本地等值定义，供 tdx 子包引用 stockdata.*）
+type TdxUnusualStockProfile struct {
+	StockCode string `json:"stockCode"` // 6 位裸代码
+	StockName string `json:"stockName"`
+	Industry  string `json:"industry"`
+	Concept   string `json:"concept"`
+	Days      int    `json:"days"`      // 统计窗口（含今日）
+	StartDate string `json:"startDate"` // 窗口起始日 YYYY-MM-DD
+	EndDate   string `json:"endDate"`   // 窗口结束日
+
+	Total   int `json:"total"`   // 窗口内异动总次数
+	Bull    int `json:"bull"`    // 利好异动次数
+	Bear    int `json:"bear"`    // 利空异动次数
+	Neutral int `json:"neutral"` // 中性异动次数
+
+	BullRatio float64 `json:"bullRatio"` // 利好占比（0-100，两位小数）
+	BearRatio float64 `json:"bearRatio"` // 利空占比
+
+	// 多空判定：净多空 = (利好 - 利空) / 总数，据此给出方向与强度标签
+	NetScore  float64 `json:"netScore"`  // -1 ~ 1，正为偏多
+	Direction string  `json:"direction"` // 偏多 / 偏空 / 多空均衡
+	Strength  string  `json:"strength"`  // 强 / 中 / 弱（按 |NetScore|）
+
+	// Types 类型分布（按次数降序），Trend 逐日趋势（按日期升序）
+	Types []TdxUnusualStockType `json:"types"`
+	Trend []TdxUnusualStockDay  `json:"trend"`
+
+	// TopType 最高频异动类型，便于列表/弹窗摘要一行展示
+	TopType string `json:"topType"`
+	// ActiveDays 有异动的天数，ConsecutiveDays 末尾连续有异动的天数
+	ActiveDays      int `json:"activeDays"`
+	ConsecutiveDays int `json:"consecutiveDays"`
+}
+
+type TdxUnusualStockDay struct {
+	Date    string `json:"date"`
+	Total   int    `json:"total"`
+	Bull    int    `json:"bull"`
+	Bear    int    `json:"bear"`
+	Neutral int    `json:"neutral"`
+}
+
+type TdxUnusualStockType struct {
+	TypeName string `json:"typeName"`
+	Count    int    `json:"count"`
+	Trend    int    `json:"trend"` // 1=利好 -1=利空 0=中性
 }

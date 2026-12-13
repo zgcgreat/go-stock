@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"go-stock/backend/data"
+	"go-stock/backend/data/assistant"
+	klineapi "go-stock/backend/data/kline"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -241,7 +243,7 @@ func backtestKLineLimit(recTime time.Time, periodDays int, now time.Time) int {
 // fetchBenchmarkBars 拉取沪深300 基准日 K（整轮回测只调用一次，供所有推荐复用）；
 // 失败返回 nil，此时基准收益按 0 计（与逐条拉取失败的降级行为一致）。
 func fetchBenchmarkBars(limit int) []data.KLineData {
-	res := data.FetchKLineWithFallback(backtestBenchmarkCode, "沪深300", "101", limit, "")
+	res := klineapi.FetchKLineWithFallback(backtestBenchmarkCode, "沪深300", "101", limit, "")
 	if res == nil || res.Data == nil {
 		logger.SugaredLogger.Warnf("回测基准(沪深300)K线获取失败，基准收益按 0 计")
 		return nil
@@ -253,7 +255,7 @@ func fetchBenchmarkBars(limit int) []data.KLineData {
 func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, benchBars []data.KLineData) (bool, error) {
 	r, recDate := c.rec, c.recDate
 
-	stockRes := data.FetchKLineWithFallback(r.StockCode, r.StockName, "101", c.limit, "")
+	stockRes := klineapi.FetchKLineWithFallback(r.StockCode, r.StockName, "101", c.limit, "")
 	if stockRes == nil || stockRes.Data == nil || len(*stockRes.Data) == 0 {
 		return false, fmt.Errorf("个股K线为空")
 	}
@@ -329,13 +331,17 @@ func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, 
 	// 保证存量记录也能在提示词维度被归因（Resolution 见 3/11.8% 可追溯问题）。
 	bt.PromptHash = r.PromptHash
 	if bt.PromptHash == "" {
-		bt.PromptHash = data.ShortPromptHash(r.SystemPrompt)
+		bt.PromptHash = assistant.ShortPromptHash(r.SystemPrompt)
 	}
 	bt.SysPromptVersion = r.SysPromptVersion
-	// 快照模板 ID：推荐记录缺失时（存量/旧路径）按系统提示词前缀反查兜底
+	// 快照模板 ID：推荐记录缺失时（存量/旧路径）按提示词前缀反查兜底
 	bt.SysPromptId = r.SysPromptId
 	if bt.SysPromptId == 0 {
 		bt.SysPromptId = matchPromptTemplateID(r.SystemPrompt, a.userID)
+	}
+	bt.UserPromptId = r.UserPromptId
+	if bt.UserPromptId == 0 {
+		bt.UserPromptId = uint(matchUserPromptTemplateID(r.UserPrompt))
 	}
 	// 快照技能 ID（目录名，逗号分隔；空=未使用技能）。存量记录无此字段时留空，
 	// 技能维度统计仅覆盖技能推荐的新记录。
@@ -415,13 +421,21 @@ func backtestRecommendDate(t time.Time) string {
 }
 
 // backtestDedupKey 生成回测去重键：同一 (提示词, 日期, 个股, 周期) 视为一条。
-// 提示词以 PromptHash 标识（缺失时退回系统提示词标签），保证不同提示词版本不互相抵消。
+// 系统提示词以 PromptHash 标识（缺失时退回系统提示词标签）；
+// 用户提示词以模板 ID 标识（缺失时退回内容哈希），避免同一系统提示词搭配不同
+// 用户模板、推荐同一只股票同一天时被错误折叠成一条。
 func backtestDedupKey(b models.AiRecommendBacktest) string {
 	ph := strings.TrimSpace(b.PromptHash)
 	if ph == "" {
 		ph = promptLabel(b.SystemPrompt)
 	}
-	return fmt.Sprintf("%s|%s|%s|%d", ph, backtestRecommendDate(b.RecommendTime), b.StockCode, b.PeriodDays)
+	uph := ""
+	if b.UserPromptId > 0 {
+		uph = strconv.Itoa(int(b.UserPromptId))
+	} else {
+		uph = assistant.ShortPromptHash(b.UserPrompt)
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%d", ph, uph, backtestRecommendDate(b.RecommendTime), b.StockCode, b.PeriodDays)
 }
 
 // dedupBacktestRows 折叠重复回测行：同一去重键只保留一条，收益/超额/adj 取均值

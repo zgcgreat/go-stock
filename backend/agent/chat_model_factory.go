@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go-stock/backend/data"
+	llmapi "go-stock/backend/data/llm"
 	"go-stock/backend/logger"
 	"net/http"
 	"net/url"
@@ -54,6 +55,13 @@ func normalizeBaseURL(base string) string {
 func normalizeChatModelBaseURL(base string) string {
 	base = normalizeBaseURL(base)
 	return strings.TrimSuffix(base, "/chat/completions")
+}
+
+// normalizeGeminiBaseURL 剥离历史预设中的 Gemini OpenAI 兼容路径后缀。
+// 本文件按原生 genai 客户端路由，genai 会把 BaseURL 原样使用并自动拼接 /v1beta，
+// 若保留 /v1beta/openai 会生成 /v1beta/openai/v1beta/models/... 导致 404。
+func normalizeGeminiBaseURL(base string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(base, "/"), "/v1beta/openai")
 }
 
 // normalizeOllamaBaseURL 归一化 Ollama 原生 API 的 BaseURL。
@@ -277,6 +285,9 @@ func createChatModel(ctx context.Context, aiConfig data.AIConfig) (model.ToolCal
 			Model:      aiConfig.ModelName,
 			MaxTokens:  maxOut,
 			HTTPClient: httpClient,
+			// Agent 多轮工具调用每轮都会重发工具 schema + 系统提示 + 历史消息，
+			// 开启自动缓存断点（工具、系统提示、最后一条消息）以复用前缀。
+			AutoCacheControl: &claude.CacheControl{},
 		}
 		if aiConfig.Temperature > 0 {
 			cfg.Temperature = ptrFloat32(temperature)
@@ -329,6 +340,7 @@ func createChatModel(ctx context.Context, aiConfig data.AIConfig) (model.ToolCal
 		return ollama.NewChatModel(ctx, cfg)
 
 	case providerGemini:
+		baseURL = normalizeGeminiBaseURL(baseURL)
 		cc := &genai.ClientConfig{APIKey: aiConfig.ApiKey, HTTPClient: httpClient}
 		if b := baseURL; b != "" {
 			cc.HTTPOptions = genai.HTTPOptions{BaseURL: b}
@@ -350,7 +362,13 @@ func createChatModel(ctx context.Context, aiConfig data.AIConfig) (model.ToolCal
 		if aiConfig.Thinking {
 			gcfg.ThinkingConfig = &genai.ThinkingConfig{IncludeThoughts: true}
 		}
-		return gemini.NewChatModel(ctx, gcfg)
+		gm, err := gemini.NewChatModel(ctx, gcfg)
+		if err != nil {
+			return nil, err
+		}
+		// 原生 API 的 contents 不接受 role=system；eino 组件只转换首条 system，
+		// DeepAgents 的多条 system 消息会触发 400。统一在此规整。
+		return &geminiSystemMessageNormalizer{ToolCallingChatModel: gm}, nil
 
 	case providerDeepSeek:
 		// 视觉模型改走 OpenAI 兼容组件：eino-ext deepseek 专用组件（v0.1.7）不支持下发
@@ -407,7 +425,13 @@ func createChatModel(ctx context.Context, aiConfig data.AIConfig) (model.ToolCal
 		} else {
 			cfg.MaxTokens = outputMaxTokens
 		}
-		return einoopenai.NewChatModel(ctx, cfg)
+		cm, err := einoopenai.NewChatModel(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		// OpenAI 兼容中转（如 Cockpit Tools）常把请求转成 strict function calling，
+		// 对参数 schema 顶层做严格校验；这里统一清洗，规避 Invalid Schema 报错（issue #196）。
+		return &openAIToolSchemaNormalizer{ToolCallingChatModel: cm}, nil
 	}
 }
 
@@ -437,7 +461,7 @@ func resolveAIProxyAddr(itemEnabled bool, itemProxy string) string {
 // 代理是否生效由 AI 配置项的代理开关决定（见 resolveAIProxyForConfig）。
 // extraHeaders 为 JSON 格式字符串，sessionId 用于 Header 模板变量展开。
 func buildChatModelHTTPClient(timeout time.Duration, aiConfig data.AIConfig) *http.Client {
-	headers := data.ParseHeaders(aiConfig.ExtraHeaders)
+	headers := llmapi.ParseHeaders(aiConfig.ExtraHeaders)
 
 	proxyURL := resolveAIProxyForConfig(&aiConfig)
 	configuredTransport := newChatModelTransport(proxyURL)
@@ -494,7 +518,7 @@ type headerInjectTransport struct {
 func (t *headerInjectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	cloned := req.Clone(req.Context())
 	for k, v := range t.headers {
-		cloned.Header.Set(k, data.ExpandHeaderVars(v, t.sessionId))
+		cloned.Header.Set(k, llmapi.ExpandHeaderVars(v, t.sessionId))
 	}
 	return t.base.RoundTrip(cloned)
 }

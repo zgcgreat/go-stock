@@ -3,11 +3,12 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	newsapi "go-stock/backend/data/news"
+
+	"github.com/coocood/freecache"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
-
-	"go-stock/backend/services"
 )
 
 // @Author spark
@@ -27,8 +28,7 @@ func (t ToolQueryBKDict) Info(ctx context.Context) (*schema.ToolInfo, error) {
 }
 
 func (t ToolQueryBKDict) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-	service := services.GetQueryBKDictService()
-	resp := service.QueryBKDict("016")
+	resp := newsapi.NewMarketNewsApi().EMDictCode("016", freecache.NewCache(100))
 	bytes, err := json.Marshal(resp)
 	return string(bytes), err
 }

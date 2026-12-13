@@ -51,6 +51,9 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetStockRZRQInfo":        GroupStockAnalysis,
 	"GetStockConceptInfo":     GroupStockAnalysis,
 
+	// 批量实时股价：个股行情的基础能力，与 GetStockInfo 同属个股分析组
+	"QueryStockPriceInfo": GroupStockAnalysis,
+
 	"QueryEvent": GroupStockAnalysis,
 
 	"QueryBasicInfo": GroupStockAnalysis,
@@ -171,6 +174,8 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetFuturesPosition":       GroupMoneyFlow,
 	"GetTdxTickData":           GroupMoneyFlow,
 
+	// 本地快讯库检索：与 SearchNews / GetNewsListData 同族的资讯检索能力
+	"QueryMarketNews":             GroupNewsResearch,
 	"QueryStockNewsTool":          GroupNewsResearch,
 	"GetNewsListData":             GroupNewsResearch,
 	"GetStockResearchReport":      GroupNewsResearch,
@@ -339,9 +344,15 @@ var toolGroupMap = map[string]ToolGroup{
 	"PlaceOKXOrder":   GroupCrypto,
 	"CancelOKXOrder":  GroupCrypto,
 
-	// OKX 排行榜 / 交易所公告（公共接口）：与币安合约工具同属加密组；定制版本不注册
-	"GetOKXRankings":           GroupCrypto,
-	"GetExchangeAnnouncements": GroupCrypto,
+	// 币安（Binance USDT-M 合约）交易：同属加密组，关键词触发（币安/合约/下单等）。
+	"GetBinanceAccount":   GroupCrypto,
+	"GetBinancePositions": GroupCrypto,
+	"GetBinanceOrders":    GroupCrypto,
+	"PlaceBinanceOrder":   GroupCrypto,
+	"CancelBinanceOrder":  GroupCrypto,
+
+	// 币润快讯（bi.run）：加密/交易所公告/宏观等综合资讯
+	"GetBiRunNews": GroupCrypto,
 }
 
 type groupKeywords struct {
@@ -477,7 +488,7 @@ var groupKeywordsList = []groupKeywords{
 		"BTC", "ETH", "SOL", "BNB", "DOGE",
 		"美股永续", "美股合约", "资金费率", "未平仓", "多空比", "bn:",
 		"OKX", "欧易", "ok:", "挂单", "撤单", "杠杆", "开多", "开空", "平仓",
-		"涨幅榜", "跌幅榜", "成交额榜", "资金费率榜", "多空比榜", "排行榜", "新币上线", "交易所公告",
+		"币润", "交易所公告",
 	}},
 }
 

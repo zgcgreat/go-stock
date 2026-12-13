@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"go-stock/backend/data"
+	emapi "go-stock/backend/data/eastmoney"
+	"go-stock/backend/data/notify"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -62,14 +64,14 @@ func (a *DailyReviewApi) GenerateDailyReview(ctx context.Context, userID uint, d
 	}
 
 	// cron 触发时无市场统计数据（节假日/非交易日）直接跳过，不生成空报告
-	if triggerType == "cron" && len(data.NewMarketStatisticApi().GetByDate(date)) == 0 {
+	if triggerType == "cron" && len(emapi.NewMarketStatisticApi().GetByDate(date)) == 0 {
 		logger.SugaredLogger.Infof("%s 无市场统计数据（可能为非交易日），跳过复盘生成", date)
 		return nil, nil
 	}
 
 	// 当日数据先刷新一次，确保拿到最新快照
 	if date == time.Now().Format("2006-01-02") {
-		_ = data.NewMarketStatisticApi().FetchAndSave()
+		_ = emapi.NewMarketStatisticApi().FetchAndSave()
 	}
 
 	// Upsert：一天一条，重新生成覆盖
@@ -167,7 +169,7 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(userID uint, date string) stri
 
 	// 1. 市场统计：当日收盘快照 + 情绪演变 + 近5日趋势
 	sb.WriteString("## 1. 市场统计数据\n")
-	stats := data.NewMarketStatisticApi().GetByDate(date)
+	stats := emapi.NewMarketStatisticApi().GetByDate(date)
 	if len(stats) == 0 {
 		sb.WriteString("（无数据）\n")
 	} else {
@@ -183,7 +185,7 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(userID uint, date string) stri
 			sb.WriteString("\n")
 		}
 	}
-	recent := data.NewMarketStatisticApi().GetRecentDaysData(5)
+	recent := emapi.NewMarketStatisticApi().GetRecentDaysData(5)
 	if len(recent) > 0 {
 		sb.WriteString("- 近5日趋势：")
 		seen := map[string]bool{}
@@ -230,7 +232,7 @@ func (a *DailyReviewApi) buildDailyReviewMaterial(userID uint, date string) stri
 
 	// 3. 龙虎榜游资动向（收盘后约17点发布，可能无数据）
 	sb.WriteString("\n## 3. 龙虎榜游资/机构动向\n")
-	summary := data.NewLhbSeatApi().GetLhbDailySummary(date)
+	summary := emapi.NewLhbSeatApi().GetLhbDailySummary(date)
 	if summary == nil || (len(summary.HotMoneyActivities) == 0 && len(summary.InstitutionActions) == 0) {
 		sb.WriteString("（无数据，龙虎榜一般于收盘后约17点发布）\n")
 	} else {
@@ -498,13 +500,13 @@ func pushReportExternal(title, content string, pushFeishu, pushDingDing bool) {
 		if utf8.RuneCountInString(msg) > 3000 {
 			msg = string([]rune(msg)[:3000]) + "\n\n...(内容过长已截断，完整报告请查看软件)"
 		}
-		go data.NewFeishuAPI().SendToFeishu(title, msg)
+		go notify.NewFeishuAPI().SendToFeishu(title, msg)
 	}
 	if pushDingDing {
 		msg := content
 		if utf8.RuneCountInString(msg) > 3000 {
 			msg = string([]rune(msg)[:3000])
 		}
-		go data.NewDingDingAPI().SendToDingDing(title, msg)
+		go notify.NewDingDingAPI().SendToDingDing(title, msg)
 	}
 }

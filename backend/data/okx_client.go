@@ -300,8 +300,8 @@ func okxDoOnce(ctx context.Context, cli *resty.Client, cred *okxCredentials, met
 
 	// 业务码校验：code=="0" 成功；否则把 OKX 错误信息带回
 	var env struct {
-		Code string `json:"code"`
-		Msg  string `json:"msg"`
+		Code string            `json:"code"`
+		Msg  string            `json:"msg"`
 		Data []json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(resp.Body(), &env); err != nil {

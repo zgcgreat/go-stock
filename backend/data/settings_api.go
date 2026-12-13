@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	browser "go-stock/backend/data/browser"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"strings"
@@ -15,30 +16,53 @@ import (
 
 // DefaultPromptPlazaApiBase 广场服务默认接口域名（定制版不允许修改）。
 // 提示词/技能广场、分析报告分享等所有客户端↔服务端交互统一走此地址。
-const DefaultPromptPlazaApiBase = "https://proxy.sparkmemory.top/api"
+const DefaultPromptPlazaApiBase = "https://sparkmemory.top/api"
 
-// PromptPlazaApiFallbacks 广场服务回退地址：默认地址网络层不可用（超时/连接失败）时按顺序回退。
+// PromptPlazaApiOptions 设置页可选的广场服务地址白名单（含默认地址与可选域名），随 GetSettingConfig 下发给前端渲染下拉。
+var PromptPlazaApiOptions = []string{
+	DefaultPromptPlazaApiBase,
+	"https://proxy.sparkmemory.top/api",
+	"https://go-stock.sparkmemory.top/api",
+	"https://stock.sparkmemory.top/api",
+}
+
+// PromptPlazaApiFallbacks 广场服务回退地址：选中地址网络层不可用（超时/连接失败）时按顺序回退。
 var PromptPlazaApiFallbacks = []string{
 	"https://go-stock.sparkmemory.top/api",
 	"https://stock.sparkmemory.top/api",
 }
 
-// PromptPlazaApiBases 返回广场请求的候选地址列表：默认地址优先，其余按顺序兜底。
-// primary 为配置值（定制版固定等于默认地址），为空时忽略；重复地址去重，避免重复请求。
+// normalizePromptPlazaApiBase 校验广场服务地址：仅接受 PromptPlazaApiOptions 白名单内的值（忽略大小写与末尾斜杠差异），
+// 空值/非法值一律回退默认地址，杜绝任意域名注入。
+func normalizePromptPlazaApiBase(value string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(value), "/")
+	for _, opt := range PromptPlazaApiOptions {
+		if strings.EqualFold(trimmed, strings.TrimRight(opt, "/")) {
+			return opt
+		}
+	}
+	return DefaultPromptPlazaApiBase
+}
+
+// PromptPlazaApiBases 返回广场请求的候选地址列表：选中地址优先，默认地址与其余按顺序兜底。
+// primary 为配置值（设置页从 PromptPlazaApiOptions 中选择），为空时忽略；重复地址去重，避免重复请求。
 func PromptPlazaApiBases(primary string) []string {
-	bases := []string{DefaultPromptPlazaApiBase}
+	bases := make([]string, 0, len(PromptPlazaApiFallbacks)+2)
 	if primary = strings.TrimSpace(primary); primary != "" {
 		bases = append(bases, primary)
 	}
+	bases = append(bases, DefaultPromptPlazaApiBase)
 	bases = append(bases, PromptPlazaApiFallbacks...)
 	return lo.Uniq(bases)
 }
 
 type Settings struct {
+	ProfileLearnAiConfigId int  `json:"profileLearnAiConfigId" gorm:"column:profile_learn_ai_config_id;default:0"`
+	EnableAgent            bool `json:"enableAgent"`
 	gorm.Model
-	UserID           uint   `gorm:"column:user_id;index" json:"userId"`
-	TushareToken     string `json:"tushareToken"`
-	LocalPushEnable  bool   `json:"localPushEnable"`
+	UserID          uint   `gorm:"column:user_id;index" json:"userId"`
+	TushareToken    string `json:"tushareToken"`
+	LocalPushEnable bool   `json:"localPushEnable"`
 	// TdxUnusualNotify 通达信异动监控推送开关（037 上游同步）；默认关闭，由设置页/API 显式开启。
 	TdxUnusualNotify bool   `json:"tdxUnusualNotify" gorm:"column:tdx_unusual_notify"`
 	DingPushEnable   bool   `json:"dingPushEnable"`
@@ -46,6 +70,10 @@ type Settings struct {
 	FeishuPushEnable bool   `json:"feishuPushEnable"`
 	FeishuRobot      string `json:"feishuRobot"`
 	FeishuSecret     string `json:"feishuSecret" gorm:"column:feishu_secret"`
+	// FeishuAtMode webhook 推送的 @ 对象：all(@所有人，缺省兼容旧行为) / users(@指定成员) / none(不@)
+	FeishuAtMode string `json:"feishuAtMode" gorm:"column:feishu_at_mode"`
+	// FeishuAtUsers @指定成员时的 open_id 列表，支持逗号/空格/分号/换行分隔
+	FeishuAtUsers string `json:"feishuAtUsers" gorm:"column:feishu_at_users"`
 	// 飞书应用机器人（接收消息+AI回复，长连接模式，与 FeishuPush 自定义机器人推送独立）
 	FeishuBotEnable       bool   `json:"feishuBotEnable"`
 	FeishuAppID           string `json:"feishuAppId" gorm:"column:feishu_app_id"`
@@ -54,14 +82,16 @@ type Settings struct {
 	FeishuBotSysPromptId  int    `json:"feishuBotSysPromptId" gorm:"column:feishu_bot_sys_prompt_id"`
 	FeishuBotEnableTools  bool   `json:"feishuBotEnableTools"`
 	FeishuBotThinking     bool   `json:"feishuBotThinking"`
-	FeishuBotAgentMode    string `json:"feishuBotAgentMode" gorm:"column:feishu_bot_agent_mode"`
 	FeishuBotMemoryEnable bool   `json:"feishuBotMemoryEnable" gorm:"column:feishu_bot_memory_enable"`
-	// LongTermMemoryAiConfigId 长期记忆向量检索绑定的 AIConfig ID。
-	LongTermMemoryAiConfigId int `json:"longTermMemoryAiConfigId" gorm:"column:long_term_memory_ai_config_id;default:0"`
-	// ProfileLearnAiConfigId 用户画像学习绑定的 AIConfig ID。
-	// 0=自动模式（取第一个可用的对话模型）；>0=用指定 AIConfig。
-	// 画像学习涉及归纳与增量调和，建议指定能力较强的模型。
-	ProfileLearnAiConfigId int    `json:"profileLearnAiConfigId" gorm:"column:profile_learn_ai_config_id;default:0"`
+	FeishuBotAgentMode    string `json:"feishuBotAgentMode" gorm:"column:feishu_bot_agent_mode"`
+	// FeishuBotAsrConfigId 语音消息转录使用的 AI 模型配置 ID（OpenAI 兼容 /audio/transcriptions）。
+	// 0 表示复用 FeishuBotAiConfigId 对应的聊天模型配置；为空/不支持时语音消息会返回明确错误。
+	FeishuBotAsrConfigId int `json:"feishuBotAsrConfigId" gorm:"column:feishu_bot_asr_config_id"`
+	// FeishuBotAllowMentionAll 是否响应群里的 @所有人（广播 @）消息。
+	// 默认 false：@所有人不会触发机器人，避免群通知刷屏；显式 @机器人不受影响。
+	FeishuBotAllowMentionAll bool `json:"feishuBotAllowMentionAll" gorm:"column:feishu_bot_allow_mention_all"`
+	// FeishuBotReplyMode 飞书机器人回答形式：auto(自动，缺省兼容旧行为) / image(始终图片) / card(始终 markdown 卡片)
+	FeishuBotReplyMode     string `json:"feishuBotReplyMode" gorm:"column:feishu_bot_reply_mode"`
 	UpdateBasicInfoOnStart bool   `json:"updateBasicInfoOnStart"`
 	RefreshInterval        int64  `json:"refreshInterval"`
 	OpenAiEnable           bool   `json:"openAiEnable"`
@@ -80,8 +110,12 @@ type Settings struct {
 	EnablePushNews         bool   `json:"enablePushNews"`
 	EnableOnlyPushRedNews  bool   `json:"enableOnlyPushRedNews"`
 	SponsorCode            string `json:"sponsorCode"`
-	HttpProxy              string `json:"httpProxy"`
-	HttpProxyEnabled       bool   `json:"httpProxyEnabled"`
+	// FinCalApiKey fincalapi.com 美股休市检测接口的 API Key（可选）。
+	// 该服务自 2026-06-20 起要求鉴权，无 Key 请求返回 401/403，会导致休市判断静默失效。
+	// 留空时保持旧的无鉴权请求行为（兼容自建/免费源），仅记录告警。
+	FinCalApiKey     string `json:"finCalApiKey" gorm:"column:fin_cal_api_key"`
+	HttpProxy        string `json:"httpProxy"`
+	HttpProxyEnabled bool   `json:"httpProxyEnabled"`
 	// HttpProxyMode 全局 HttpProxy 的作用范围：overseas=仅国外站点与数据走代理（默认，
 	// 国内数据源保持直连）；global=所有请求走代理（旧行为）。空值按 overseas 处理。
 	HttpProxyMode string `json:"httpProxyMode" gorm:"column:http_proxy_mode"`
@@ -96,7 +130,68 @@ type Settings struct {
 	// EnableContracts 控制「合约行情」独立页面与菜单项的显隐：展示币安 USDT-M 永续（加密）
 	// 与 Bitget 美股永续（RWA）全部合约。默认开启，可在设置页关闭。
 	EnableContracts bool `json:"enableContracts" gorm:"column:enable_contracts;default:true"`
-	EnableAgent     bool `json:"enableAgent"`
+	// 币安 USDT-M 合约交易 API 凭证（实盘，主网 fapi.binance.com）。
+	// 签名认证需要 API Key + Secret Key（HMAC-SHA256），密钥需在币安后台开通「合约」交易权限；
+	// 建议 API Key 绑定本机出口 IP 白名单（未绑定时币安对部分敏感操作有额外限制）。
+	BinanceApiKey    string `json:"binanceApiKey" gorm:"column:binance_api_key"`
+	BinanceSecretKey string `json:"binanceSecretKey" gorm:"column:binance_secret_key"`
+	// 币安模拟盘（testnet.binancefuture.com）API 凭证。币安测试网与主网的 API 密钥完全独立
+	//（需在 testnet.binancefuture.com 单独注册申请），与上面实盘密钥互不通用，按环境显式选用。
+	BinanceTestApiKey    string `json:"binanceTestApiKey" gorm:"column:binance_test_api_key"`
+	BinanceTestSecretKey string `json:"binanceTestSecretKey" gorm:"column:binance_test_secret_key"`
+	// BinanceEnableTrade 交易开关：关闭（默认）时 AI 仅能查询余额/持仓/订单，
+	// 下单与撤单请求直接拒绝；开启后 AI 助手与交易面板才可执行交易操作。
+	// 信号自动交易不受此开关限制，只受下方「模拟盘/实盘自动下单」控制。
+	BinanceEnableTrade bool `json:"binanceEnableTrade" gorm:"column:binance_enable_trade;default:false"`
+	// BinanceSignalTradeEnable 币安信号自动下单·模拟盘（testnet）开关。
+	// 只处理信号监控池里 bn: 前缀的买卖点信号，按市价在币安 USDT-M 永续下单。
+	BinanceSignalTradeEnable bool `json:"binanceSignalTradeEnable" gorm:"column:binance_signal_trade_enable;default:false"`
+	// BinanceSignalTradeUSDT 模拟盘每笔名义金额（USDT），不乘杠杆，默认 100。
+	BinanceSignalTradeUSDT string `json:"binanceSignalTradeUSDT" gorm:"column:binance_signal_trade_usdt;size:16"`
+	// BinanceSignalTradeLive 币安信号自动下单·实盘开关，动用真实资金。
+	BinanceSignalTradeLive bool `json:"binanceSignalTradeLive" gorm:"column:binance_signal_trade_live;default:false"`
+	// BinanceSignalTradeLiveUSDT 实盘每笔名义金额（USDT），默认 10。
+	BinanceSignalTradeLiveUSDT string `json:"binanceSignalTradeLiveUSDT" gorm:"column:binance_signal_trade_live_usdt;size:16"`
+	// BinanceSignalTradeAmountMode fixed=固定金额；ratio=按该环境 USDT 可用余额比例。
+	BinanceSignalTradeAmountMode string `json:"binanceSignalTradeAmountMode" gorm:"column:binance_signal_trade_amount_mode;size:8"`
+	// BinanceSignalTradeAmountRatio 仓位比例（名义价值），0.25=1/4 仓。
+	BinanceSignalTradeAmountRatio string `json:"binanceSignalTradeAmountRatio" gorm:"column:binance_signal_trade_amount_ratio;size:16"`
+	// BinanceSignalTradeMinScore 共振路数门槛；留空=不限制。any/all 组合模式不拦截。
+	BinanceSignalTradeMinScore string `json:"binanceSignalTradeMinScore" gorm:"column:binance_signal_trade_min_score;size:8"`
+	// BinanceSignalReverseMinScore 反手开仓分数门槛；留空=默认 6；0=不限制。
+	BinanceSignalReverseMinScore string `json:"binanceSignalReverseMinScore" gorm:"column:binance_signal_reverse_min_score;size:8"`
+	// BinanceSignalTradeCooldownMin 平仓后同合约同方向冷却分钟；留空=30；0=关闭。
+	BinanceSignalTradeCooldownMin string `json:"binanceSignalTradeCooldownMin" gorm:"column:binance_signal_trade_cooldown_min;size:8"`
+	// BinanceSignalMinTpPct / MaxTpPct 开单预期止盈收益率区间（账户口径 %）；0=不限制。
+	BinanceSignalMinTpPct string `json:"binanceSignalMinTpPct" gorm:"column:binance_signal_min_tp_pct;size:16"`
+	BinanceSignalMaxTpPct string `json:"binanceSignalMaxTpPct" gorm:"column:binance_signal_max_tp_pct;size:16"`
+	// BinanceRiskMaxPositions 最大并发持仓数；空=默认 3；0=不限制。
+	BinanceRiskMaxPositions string `json:"binanceRiskMaxPositions" gorm:"column:binance_risk_max_positions;size:8"`
+	// BinanceRiskMaxMarginRatio 维持保证金/保证金余额上限（%）；空=默认 30；0=不限制。
+	BinanceRiskMaxMarginRatio string `json:"binanceRiskMaxMarginRatio" gorm:"column:binance_risk_max_margin_ratio;size:16"`
+	// BinanceRiskReservedSlots 接近满仓时预留给高分信号的槽位数；空=默认 2；0=关闭。
+	BinanceRiskReservedSlots string `json:"binanceRiskReservedSlots" gorm:"column:binance_risk_reserved_slots;size:8"`
+	// BinanceRiskHighScore 预留槽位的共振路数门槛；空=默认 6。
+	BinanceRiskHighScore string `json:"binanceRiskHighScore" gorm:"column:binance_risk_high_score;size:8"`
+	// BinanceSignalTradeLever 下单前设置的杠杆；留空=沿用账户当前杠杆。
+	BinanceSignalTradeLever string `json:"binanceSignalTradeLever" gorm:"column:binance_signal_trade_lever;size:8"`
+	// BinanceSignalTradeKlts 允许交易的 K 线周期，逗号分隔；留空=全部。
+	BinanceSignalTradeKlts string `json:"binanceSignalTradeKlts" gorm:"column:binance_signal_trade_klts;size:64"`
+	// BinanceSignalTradeDirMode both/long/short。
+	BinanceSignalTradeDirMode string `json:"binanceSignalTradeDirMode" gorm:"column:binance_signal_trade_dir_mode;size:8"`
+	// BinanceSignalTradeRegime 按该合约自身 1H EMA50/EMA200 顺势开仓。
+	BinanceSignalTradeRegime bool `json:"binanceSignalTradeRegime" gorm:"column:binance_signal_trade_regime;default:false"`
+	// BinanceSignalTradeMaxPerDay 单合约单日最大开仓笔数；0=不限制。
+	BinanceSignalTradeMaxPerDay string `json:"binanceSignalTradeMaxPerDay" gorm:"column:binance_signal_trade_max_per_day;size:8"`
+	// BinanceTPSLEnable 持仓止盈止损监控（模拟盘与实盘各自检查）。
+	BinanceTPSLEnable    bool   `json:"binanceTpSlEnable" gorm:"column:binance_tpsl_enable;default:false"`
+	BinanceTakeProfitPct string `json:"binanceTakeProfitPct" gorm:"column:binance_take_profit_pct;size:16"`
+	BinanceStopLossPct   string `json:"binanceStopLossPct" gorm:"column:binance_stop_loss_pct;size:16"`
+	BinanceTPSLMode      string `json:"binanceTpSlMode" gorm:"column:binance_tpsl_mode;size:8"`
+	BinanceTPSLVolKlt    string `json:"binanceTpSlVolKlt" gorm:"column:binance_tpsl_vol_klt;size:8"`
+	BinanceTPSLVolBars   string `json:"binanceTpSlVolBars" gorm:"column:binance_tpsl_vol_bars;size:8"`
+	BinanceTPSLTpMult    string `json:"binanceTpSlTpMult" gorm:"column:binance_tpsl_tp_mult;size:16"`
+	BinanceTPSLSlMult    string `json:"binanceTpSlSlMult" gorm:"column:binance_tpsl_sl_mult;size:16"`
 	// OKX 交易 API 凭证（欧易）。签名认证需要 APIKey + SecretKey + Passphrase（创建密钥时设置的「口令」，
 	// 非备注名）。密钥需在 OKX 后台绑定本机出口 IP 白名单，否则私有接口会返回 IP 不可用错误。
 	OKXApiKey     string `json:"okxApiKey" gorm:"column:okx_api_key"`
@@ -363,8 +458,11 @@ func (AIConfig) TableName() string {
 }
 
 type SettingConfig struct {
+	ProfileLearnAiConfigId   int `json:"profileLearnAiConfigId" gorm:"column:profile_learn_ai_config_id;default:0"`
+	LongTermMemoryAiConfigId int `json:"longTermMemoryAiConfigId" gorm:"column:long_term_memory_ai_config_id;default:0"`
 	*Settings
-	AiConfigs []*AIConfig `json:"aiConfigs"`
+	AiConfigs             []*AIConfig `json:"aiConfigs"`
+	PromptPlazaApiOptions []string    `json:"promptPlazaApiOptions"`
 }
 
 func (c *SettingConfig) GetAIConfigThinking(aiConfigId int) bool {
@@ -398,102 +496,149 @@ func UpdateConfig(s *SettingConfig) string {
 	if s.Settings == nil {
 		return "保存失败: 配置数据为空"
 	}
+	// 广场服务地址仅接受白名单内的可选域名（见 PromptPlazaApiOptions），非法值回退默认地址
+	s.PromptPlazaApiBase = normalizePromptPlazaApiBase(s.PromptPlazaApiBase)
 	count := int64(0)
 	db.Dao.Model(&Settings{}).Count(&count)
 	if count > 0 {
 		result := db.Dao.Model(&Settings{}).Where("id=?", s.ID).Updates(map[string]any{
-			"local_push_enable":             s.LocalPushEnable,
-			"tdx_unusual_notify":            s.TdxUnusualNotify,
-			"ding_push_enable":              s.DingPushEnable,
-			"ding_robot":                    s.DingRobot,
-			"feishu_push_enable":            s.FeishuPushEnable,
-			"feishu_robot":                  s.FeishuRobot,
-			"feishu_secret":                 s.FeishuSecret,
-			"feishu_bot_enable":             s.FeishuBotEnable,
-			"feishu_app_id":                 s.FeishuAppID,
-			"feishu_app_secret":             s.FeishuAppSecret,
-			"feishu_bot_ai_config_id":       s.FeishuBotAiConfigId,
-			"feishu_bot_sys_prompt_id":      s.FeishuBotSysPromptId,
-			"feishu_bot_enable_tools":       s.FeishuBotEnableTools,
-			"feishu_bot_thinking":           s.FeishuBotThinking,
-			"feishu_bot_agent_mode":         s.FeishuBotAgentMode,
-			"update_basic_info_on_start":    s.UpdateBasicInfoOnStart,
-			"refresh_interval":              s.RefreshInterval,
-			"open_ai_enable":                s.OpenAiEnable,
-			"tushare_token":                 s.TushareToken,
-			"prompt":                        s.Prompt,
-			"check_update":                  s.CheckUpdate,
-			"update_channel":                s.UpdateChannel,
-			"question_template":             s.QuestionTemplate,
-			"crawl_time_out":                s.CrawlTimeOut,
-			"k_days":                        s.KDays,
-			"enable_danmu":                  s.EnableDanmu,
-			"browser_path":                  s.BrowserPath,
-			"enable_news":                   s.EnableNews,
-			"dark_theme":                    s.DarkTheme,
-			"enable_fund":                   s.EnableFund,
-			"enable_push_news":              s.EnablePushNews,
-			"enable_only_push_red_news":     s.EnableOnlyPushRedNews,
-			"sponsor_code":                  s.SponsorCode,
-			"http_proxy":                    s.HttpProxy,
-			"http_proxy_enabled":            s.HttpProxyEnabled,
-			"http_proxy_mode":               s.HttpProxyMode,
-			"binance_proxy":                 s.BinanceProxy,
-			"bitget_proxy":                  s.BitgetProxy,
-			"enable_contracts":              s.EnableContracts,
-			"okx_api_key":                   s.OKXApiKey,
-			"okx_secret_key":                s.OKXSecretKey,
-			"okx_passphrase":                s.OKXPassphrase,
-			"okx_live_api_key":              s.OKXLiveApiKey,
-			"okx_live_secret_key":           s.OKXLiveSecretKey,
-			"okx_live_passphrase":           s.OKXLivePassphrase,
-			"okx_enable_trade":              s.OKXEnableTrade,
-			"okx_simulated":                 s.OKXSimulated,
-			"okx_signal_trade_enable":       s.OKXSignalTradeEnable,
-			"okx_signal_trade_usdt":         s.OKXSignalTradeUSDT,
-			"okx_signal_trade_live":         s.OKXSignalTradeLive,
-			"okx_signal_trade_live_usdt":    s.OKXSignalTradeLiveUSDT,
-			"okx_auto_pool_enable":          s.OKXAutoPoolEnable,
-			"okx_auto_pool_live":            s.OKXAutoPoolLive,
-			"okx_signal_trade_amount_mode":  s.OKXSignalTradeAmountMode,
-			"okx_signal_trade_amount_ratio": s.OKXSignalTradeAmountRatio,
-			"okx_signal_trade_min_score":    s.OKXSignalTradeMinScore,
-			"okx_signal_reverse_min_score":  s.OKXSignalReverseMinScore,
-			"okx_signal_trade_cooldown_min": s.OKXSignalTradeCooldownMin,
-			"okx_signal_min_tp_pct":         s.OKXSignalMinTpPct,
-			"okx_signal_max_tp_pct":         s.OKXSignalMaxTpPct,
-			"okx_risk_max_positions":        s.OKXRiskMaxPositions,
-			"okx_risk_max_margin_ratio":     s.OKXRiskMaxMarginRatio,
-			"okx_risk_reserved_slots":       s.OKXRiskReservedSlots,
-			"okx_risk_high_score":           s.OKXRiskHighScore,
-			"okx_risk_swap_gap":             s.OKXRiskSwapGap,
-			"okx_risk_swap_loss_pct":        s.OKXRiskSwapLossPct,
-			"okx_risk_swap_max_per_day":     s.OKXRiskSwapMaxPerDay,
-			"okx_signal_trade_inst_type":    s.OKXSignalTradeInstType,
-			"okx_signal_trade_lever":        s.OKXSignalTradeLever,
-			"okx_signal_trade_klts":         s.OKXSignalTradeKlts,
-			"okx_signal_trade_dir_mode":     s.OKXSignalTradeDirMode,
-			"okx_signal_trade_regime":       s.OKXSignalTradeRegime,
-			"okx_signal_trade_mass_gate":    s.OKXSignalTradeMassGate,
-			"okx_signal_trade_max_per_day":  s.OKXSignalTradeMaxPerDay,
-			"okx_signal_stock_enable":       s.OKXSignalStockEnable,
-			"okx_signal_stock_usdt":         s.OKXSignalStockUSDT,
-			"okx_tpsl_enable":               s.OKXTPSLEnable,
-			"okx_take_profit_pct":           s.OKXTakeProfitPct,
-			"okx_stop_loss_pct":             s.OKXStopLossPct,
-			"okx_tpsl_mode":                 s.OKXTPSLMode,
-			"okx_tpsl_vol_klt":              s.OKXTPSLVolKlt,
-			"okx_tpsl_vol_bars":             s.OKXTPSLVolBars,
-			"okx_tpsl_tp_mult":              s.OKXTPSLTpMult,
-			"okx_tpsl_sl_mult":              s.OKXTPSLSlMult,
-			"enable_agent":                  s.EnableAgent,
-			"qgqp_b_id":                     s.QgqpBId,
-			"iwencai_api_key":               s.IwencaiApiKey,
-			"em_api_key":                    s.EmApiKey,
-			"deepseek_search_api_key":       s.DeepSeekSearchApiKey,
-			"window_width":                  s.WindowWidth,
-			"window_height":                 s.WindowHeight,
-			"prompt_plaza_api_base":         s.PromptPlazaApiBase,
+			"local_push_enable":                 s.LocalPushEnable,
+			"tdx_unusual_notify":                s.TdxUnusualNotify,
+			"ding_push_enable":                  s.DingPushEnable,
+			"ding_robot":                        s.DingRobot,
+			"feishu_push_enable":                s.FeishuPushEnable,
+			"feishu_robot":                      s.FeishuRobot,
+			"feishu_secret":                     s.FeishuSecret,
+			"feishu_at_mode":                    s.FeishuAtMode,
+			"feishu_at_users":                   s.FeishuAtUsers,
+			"feishu_bot_enable":                 s.FeishuBotEnable,
+			"feishu_app_id":                     s.FeishuAppID,
+			"feishu_app_secret":                 s.FeishuAppSecret,
+			"feishu_bot_ai_config_id":           s.FeishuBotAiConfigId,
+			"feishu_bot_sys_prompt_id":          s.FeishuBotSysPromptId,
+			"feishu_bot_enable_tools":           s.FeishuBotEnableTools,
+			"feishu_bot_thinking":               s.FeishuBotThinking,
+			"feishu_bot_memory_enable":          s.FeishuBotMemoryEnable,
+			"feishu_bot_agent_mode":             s.FeishuBotAgentMode,
+			"feishu_bot_asr_config_id":          s.FeishuBotAsrConfigId,
+			"feishu_bot_allow_mention_all":      s.FeishuBotAllowMentionAll,
+			"feishu_bot_reply_mode":             s.FeishuBotReplyMode,
+			"update_basic_info_on_start":        s.UpdateBasicInfoOnStart,
+			"refresh_interval":                  s.RefreshInterval,
+			"open_ai_enable":                    s.OpenAiEnable,
+			"tushare_token":                     s.TushareToken,
+			"prompt":                            s.Prompt,
+			"check_update":                      s.CheckUpdate,
+			"update_channel":                    s.UpdateChannel,
+			"question_template":                 s.QuestionTemplate,
+			"crawl_time_out":                    s.CrawlTimeOut,
+			"k_days":                            s.KDays,
+			"enable_danmu":                      s.EnableDanmu,
+			"browser_path":                      s.BrowserPath,
+			"enable_news":                       s.EnableNews,
+			"dark_theme":                        s.DarkTheme,
+			"enable_fund":                       s.EnableFund,
+			"enable_push_news":                  s.EnablePushNews,
+			"enable_only_push_red_news":         s.EnableOnlyPushRedNews,
+			"sponsor_code":                      s.SponsorCode,
+			"fin_cal_api_key":                   s.FinCalApiKey,
+			"http_proxy":                        s.HttpProxy,
+			"http_proxy_enabled":                s.HttpProxyEnabled,
+			"http_proxy_mode":                   s.HttpProxyMode,
+			"binance_proxy":                     s.BinanceProxy,
+			"bitget_proxy":                      s.BitgetProxy,
+			"enable_contracts":                  s.EnableContracts,
+			"binance_api_key":                   s.BinanceApiKey,
+			"binance_secret_key":                s.BinanceSecretKey,
+			"binance_test_api_key":              s.BinanceTestApiKey,
+			"binance_test_secret_key":           s.BinanceTestSecretKey,
+			"binance_enable_trade":              s.BinanceEnableTrade,
+			"binance_signal_trade_enable":       s.BinanceSignalTradeEnable,
+			"binance_signal_trade_usdt":         s.BinanceSignalTradeUSDT,
+			"binance_signal_trade_live":         s.BinanceSignalTradeLive,
+			"binance_signal_trade_live_usdt":    s.BinanceSignalTradeLiveUSDT,
+			"binance_signal_trade_amount_mode":  s.BinanceSignalTradeAmountMode,
+			"binance_signal_trade_amount_ratio": s.BinanceSignalTradeAmountRatio,
+			"binance_signal_trade_min_score":    s.BinanceSignalTradeMinScore,
+			"binance_signal_reverse_min_score":  s.BinanceSignalReverseMinScore,
+			"binance_signal_trade_cooldown_min": s.BinanceSignalTradeCooldownMin,
+			"binance_signal_min_tp_pct":         s.BinanceSignalMinTpPct,
+			"binance_signal_max_tp_pct":         s.BinanceSignalMaxTpPct,
+			"binance_risk_max_positions":        s.BinanceRiskMaxPositions,
+			"binance_risk_max_margin_ratio":     s.BinanceRiskMaxMarginRatio,
+			"binance_risk_reserved_slots":       s.BinanceRiskReservedSlots,
+			"binance_risk_high_score":           s.BinanceRiskHighScore,
+			"binance_signal_trade_lever":        s.BinanceSignalTradeLever,
+			"binance_signal_trade_klts":         s.BinanceSignalTradeKlts,
+			"binance_signal_trade_dir_mode":     s.BinanceSignalTradeDirMode,
+			"binance_signal_trade_regime":       s.BinanceSignalTradeRegime,
+			"binance_signal_trade_max_per_day":  s.BinanceSignalTradeMaxPerDay,
+			"binance_tpsl_enable":               s.BinanceTPSLEnable,
+			"binance_take_profit_pct":           s.BinanceTakeProfitPct,
+			"binance_stop_loss_pct":             s.BinanceStopLossPct,
+			"binance_tpsl_mode":                 s.BinanceTPSLMode,
+			"binance_tpsl_vol_klt":              s.BinanceTPSLVolKlt,
+			"binance_tpsl_vol_bars":             s.BinanceTPSLVolBars,
+			"binance_tpsl_tp_mult":              s.BinanceTPSLTpMult,
+			"binance_tpsl_sl_mult":              s.BinanceTPSLSlMult,
+			"okx_api_key":                       s.OKXApiKey,
+			"okx_secret_key":                    s.OKXSecretKey,
+			"okx_passphrase":                    s.OKXPassphrase,
+			"okx_live_api_key":                  s.OKXLiveApiKey,
+			"okx_live_secret_key":               s.OKXLiveSecretKey,
+			"okx_live_passphrase":               s.OKXLivePassphrase,
+			"okx_enable_trade":                  s.OKXEnableTrade,
+			"okx_simulated":                     s.OKXSimulated,
+			"okx_signal_trade_enable":           s.OKXSignalTradeEnable,
+			"okx_signal_trade_usdt":             s.OKXSignalTradeUSDT,
+			"okx_signal_trade_live":             s.OKXSignalTradeLive,
+			"okx_signal_trade_live_usdt":        s.OKXSignalTradeLiveUSDT,
+			"okx_auto_pool_enable":              s.OKXAutoPoolEnable,
+			"okx_auto_pool_live":                s.OKXAutoPoolLive,
+			"okx_signal_trade_amount_mode":      s.OKXSignalTradeAmountMode,
+			"okx_signal_trade_amount_ratio":     s.OKXSignalTradeAmountRatio,
+			"okx_risk_max_positions":            s.OKXRiskMaxPositions,
+			"okx_risk_max_margin_ratio":         s.OKXRiskMaxMarginRatio,
+			"okx_risk_reserved_slots":           s.OKXRiskReservedSlots,
+			"okx_risk_high_score":               s.OKXRiskHighScore,
+			"okx_risk_swap_gap":                 s.OKXRiskSwapGap,
+			"okx_risk_swap_loss_pct":            s.OKXRiskSwapLossPct,
+			"okx_risk_swap_max_per_day":         s.OKXRiskSwapMaxPerDay,
+			"okx_signal_trade_inst_type":        s.OKXSignalTradeInstType,
+			"okx_signal_trade_lever":            s.OKXSignalTradeLever,
+			"okx_signal_trade_klts":             s.OKXSignalTradeKlts,
+			"okx_signal_trade_min_score":        s.OKXSignalTradeMinScore,
+			"okx_signal_reverse_min_score":      s.OKXSignalReverseMinScore,
+			"okx_signal_trade_cooldown_min":     s.OKXSignalTradeCooldownMin,
+			"okx_signal_min_tp_pct":             s.OKXSignalMinTpPct,
+			"okx_signal_max_tp_pct":             s.OKXSignalMaxTpPct,
+			"okx_signal_trade_dir_mode":         s.OKXSignalTradeDirMode,
+			"okx_signal_trade_regime":           s.OKXSignalTradeRegime,
+			"okx_signal_trade_mass_gate":        s.OKXSignalTradeMassGate,
+			"okx_signal_trade_max_per_day":      s.OKXSignalTradeMaxPerDay,
+			"okx_signal_stock_enable":           s.OKXSignalStockEnable,
+			"okx_signal_stock_usdt":             s.OKXSignalStockUSDT,
+			"okx_tpsl_enable":                   s.OKXTPSLEnable,
+			"okx_take_profit_pct":               s.OKXTakeProfitPct,
+			"okx_stop_loss_pct":                 s.OKXStopLossPct,
+			"okx_tpsl_mode":                     s.OKXTPSLMode,
+			"okx_tpsl_vol_klt":                  s.OKXTPSLVolKlt,
+			"okx_tpsl_vol_bars":                 s.OKXTPSLVolBars,
+			"okx_tpsl_tp_mult":                  s.OKXTPSLTpMult,
+			"okx_tpsl_sl_mult":                  s.OKXTPSLSlMult,
+			"enable_agent":                      s.EnableAgent,
+			"qgqp_b_id":                         s.QgqpBId,
+			"iwencai_api_key":                   s.IwencaiApiKey,
+			"em_api_key":                        s.EmApiKey,
+			"deepseek_search_api_key":           s.DeepSeekSearchApiKey,
+			"window_width":                      s.WindowWidth,
+			"window_height":                     s.WindowHeight,
+			"prompt_plaza_api_base":             normalizePromptPlazaApiBase(s.PromptPlazaApiBase), // 仅接受白名单内地址，非法值回退默认
+			// 注意：long_term_memory_ai_config_id / profile_learn_ai_config_id 不在此更新。
+			// 主设置页（settings.vue）构造的表单不含这两个字段，提交时为零值，
+			// 若在此写库会把知识库页/画像页设置的绑定服务静默重置为 0（自动模式）。
+			// 它们只能通过专用单字段 API 修改：
+			//   KnowledgeBaseApi.SetLongTermMemoryAiConfigId / UserProfileApi.SetProfileLearnAiConfigId
 		})
 		if result.Error != nil {
 			logger.SugaredLogger.Errorf("更新配置失败: %v", result.Error)
@@ -736,7 +881,7 @@ func GetSettingConfigByUserID(userID uint) *SettingConfig {
 		}
 	}
 	if settings.BrowserPath == "" {
-		settings.BrowserPath, _ = CheckBrowser()
+		settings.BrowserPath, _ = browser.CheckBrowser()
 	}
 	if settings.BrowserPoolSize <= 0 {
 		settings.BrowserPoolSize = 1
@@ -748,6 +893,7 @@ func GetSettingConfigByUserID(userID uint) *SettingConfig {
 
 	settingConfig.Settings = settings
 	settingConfig.AiConfigs = aiConfigs
+	settingConfig.PromptPlazaApiOptions = PromptPlazaApiOptions
 
 	return settingConfig
 }

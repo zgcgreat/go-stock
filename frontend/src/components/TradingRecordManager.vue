@@ -39,6 +39,8 @@ import {
 import sparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
+import { GetEffectiveSponsorVip } from '../../wailsjs/go/main/App'
+import { getEffectiveVip } from '../utils/vipStatus'
 
 const message = useMessage()
 const notify = useNotification()
@@ -261,7 +263,7 @@ async function refreshEffectiveVip() {
     return
   }
   try {
-    const r = await GetEffectiveSponsorVip()
+    const r = await getEffectiveVip()
     const active = !!r?.active
     const lvl = Number(r?.vipLevel ?? 0)
     vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
@@ -920,7 +922,7 @@ onUnmounted(() => {
         </n-grid-item>
         <n-grid-item>
           <n-form-item label="价格">
-            <n-input-number v-model:value="formData.Price" :precision="2" :min="0" style="width: 100%" />
+            <n-input-number v-model:value="formData.Price" :precision="2" style="width: 100%" />
           </n-form-item>
         </n-grid-item>
         <n-grid-item>
@@ -1010,7 +1012,7 @@ onUnmounted(() => {
         </n-grid-item>
         <n-grid-item>
           <n-form-item label="价格">
-            <n-input-number v-model:value="formData.Price" :precision="2" :min="0" style="width: 100%" />
+            <n-input-number v-model:value="formData.Price" :precision="2" style="width: 100%" />
           </n-form-item>
         </n-grid-item>
         <n-grid-item>

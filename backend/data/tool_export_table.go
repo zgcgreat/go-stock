@@ -75,7 +75,7 @@ func ParseExportTable(funcArguments string) (*ExportTableData, string) {
 
 // ExportTableToXLSXFile 生成 XLSX 字节并落盘到 data/exports 目录，返回绝对路径。
 func ExportTableToXLSXFile(table ExportTableData, fileName string) (string, error) {
-	xlsx, err := NewStockDataApi().BuildTableXLSX(table)
+	xlsx, err := BuildTableXLSX(table)
 	if err != nil {
 		return "", err
 	}

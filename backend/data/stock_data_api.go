@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stockcode "go-stock/backend/data/code"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -356,15 +357,15 @@ func (receiver StockDataApi) GetStockBaseInfo() {
 }
 
 func (receiver StockDataApi) GetStockCodeRealTimeData(StockCodes ...string) (*[]StockInfo, error) {
-	StockCodes = ConvertTushareCodeToStockCodes(StockCodes)
+	StockCodes = stockcode.ConvertTushareCodeToStockCodes(StockCodes)
 
 	stockInfos := make([]StockInfo, 0)
 
 	// 币安 USDT-M 永续合约：独立数据源，不参与腾讯/新浪行情批取
 	restCodes := make([]string, 0, len(StockCodes))
 	for _, code := range StockCodes {
-		if IsBinanceFuturesCode(code) {
-			if info := BinanceRealtimeStockInfo(code); info != nil {
+		if stockcode.IsBinanceFuturesCode(code) {
+			if info := StockBinanceRealtimeStockInfo(code); info != nil {
 				stockInfos = append(stockInfos, *info)
 				go func(si StockInfo) {
 					var count int64
@@ -379,8 +380,8 @@ func (receiver StockDataApi) GetStockCodeRealTimeData(StockCodes ...string) (*[]
 			continue
 		}
 		// Bitget 美股永续合约：独立数据源，同样不参与腾讯/新浪行情批取
-		if IsBitgetFuturesCode(code) {
-			if info := BitgetRealtimeStockInfo(code); info != nil {
+		if stockcode.IsBitgetFuturesCode(code) {
+			if info := StockBitgetRealtimeStockInfo(code); info != nil {
 				stockInfos = append(stockInfos, *info)
 				go func(si StockInfo) {
 					var count int64
@@ -1645,11 +1646,11 @@ func (receiver StockDataApi) GetStockMinutePriceData(stockCode string) (*[]Minut
 	stockCode = ConvertTushareCodeToStockCode(stockCode)
 
 	// 币安 USDT-M 永续合约：走独立分时源（1 分钟 K 线）
-	if IsBinanceFuturesCode(stockCode) {
+	if stockcode.IsBinanceFuturesCode(stockCode) {
 		return BinanceMinutePriceData(stockCode), time.Now().In(binanceCST).Format("2006-01-02")
 	}
 	// Bitget 美股永续合约：走独立分时源（1 分钟 K 线）
-	if IsBitgetFuturesCode(stockCode) {
+	if stockcode.IsBitgetFuturesCode(stockCode) {
 		return BitgetMinutePriceData(stockCode), time.Now().In(bitgetCST).Format("2006-01-02")
 	}
 
@@ -2545,52 +2546,6 @@ func (receiver StockDataApi) GetAllStocks(page int, pageSize int, name string, t
 	//	}
 	//}
 	return &data
-}
-
-// JSONToMarkdownTable 将JSON数据转换为Markdown表格
-func JSONToMarkdownTable(jsonData []byte) (string, error) {
-	var data []map[string]interface{}
-	err := json.Unmarshal(jsonData, &data)
-	if err != nil {
-		return "", err
-	}
-
-	if len(data) == 0 {
-		return "", nil
-	}
-
-	// 获取表头
-	headers := []string{}
-	for key := range data[0] {
-		headers = append(headers, key)
-	}
-
-	// 构建表头行
-	headerRow := "|"
-	for _, header := range headers {
-		headerRow += fmt.Sprintf(" %s |", header)
-	}
-	headerRow += "\n"
-
-	// 构建分隔行
-	separatorRow := "|"
-	for range headers {
-		separatorRow += " --- |"
-	}
-	separatorRow += "\n"
-
-	// 构建数据行
-	bodyRows := ""
-	for _, rowData := range data {
-		bodyRow := "|"
-		for _, header := range headers {
-			value := rowData[header]
-			bodyRow += fmt.Sprintf(" %v |", value)
-		}
-		bodyRows += bodyRow + "\n"
-	}
-
-	return headerRow + separatorRow + bodyRows, nil
 }
 
 type KLineData struct {
@@ -4153,4 +4108,9 @@ func (receiver StockDataApi) GetStockBoardInfoList() []StockBoardInfo {
 		})
 	}
 	return out
+}
+
+// BuildTableXLSX 044：上游将该函数改为 StockDataApi 方法，本地保留自由函数，此处提供方法包装。
+func (receiver StockDataApi) BuildTableXLSX(table ExportTableData) ([]byte, error) {
+	return BuildTableXLSX(table)
 }

@@ -40,6 +40,8 @@ func (StockChangeHistory) TableName() string {
 // 供 AI 工具按股票/时间/异动类型等多维度回查）。
 // 041 批次：公开市场数据（共享型），无 user_id。
 type TdxUnusualEvent struct {
+	Industry   string    `json:"industry" gorm:"-"`
+	Concept    string    `json:"concept" gorm:"-"`
 	ID         uint      `json:"id" gorm:"primarykey" md:"-"`
 	ChangeDate string    `json:"changeDate" gorm:"uniqueIndex:idx_unique_tdx_unusual;index;size:10" md:"异动日期"` // 异动日期 YYYY-MM-DD
 	ChangeTime string    `json:"changeTime" gorm:"uniqueIndex:idx_unique_tdx_unusual;size:10" md:"异动时间"`       // 异动时间 HH:MM:SS
@@ -617,6 +619,12 @@ type TVNews struct {
 		Name   string `json:"name"`
 		LogoId string `json:"logo_id"`
 	} `json:"provider"`
+	Link           string `json:"link"`
+	IsFlash        bool   `json:"is_flash"`
+	RelatedSymbols []struct {
+		Symbol string `json:"symbol"`
+		Logoid string `json:"logoid"`
+	} `json:"relatedSymbols"`
 }
 type TVNewsDetail struct {
 	ShortDescription string `json:"shortDescription"`
@@ -1254,6 +1262,7 @@ type StockConceptInfo struct {
 }
 
 type AiRecommendStocks struct {
+	UserPromptId                uint `json:"userPromptId" gorm:"column:user_prompt_id"`
 	ID                          uint `gorm:"primarykey"`
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
@@ -2460,6 +2469,7 @@ func (AgentFeedback) TableName() string { return "agent_feedback" }
 // AiRecommendBacktest AI 推荐效果回测结果（P3）。
 // 记录某条 AI 推荐在推荐后 N 日的实际表现，与基准对比，用于评估"判断质量"。
 type AiRecommendBacktest struct {
+	UserPromptId uint `json:"userPromptId" gorm:"column:user_prompt_id"`
 	gorm.Model
 	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端注入。
 	// 014 批次 F16（EDGE-17）：此前本表无 user_id 列，回测明细
@@ -2493,3 +2503,60 @@ type AiRecommendBacktest struct {
 }
 
 func (AiRecommendBacktest) TableName() string { return "ai_recommend_backtest" }
+
+// === 044 上游同步：新增模型类型（从上游拆分文件移植，保留本地隔离字段口径）===
+type NewsAIInterpretation struct {
+	gorm.Model
+	Title       string                `json:"title"`       // 资讯标题
+	Source      string                `json:"source"`      // 资讯来源（财联社电报/新浪财经等）
+	DataTime    string                `json:"dataTime"`    // 资讯时间
+	NewsContent string                `json:"newsContent"` // 资讯正文
+	ModelName   string                `json:"modelName"`   // 解读用模型名
+	AiConfigId  uint                  `json:"aiConfigId"`  // 解读用 AI 配置 ID
+	Answer      string                `json:"answer"`      // 首轮解读全文（Markdown）
+	IsDel       soft_delete.DeletedAt `gorm:"softDelete:flag"`
+}
+
+func (receiver NewsAIInterpretation) TableName() string {
+	return "news_ai_interpretation"
+}
+
+// NewsAIFollowUp 资讯解读的追问与回答（一条一问一答，流式结束后回填 Answer）。
+type NewsAIFollowUp struct {
+	gorm.Model
+	InterpretationId uint                  `json:"interpretationId"` // 关联 news_ai_interpretation.id
+	Question         string                `json:"question"`         // 追问内容
+	Answer           string                `json:"answer"`           // AI 回答（Markdown）
+	ModelName        string                `json:"modelName"`        // 回答用模型名
+	AiConfigId       uint                  `json:"aiConfigId"`       // 回答用 AI 配置 ID
+	IsDel            soft_delete.DeletedAt `gorm:"softDelete:flag"`
+}
+
+func (receiver NewsAIFollowUp) TableName() string {
+	return "news_ai_follow_up"
+}
+
+type GelonghuiNews struct {
+	Id         int    `json:"id"`
+	Title      string `json:"title"`
+	Content    string `json:"content"`
+	CreateTime int64  `json:"createTime"`
+	// Link 原文外链（可能为空，兜底 https://www.gelonghui.com/live/{id}）
+	Link string `json:"link"`
+	// Level 1=重要快讯（红色高亮）
+	Level int `json:"level"`
+	// StockList 快讯关联股票
+	StockList []struct {
+		StockType string `json:"stockType"`
+		StockCode string `json:"stockCode"`
+		StockName string `json:"stockName"`
+	} `json:"stockList"`
+}
+
+// GelonghuiResp 格隆汇快讯接口响应
+type GelonghuiResp struct {
+	StatusCode int             `json:"statusCode"`
+	Message    string          `json:"message"`
+	TotalCount int             `json:"totalCount"`
+	Result     []GelonghuiNews `json:"result"`
+}

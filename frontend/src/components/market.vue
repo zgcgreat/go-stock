@@ -23,8 +23,7 @@ import {
 import {EventsOff, EventsOn} from "../services/wails-bridge.js";
 import NewsList from "./newsList.vue";
 import PolicyNewsList from "./PolicyNewsList.vue";
-import BloombergMarketNews from "./BloombergMarketNews.vue"; // 037 上游同步：彭博市场新闻
-import KLineChart from "./KLineChart.vue";
+import BloombergMarketNews from "./BloombergMarketNews.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { CaretDown, CaretUp, PulseOutline,} from "@vicons/ionicons5";
 import {NAvatar, NButton, NFlex, NText, useMessage, useNotification} from "naive-ui";
@@ -55,11 +54,15 @@ const icon = ref('https://raw.githubusercontent.com/ArvinLovegood/go-stock/maste
 
 const message = useMessage()
 const notify = useNotification()
-const panelHeight = ref(window.innerHeight - 240)
+// 重大指数页签的内嵌图表最小高度兜底：小窗口下 window.innerHeight-240 会把图表压到
+// 只剩时间轴（头部+指标区就占 ~260px），出现整块空白且看不到K线，故设下限
+const panelHeight = ref(Math.max(520, window.innerHeight - 240))
 
 const telegraphList = ref([])
 const sinaNewsList = ref([])
 const foreignNewsList = ref([])
+const gelonghuiList = ref([])
+const newsInterval = ref(null)
 const common = ref([])
 const america = ref([])
 const europe = ref([])
@@ -202,9 +205,20 @@ onBeforeMount(() => {
   GetTelegraphList("外媒").then((res) => {
     foreignNewsList.value = res
   })
+  GetTelegraphList("格隆汇").then((res) => {
+    gelonghuiList.value = res
+  })
   getIndex();
   industryRank();
   startTradingTimers();
+
+  // 新闻快讯刷新：全天候独立运行，不受交易时段限制（快讯24小时发布）
+  newsInterval.value = setInterval(() => {
+    ReFlesh("财联社电报")
+    ReFlesh("新浪财经")
+    ReFlesh("外媒")
+    ReFlesh("格隆汇")
+  }, 1000 * 10)
 
   tradingCheckInterval.value = setInterval(async () => {
     const [cn, hk, us] = await Promise.all([
@@ -242,6 +256,10 @@ onBeforeUnmount(() => {
   eventCleanups.length = 0
   resetSummaryBuffer()
   stopTradingTimers()
+  if (newsInterval.value) {
+    clearInterval(newsInterval.value)
+    newsInterval.value = null
+  }
   if (tradingCheckInterval.value) {
     clearInterval(tradingCheckInterval.value)
   }
@@ -254,9 +272,6 @@ function startTradingTimers() {
   }, 3000)
   indexIndustryRank.value = setInterval(() => {
     industryRank()
-    ReFlesh("财联社电报")
-    ReFlesh("新浪财经")
-    ReFlesh("外媒")
   }, 1000 * 10)
 }
 
@@ -304,10 +319,18 @@ onEvent("tradingViewNews", (data) => {
     foreignNewsList.value.unshift(...data)
   }
 })
+EventsOn("gelonghuiNews", (data) => {
+  if (data!=null) {
+    for (let i = 0; i < data.length; i++) {
+      gelonghuiList.value.pop()
+    }
+    gelonghuiList.value.unshift(...data)
+  }
+})
 
 //获取页面高度
 window.onresize = () => {
-  panelHeight.value = window.innerHeight - 240
+  panelHeight.value = Math.max(520, window.innerHeight - 240)
 }
 
 function getAreaName(code) {
@@ -570,6 +593,11 @@ function share() {
   })
 }
 
+function getNewsCols() {
+  // 财联社电报 + 新浪财经 固定两栏，外媒/格隆汇有数据时各占一栏
+  return 2 + (foreignNewsList.value.length ? 1 : 0) + (gelonghuiList.value.length ? 1 : 0)
+}
+
 function ReFlesh(source) {
   //console.log("ReFlesh:", source)
   ReFleshTelegraphList(source).then(res => {
@@ -582,20 +610,23 @@ function ReFlesh(source) {
     if (source === "外媒") {
       foreignNewsList.value = res
     }
+    if (source === "格隆汇") {
+      gelonghuiList.value = res
+    }
   })
 }
 </script>
 
 <template>
   <n-card>
-    <n-tabs type="line" animated @update-value="updateTab" :value="nowTab" style="--wails-draggable:no-drag">
+    <n-tabs type="line" animated @update-value="updateTab" :value="nowTab" class="market-tabs-fill" style="--wails-draggable:no-drag">
       <n-tab-pane name="市场快讯" tab="市场快讯">
         <n-grid :cols="1" :y-gap="0">
           <n-gi>
             <AnalyzeMartket :dark-theme="darkTheme" :chart-height="300" />
           </n-gi>
           <n-gi>
-            <n-grid :cols="foreignNewsList.length?3:2" :y-gap="0">
+            <n-grid :cols="getNewsCols()" :y-gap="0" responsive="screen">
               <n-gi>
                 <news-list :newsList="telegraphList" :header-title="'财联社电报'" @update:message="ReFlesh"></news-list>
               </n-gi>
@@ -605,7 +636,9 @@ function ReFlesh(source) {
               <n-gi v-if="foreignNewsList.length>0">
                 <news-list :newsList="foreignNewsList" :header-title="'外媒'" @update:message="ReFlesh"></news-list>
               </n-gi>
-
+              <n-gi v-if="gelonghuiList.length>0">
+                <news-list :newsList="gelonghuiList" :header-title="'格隆汇'" @update:message="ReFlesh"></news-list>
+              </n-gi>
             </n-grid>
           </n-gi>
         </n-grid>
@@ -655,111 +688,111 @@ function ReFlesh(source) {
             </n-grid>
           </n-tab-pane>
           <n-tab-pane name="上证指数" tab="上证指数">
-            <k-line-chart code="sh000001" :chart-height="panelHeight" stockName="上证指数" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="000001.SH" :chart-height="panelHeight" stock-name="上证指数"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="深证成指" tab="深证成指">
-            <k-line-chart code="sz399001" :chart-height="panelHeight" stockName="深证成指" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="399001.SZ" :chart-height="panelHeight" stock-name="深证成指"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="创业板指" tab="创业板指">
-            <k-line-chart code="sz399006" :chart-height="panelHeight" stockName="创业板指" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="399006.SZ" :chart-height="panelHeight" stock-name="创业板指"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="恒生指数" tab="恒生指数">
-            <k-line-chart code="hkHSI" :chart-height="panelHeight" stockName="恒生指数" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="100.HSI" :chart-height="panelHeight" stock-name="恒生指数"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="纳斯达克" tab="纳斯达克">
-            <k-line-chart code="us.IXIC" :chart-height="panelHeight" stockName="纳斯达克" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="100.IXIC" :chart-height="panelHeight" stock-name="纳斯达克"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="道琼斯" tab="道琼斯">
-            <k-line-chart code="us.DJI" :chart-height="panelHeight" stockName="道琼斯" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="100.DJIA" :chart-height="panelHeight" stock-name="道琼斯"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="标普500" tab="标普500">
-            <k-line-chart code="us.INX" :chart-height="panelHeight" stockName="标普500" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="100.SPX" :chart-height="panelHeight" stock-name="标普500"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
         </n-tabs>
       </n-tab-pane>
-      <n-tab-pane name="重大指数" tab="重大指数">
-        <n-tabs type="segment" animated>
+      <n-tab-pane name="重大指数" tab="重大指数" class="major-index-pane">
+        <n-tabs type="segment" animated class="major-index-tabs">
 
 <!--          <n-tab-pane name="西部数据" tab="西部数据">-->
-<!--            <StockLightweightKlineChart code="105.WDC" :chart-height="panelHeight" stock-name="西部数据"-->
+<!--            <StockLightweightKlineChart wheel-pan-page code="105.WDC" :chart-height="panelHeight" stock-name="西部数据"-->
 <!--                                        :dark-theme="true"></StockLightweightKlineChart>-->
 <!--          </n-tab-pane>-->
 
           <n-tab-pane name="上证指数" tab="上证指数"  >
-            <StockLightweightKlineChart code="000001.SH" :chart-height="panelHeight-130" stock-name="上证指数" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000001.SH" chart-height="100%" stock-name="上证指数" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="深证指数" tab="深证指数"  >
-            <StockLightweightKlineChart code="399001.SZ" :chart-height="panelHeight-130" stock-name="深证指数" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399001.SZ" chart-height="100%" stock-name="深证指数" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="创业板指" tab="创业板指"  >
-            <StockLightweightKlineChart code="399006.SZ" :chart-height="panelHeight-130" stock-name="创业板指" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399006.SZ" chart-height="100%" stock-name="创业板指" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
 
           <n-tab-pane name="恒生指数" tab="恒生指数">
-            <StockLightweightKlineChart code="100.HSI" :chart-height="panelHeight" stock-name="恒生指数"
+            <StockLightweightKlineChart wheel-pan-page code="100.HSI" :chart-height="panelHeight" stock-name="恒生指数"
                                         :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="道琼斯" tab="道琼斯">
-            <StockLightweightKlineChart code="100.DJIA" :chart-height="panelHeight" stock-name="道琼斯"
+            <StockLightweightKlineChart wheel-pan-page code="100.DJIA" :chart-height="panelHeight" stock-name="道琼斯"
                                         :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="标普500" tab="标普500">
-            <StockLightweightKlineChart code="100.SPX" :chart-height="panelHeight" stock-name="标普500"
+            <StockLightweightKlineChart wheel-pan-page code="100.SPX" :chart-height="panelHeight" stock-name="标普500"
                                         :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="纳斯达克" tab="纳斯达克">
-            <StockLightweightKlineChart code="100.NDX" :chart-height="panelHeight" stock-name="纳斯达克"
+            <StockLightweightKlineChart wheel-pan-page code="100.NDX" :chart-height="panelHeight" stock-name="纳斯达克"
                                         :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
 
           <n-tab-pane name="沪深300" tab="沪深300">
-            <StockLightweightKlineChart code="000300.SH" :chart-height="panelHeight-130" stock-name="沪深 300" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000300.SH" chart-height="100%" stock-name="沪深 300" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="上证50" tab="上证50">
-            <StockLightweightKlineChart code="000016.SH" :chart-height="panelHeight-130" stock-name="上证 50" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000016.SH" chart-height="100%" stock-name="上证 50" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="中证A500" tab="中证A500">
-            <StockLightweightKlineChart code="000510.SH" :chart-height="panelHeight-130" stock-name="中证 A500" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000510.SH" chart-height="100%" stock-name="中证 A500" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="中证1000" tab="中证1000">
-            <StockLightweightKlineChart code="000852.SH" :chart-height="panelHeight-130" stock-name="中证 1000" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000852.SH" chart-height="100%" stock-name="中证 1000" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
 
           <n-tab-pane name="科创50" tab="科创50"  >
-            <StockLightweightKlineChart code="000688.SH" :chart-height="panelHeight-130" stock-name="科创 50" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000688.SH" chart-height="100%" stock-name="科创 50" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="科创芯片" tab="科创芯片"  >
-            <StockLightweightKlineChart code="000685.SH" :chart-height="panelHeight-130" stock-name="科创芯片" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000685.SH" chart-height="100%" stock-name="科创芯片" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="证券龙头" tab="证券龙头"  >
-            <StockLightweightKlineChart code="399437.SZ" :chart-height="panelHeight-130" stock-name="证券龙头" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399437.SZ" chart-height="100%" stock-name="证券龙头" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="高端装备" tab="高端装备"  >
-            <StockLightweightKlineChart code="399437.SZ" :chart-height="panelHeight-130" stock-name="高端装备" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399437.SZ" chart-height="100%" stock-name="高端装备" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="中证银行" tab="中证银行">
-            <StockLightweightKlineChart code="399986.SZ" :chart-height="panelHeight-130" stock-name="中证银行" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399986.SZ" chart-height="100%" stock-name="中证银行" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="上证医药" tab="上证医药">
-            <StockLightweightKlineChart code="000037.SH" :chart-height="panelHeight-130" stock-name="上证医药" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="000037.SH" chart-height="100%" stock-name="上证医药" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="中证白酒" tab="中证白酒">
-            <StockLightweightKlineChart code="399997.SZ" :chart-height="panelHeight-130" stock-name="中证白酒" :dark-theme="true"></StockLightweightKlineChart>
+            <StockLightweightKlineChart wheel-pan-page code="399997.SZ" chart-height="100%" stock-name="中证白酒" :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="富时中国三倍做多" tab="富时中国三倍做多">
-            <k-line-chart code="usYINN.AM" :chart-height="panelHeight" stockName="富时中国三倍做多" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="106.YINN" :chart-height="panelHeight" stock-name="富时中国三倍做多"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
           <n-tab-pane name="VIX恐慌指数" tab="VIX恐慌指数">
-            <k-line-chart code="usUVXY.AM" :chart-height="panelHeight" stockName="VIX恐慌指数" :k-days="20"
-                          :dark-theme="true"></k-line-chart>
+            <StockLightweightKlineChart wheel-pan-page code="106.UVXY" :chart-height="panelHeight" stock-name="VIX恐慌指数"
+                                        :dark-theme="true"></StockLightweightKlineChart>
           </n-tab-pane>
         </n-tabs>
       </n-tab-pane>
@@ -902,7 +935,7 @@ function ReFlesh(source) {
         <BKFundFlowChart :dark-theme="darkTheme" :chart-height="600"/>
       </n-tab-pane>
       <n-tab-pane name="概念资金流向" tab="概念资金流向">
-        <ConceptFundFlowChart :dark-theme="darkTheme" :chart-height="600"/>
+        <ConceptFundFlowChart :dark-theme="darkTheme" :chart-height="600" :active="nowTab === '概念资金流向'"/>
       </n-tab-pane>
       <n-tab-pane name="龙虎榜" tab="龙虎榜">
         <LongTigerRankList />
@@ -953,7 +986,10 @@ function ReFlesh(source) {
             <ClsCalendarTimeLine />
           </n-tab-pane>
           <n-tab-pane name="每日炒作题材" tab="每日炒作题材">
-            <ConceptEventList />
+            <!-- 组件内部依赖父级确定高度（height:100% + flex 链路），此处需给定高度，否则内容塌陷不可见 -->
+            <div :style="{ height: panelHeight + 'px' }">
+              <ConceptEventList />
+            </div>
           </n-tab-pane>
           <n-tab-pane name="PolyMarket预测" tab="PolyMarket预测">
             <n-grid :cols="2" :x-gap="12" :y-gap="12" responsive="screen" style="--wails-draggable:no-drag">
@@ -1090,4 +1126,48 @@ function ReFlesh(source) {
 
 </template>
 <style scoped>
+/* 页签纵向逐级填充：图表高度不再依赖 window.innerHeight 魔法数，任何窗口尺寸都刚好占满一屏
+   注意：必须用直接子代选择器（> :deep(...)），否则 height:100% 会泄漏到子组件内部的页签 pane，
+   导致 animated 页签实测高度为 0 而整块空白（如资资动向表格） */
+.market-tabs-fill {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.market-tabs-fill > :deep(.n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.market-tabs-fill > :deep(.n-tabs-pane-wrapper) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.market-tabs-fill > :deep(.n-tabs-pane-wrapper > .n-tab-pane) {
+  height: 100%;
+  box-sizing: border-box;
+  padding-bottom: 0;
+}
+/* 重大指数：二级 segment 页签继续填充，图表用百分比高度铺满剩余空间 */
+.major-index-pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.major-index-pane > .major-index-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.major-index-tabs > :deep(.n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.major-index-tabs > :deep(.n-tabs-pane-wrapper) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.major-index-tabs > :deep(.n-tabs-pane-wrapper > .n-tab-pane) {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 4px 0 0 0;
+}
 </style>

@@ -696,8 +696,23 @@ function getUserRole() {
 }
 
 async function ensureVipInfo() {
-  if (vipLoaded.value || vipLoading.value) return
-  vipLoading.value = true
+  // 注意：不能缓存结果。改用 GetEffectiveSponsorVip（后端每次同步本地解密并判断有效期，无网络 IO），
+  // 旧方案读 GetSponsorInfo 依赖启动后台 goroutine（CheckUpdate）异步填充 SponsorInfo，
+  // 启动早期预加载会读到空值并把 vipLevel=0 固化，导致 VIP2 用户被误拦。
+  // 并发调用必须等待同一个在途请求，不能直接 return：否则调用方会在 vipLevel 仍为 0 时继续判断，误拦 VIP2 用户
+  if (vipInflight) return vipInflight
+  vipInflight = (async () => {
+    try {
+      const res = await getEffectiveVip()
+      const lvl = Number(res?.vipLevel ?? 0)
+      const active = !!res?.active
+      vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
+      vipReason.value = active ? '' : String(res?.reason ?? '')
+    } catch (_) {
+      vipLevel.value = 0
+      vipReason.value = ''
+    }
+  })()
   try {
     const res = await GetSponsorInfo()
     const lvl = Number(res?.vipLevel ?? 0)

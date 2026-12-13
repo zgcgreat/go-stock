@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go-stock/backend/data"
+	emapi "go-stock/backend/data/eastmoney"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -191,7 +192,7 @@ func (a *MorningStrategyApi) buildMorningStrategyMaterial(userID uint, date stri
 
 	// 2. 昨日收盘市场统计快照
 	sb.WriteString("\n## 2. 昨日市场统计\n")
-	stats := data.NewMarketStatisticApi().GetByDate(prevDate)
+	stats := emapi.NewMarketStatisticApi().GetByDate(prevDate)
 	if len(stats) == 0 {
 		sb.WriteString("（无数据）\n")
 	} else {
@@ -221,7 +222,7 @@ func (a *MorningStrategyApi) buildMorningStrategyMaterial(userID uint, date stri
 
 	// 4. 昨日龙虎榜游资动向摘要（此时数据已可得）
 	sb.WriteString("\n## 4. 昨日龙虎榜游资/机构动向\n")
-	summary := data.NewLhbSeatApi().GetLhbDailySummary(prevDate)
+	summary := emapi.NewLhbSeatApi().GetLhbDailySummary(prevDate)
 	if summary == nil || (len(summary.HotMoneyActivities) == 0 && len(summary.InstitutionActions) == 0) {
 		sb.WriteString("（无数据）\n")
 	} else {

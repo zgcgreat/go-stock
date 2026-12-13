@@ -12,6 +12,7 @@ import (
 // @Desc
 // -----------------------------------------------------------------------------------
 type OpenAi struct {
+	ContextWindow    int `json:"context_window"` // 044: 模型上下文窗口
 	ctx              context.Context
 	BaseUrl          string  `json:"base_url"`
 	ApiKey           string  `json:"api_key"`

@@ -68,6 +68,7 @@ type AgentMeta struct {
 	ConfigName   string // 用户自定义 AI 配置名（如"四维共振策略"），与真实模型名分开统计
 	SystemPrompt string
 	UserPrompt   string
+	UserPromptId int // 044: 用户提示词模板 ID（0=自定义）
 	SysPromptId  int // 系统提示词模板 ID（0=内置默认提示词），供推荐记录快照回测分组
 	// SysPromptVersion 系统提示词模板版本号（0=内置/无模板）
 	SysPromptVersion int

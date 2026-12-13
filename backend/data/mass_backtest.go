@@ -525,11 +525,11 @@ func (s *massBtScanner) btRecordEvent(st TdxStockBasic, rows []KLineData, sig in
 
 // massBtFill 单策略模拟成交
 type massBtFill struct {
-	key    string
+	key     string
 	sellIdx int
-	ret    float64 // 收益率 %
-	hold   int     // 持有交易日数
-	reason string
+	ret     float64 // 收益率 %
+	hold    int     // 持有交易日数
+	reason  string
 }
 
 // massBtThresholdsUntil point-in-time 自适应阈值：只用 mass[0..until] 的有效样本，

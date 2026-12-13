@@ -98,6 +98,15 @@ function onEvent(name, callback) {
 const route = useRoute()
 const router = useRouter()
 
+// 个股异动画像弹窗：点击自选列表里的股票名即可查看近 N 日异动分布与多空趋势
+const unusualProfileRef = ref(null)
+function openUnusualProfile(row) {
+  const code = String(row?.["股票代码"] || row?.stockCode || "").trim()
+  if (!code) return
+  const name = row?.["股票名称"] || row?.stockName || code
+  unusualProfileRef.value?.open({stockCode: code, stockName: name})
+}
+
 const danmus = ref([])
 const ws = ref(null)
 const dialog = useDialog()
@@ -307,7 +316,16 @@ const allTableColumns = [
     sorter: (a, b) => String(a['股票名称']).localeCompare(String(b['股票名称'])),
     render(row) {
       return h('div', { style: 'display:flex; flex-direction:column; line-height:1.3;' }, [
-        h(NText, { type: row.type, strong: true }, { default: () => row['股票名称'] }),
+        // 名称可点击：打开该股近 N 日的异动分布与多空趋势
+        h('span', {
+          style: {
+            color: row.type ? undefined : 'var(--n-color-target, #549EC8)',
+            cursor: 'pointer',
+            textDecoration: 'underline dotted',
+          },
+          title: '点击查看该股异动分布与多空趋势',
+          onClick: (e) => { e.stopPropagation(); openUnusualProfile(row) },
+        }, [h(NText, { type: row.type, strong: true }, { default: () => row['股票名称'] })]),
         h(NTag, { size: 'small', bordered: false, type: 'info' }, { default: () => row['股票代码'] })
       ])
     }
@@ -718,12 +736,8 @@ onBeforeMount(() => {
           }),
       title: '发现新版本: ' + msg.tag_name,
       content: () => {
-        return h('div', {
-          style: {
-            'text-align': 'left',
-            'font-size': '14px',
-          }
-        }, {default: () => msg.commit?.message})
+        // 优先展示 Release 说明（body），并渲染其 Markdown 格式
+        return renderMarkdown(msg.body || msg.commit?.message, {'font-size': '14px'})
       },
       duration: 5000,
       meta: "发布时间:" + formattedDate,
@@ -756,14 +770,13 @@ onBeforeMount(() => {
             src: icon.value
           }),
       title: '更新需要管理员权限',
-      content: () => {
-        return h('div', {
-          style: {
-            'text-align': 'left',
-            'font-size': '14px',
-          }
-        }, { default: () => '新版本 ' + (msg.version || '') + ' 下载完成，但自动替换文件需要管理员权限。请以管理员身份重启程序后再次检查更新。' })
-      },
+    content: () => {
+      const children = [h('div', { style: { 'margin-bottom': '8px' } }, {
+        default: () => '新版本 ' + (msg.version || '') + ' 下载完成，但自动替换文件需要管理员权限。请以管理员身份重启程序后再次检查更新。'
+      })]
+      if (msg?.message) children.push(renderMarkdown(msg.message, { 'font-size': '13px' }))
+      return h('div', { style: { 'text-align': 'left', 'font-size': '14px' } }, { default: () => children })
+    },
       duration: 15000,
       action: () => {
         return h(NButton, {
@@ -2114,7 +2127,7 @@ function fromEastMoneyCode(emCode) {
 
 async function refreshEffectiveVip() {
   try {
-    const r = await GetEffectiveSponsorVip()
+    const r = await getEffectiveVip()
     const active = !!r?.active
     const lvl = Number(r?.vipLevel ?? 0)
     vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
@@ -3147,7 +3160,7 @@ watch(modalShow6, (newVal) => {
       <n-grid :cols="2" :x-gap="12">
         <n-gi>
           <n-form-item label="股票成本" path="costPrice">
-            <n-input-number v-model:value="formModel.costPrice" min="0" clearable placeholder="请输入股票成本" style="width: 100%">
+            <n-input-number v-model:value="formModel.costPrice" clearable placeholder="请输入股票成本（支持负数，如送股除权后的负成本）" style="width: 100%">
               <template #suffix>
                 {{ formModel.code.indexOf("hk") >= 0 ? "HK$" : "¥" }}
               </template>
@@ -3386,6 +3399,119 @@ watch(modalShow6, (newVal) => {
       />
     </div>
   </n-modal>
+
+  <!-- gotdx 分时图 + 分笔成交明细 -->
+  <n-modal
+    v-model:show="modalShow7"
+    preset="card"
+    style="width: 1200px; max-width: calc(100vw - 32px);"
+    :content-style="{ padding: '8px' }"
+    @after-leave="handleTdxTransactionModalClose"
+  >
+    <template #header>
+      <div style="display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;">
+        <span>{{ (data.name || '') + '（' + (data.code || '') + '）' }}</span>
+        <template v-if="tdxRealTimeInfo.price > 0">
+          <span style="font-size:14px; font-weight:bold;" :style="{ color: tdxRealTimeInfo.changePercent >= 0 ? '#d03050' : '#18a058' }">
+            {{ tdxRealTimeInfo.price.toFixed(2) }}
+          </span>
+          <span style="font-size:13px;" :style="{ color: tdxRealTimeInfo.changePercent >= 0 ? '#d03050' : '#18a058' }">
+            {{ tdxRealTimeInfo.changePercent >= 0 ? '+' : '' }}{{ tdxRealTimeInfo.changePercent.toFixed(2) }}%
+          </span>
+        </template>
+      </div>
+    </template>
+    <template #header-extra>
+      <n-flex align="center" :size="8" :wrap="true">
+        <n-date-picker
+          v-model:value="tdxSelectedDateRange"
+          type="daterange"
+          size="small"
+          style="width:240px;"
+          :is-date-disabled="tdxDateDisabled"
+          :actions="['confirm']"
+          @update:value="onTdxDateRangeChange"
+        />
+        <n-button-group size="small">
+          <n-button
+            v-for="n in [2,3, 5, 10, 20, 30]"
+            :key="n"
+            :type="tdxActiveQuickDays === n ? 'primary' : 'default'"
+            :tertiary="tdxActiveQuickDays !== n"
+            size="small"
+            style="min-width:38px;"
+            @click="selectRecentDays(n)"
+          >近{{ n }}日</n-button>
+        </n-button-group>
+        <n-select
+          v-model:value="tdxAmountFilter"
+          :options="tdxAmountFilterOptions"
+          size="small"
+          style="width:180px;"
+          :consistent-menu-width="false"
+        />
+        <n-button size="small" :type="tdxAutoRefresh ? 'primary' : 'default'" tertiary @click="toggleAutoRefresh">
+          {{ tdxAutoRefresh ? '自动刷新' : '已暂停' }}
+        </n-button>
+        <n-button size="small" type="primary" tertiary @click="refreshTdxTransaction">刷新</n-button>
+      </n-flex>
+    </template>
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <div ref="tdxTransactionChartRef" style="width: 100%; height: 200px;"></div>
+
+      <!-- 各档位买卖方向占比 + 净流入金额统计 -->
+      <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:8px;">
+        <div v-for="stat in tdxAmountStats" :key="stat.level"
+             :style="`border:1px solid ${amountTagType(stat.level) === 'default' ? '#dcdfe6' : (
+                       amountTagType(stat.level) === 'error' ? '#d03050' :
+                       amountTagType(stat.level) === 'warning' ? '#f0a020' :
+                       amountTagType(stat.level) === 'info' ? '#2080f0' : '#dcdfe6'
+                     )}33; border-radius:6px; padding:8px; font-size:12px;`">
+          <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+            <n-tag :type="amountTagType(stat.level)" size="tiny" :bordered="false">{{ stat.name }}</n-tag>
+            <n-text depth="3" style="font-size:11px;">共 {{ stat.buyCount + stat.sellCount + stat.neutralCount }} 笔</n-text>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:2px; line-height:1.5;">
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:#d03050;">买 {{ stat.buyPercent.toFixed(1) }}%</span>
+              <span style="color:#d03050;">{{ formatWan(stat.buyAmount) }}万</span>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:#18a058;">卖 {{ stat.sellPercent.toFixed(1) }}%</span>
+              <span style="color:#18a058;">{{ formatWan(stat.sellAmount) }}万</span>
+            </div>
+            <div style="display:flex; justify-content:space-between;">
+              <span style="color:#909399;">中性 {{ stat.neutralPercent.toFixed(1) }}%</span>
+              <span style="color:#909399;">{{ formatWan(stat.neutralAmount) }}万</span>
+            </div>
+            <div style="border-top:1px dashed #dcdfe6; margin-top:4px; padding-top:4px; display:flex; justify-content:space-between; font-weight:bold;">
+              <span>净流入</span>
+              <span :style="`color:${stat.netInflow >= 0 ? '#d03050' : '#18a058'};`">
+                {{ stat.netInflow >= 0 ? '+' : '' }}{{ formatWan(stat.netInflow) }}万
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 各档位累计净流入金额变化折线图 -->
+      <div ref="tdxNetInflowChartRef" style="width: 100%; height: 200px;"></div>
+
+      <n-data-table
+        :columns="tdxTransactionColumns"
+        :data="filteredTdxTransactionList"
+        :pagination="tdxTransactionPagination"
+        :loading="tdxTransactionLoading"
+        size="small"
+        striped
+        :row-key="(row) => row.key"
+        :max-height="320"
+      />
+    </div>
+  </n-modal>
+
+  <!-- 个股异动画像弹窗（公共组件）：点自选列表股票名打开 -->
+  <StockUnusualProfileModal ref="unusualProfileRef" :dark-theme="data.darkTheme"/>
 </template>
 
 <style scoped>
