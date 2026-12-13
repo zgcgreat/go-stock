@@ -748,3 +748,39 @@ abort 竞态（M5）。而 4 个 Wave 的自测 + 9 个隔离测试对这 8 个�
   分类为"必修/加固/非问题"再修，避免重复修同一处；
 - 审查结论里必须写"未发现项"（如本批 Critical=0、userID 链路对称、桌面回落精确），
   让"没报问题"与"没审到"可区分；每条发现附具体触发场景，禁止泛泛的"建议加强错误处理"。
+
+### L-80 分叉分支全量同步架构重构，用 3-way merge 自动归位，禁止线段拼接
+044 批次同步 67 提交/498 文件（含 backend/data 拆 22 子包），base=最后同步前沿 e8a646f 做
+`git merge-tree --merge-base=e8a646f HEAD origin/dev`：重命名/干净 hunk 自动归位，只剩 96 真冲突。
+早期用「ours 有隔离 token 就留 ours 行 + 追加 theirs 行」的线段级拼接，结果：丢 150+ 工具注册、
+函数括号断裂、方法体截断——编译错误连修 30+ 轮。改用 `git merge-file(base,ours,theirs)` 逐文件三方合并
+后，冲突降到个数级且结构正确。
+**规则**：
+- 大文件/架构重构文件的冲突解析，必须用真正的 3-way text merge（git merge-file），让行号上下文对齐；
+  禁止按"隔离 token 在不在"做行级筛选拼接——那会截断函数体、丢无 token 的注册/常量；
+- base 必须是"最后同步前沿"那个上游 commit，不是 merge-base(HEAD,origin/dev)（那是远古祖先，冲突爆炸）；
+- 冲突侧的取舍：ours 空取 theirs、theirs 空取 ours、两侧都实则以 ours（隔离版）为底 + 补 theirs 独有行，
+  且每轮用 `go build` 收敛（编译错误是真反馈，别靠肉眼）。
+
+### L-81 跟随上游架构 ≠ 完全替换本地实现；隔离在平铺层时用"并存 + 桥接"
+044 用户明确"架构重构跟随上游"，但 022~043 的隔离补丁全在平铺 `backend/data/*.go`。
+完全切到上游子包会丢隔离；完全保留平铺又不算跟随架构。正解：**平铺 data 包（隔离版）与
+上游 22 子包并存 + 4 个 alias/bridge 文件衔接**（assistant/user_filter_bridge、stock/alias_044、
+tools/alias_044、json_to_markdown_044），隔离 helper 用别名转发唯一入口而非复制。
+**规则**：
+- 判断"跟随架构"落地程度，看新包结构是否可用、能力是否可达，而非旧文件是否物理删除；
+- 删除任一"重复文件"前必须证明其符号有替代：逐一 grep 上游新路径 + 本地保留文件，
+  确认导出符号/类型/函数都在（044 删 10 个 data_tools_*.go + 10 个 models_*.go 前逐一验过）；
+- 有环依赖（futures/signal 反向 import data）不能从 data 别名它们——在本地定义等值类型/const 破环；
+  无环（toolkit/httpclient/code）用 type alias/var alias 保持单一来源。
+
+### L-82 高风险同步的双 agent 审查：先核实"是不是本批引入"再修
+044 双 agent 审查报 4 项，其中 2 项（TDX App 方法 undefined、AbortSummaryStockNewsByEvent 缺失）
+用 `git grep HEAD` 一查发现 HEAD 基线本就没有——是既有/D 层状态（Web 端走 handlers/API，
+Wails 分支本就未实现），不是 044 引入。若盲修会为既有状态做无意义改动、甚至破坏桌面铁律。
+另 2 项（promptTemplateTypeUser 常量值错、safeTruncateString 字节截断中文乱码）是真缺陷，已修。
+**规则**（补 L-79）：
+- 审查发现先分类四档：本批真回归 / 既有状态 / D 层不适用 / 误报，判据是 `git grep <symbol> HEAD`——
+  HEAD 就有的问题不是本批的锅；
+- "跟随上游但保留本地语义"时，常量值（如模板类型中文串）必须与本地口径核对，不能照抄上游字面值；
+- 用户可见字符串截断一律 rune-safe（`[]rune(s)[:n]`），`s[:n]` 字节切片会切出半个 UTF-8 字符。

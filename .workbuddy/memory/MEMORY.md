@@ -1,9 +1,9 @@
 # MEMORY.md - go-stock 长期记忆
 
-> 批次细节 `.devflow/<req-id>/`｜逐日 `.workbuddy/memory/`｜教训 `.devflow/memory/LESSONS.md`(L-53~L-74)｜哈希 `git log`。只留跨批次生效口径。
+> 批次细节 `.devflow/<req-id>/`｜逐日 `.workbuddy/memory/`｜教训 `.devflow/memory/LESSONS.md`(L-53~L-82)｜哈希 `git log`。只留跨批次生效口径。
 
 ## 项目 / 构建
-- AI 股票分析工具，桌面 Wails + Web 二开。Go + Vue3 + NaiveUI + Vite｜GORM/SQLite。后端 `backend/data/`(数据/AI)、`backend/agent/`、`internal/handlers/`(Gin)、`internal/webserver/server.go`(路由+Migrate)；Web 桥 `frontend/src/services/wails-bridge.js`。
+- AI 股票分析工具，桌面 Wails + Web 二开。Go + Vue3 + NaiveUI + Vite｜GORM/SQLite。后端 `backend/data/`(044 起平铺包+22 子包并存，隔离补丁在平铺层)、`backend/agent/`、`backend/localapi/`(044 新增,仅代码落地不暴露)、`internal/handlers/`(Gin)、`internal/webserver/server.go`(路由+Migrate)；Web 桥 `frontend/src/services/wails-bridge.js`。
 - 上游 `ArvinLovegood/go-stock`(origin/dev)，dev-web 走功能块移植(不 merge)。Web `go build -o go-stock-web.exe ./web/`；端口 `GO_STOCK_WEB_PORT`。
 - DB=SQLite 单文件；Web `E:\LLM\go-stock\data\stock.db`，桌面 `D:\Softwares\go-stock\data\stock.db`。
 
@@ -34,7 +34,7 @@
 - 「元素在 DOM」≠「用户看得见」：浮标 `float` 态 48px 球无文字、`left` 贴边；查 `u:<uid>:go-stock.trigger.*` 形态。
 
 ## 已关闭批次 / 欠账
-- 021~042。041 上游 20 提交全量同步，新增共享表 `tdx_unusual_events`；Web LTM 仍 501 禁用；LTM prune 按 `Metadata["user"]` 分组；eino 未升级(v0.9.18 已够)。042 代理语义变更(AI 配置单独开关，关闭恒直连)、LTM 精修；`global` 模式国内分流失效已知不修。
+- 021~044。041 上游 20 提交全量同步，新增共享表 `tdx_unusual_events`；Web LTM 仍 501 禁用；LTM prune 按 `Metadata["user"]` 分组；eino 未升级(v0.9.18 已够)。042 代理语义变更(AI 配置单独开关，关闭恒直连)；`global` 分流失效不修。044 上游 67 提交全量同步(`e8a646f..b79d582`，提交 `7e803ea`)：平铺 data 包+22 子包并存，4 个 alias/bridge 衔接；localAPI(21)/compact(12)/Gemini/飞书增强代码落地；Web LTM 仍 501 禁用；eino 仍未升级。教训 L-80~L-82(3-way merge 同步法/并存桥接/审查先核实基线)。
 - 浮标：只留 `FloatingAgentAssistant`=`ChatWithAgent`(VIP2)，Web 键 `scopedKey('go-stock.trigger.signal.v2')`，admin 自动 VIP2(`wails-bridge.js:979`)。
 - 040 安全欠账(用户不修)：v1 赞助码硬编码 key 可伪造提权(仅 `/sponsor/info`)。
 - 未修：`GetChatMemoryList` 无 userID(死代码)；034 性能代价；桌面 `CreateKnowledgeBase` 丢 embedding 配置。
