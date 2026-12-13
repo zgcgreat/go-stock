@@ -618,7 +618,7 @@ function ReFlesh(source) {
 </script>
 
 <template>
-  <n-card>
+  <n-card class="market-page-card">
     <n-tabs type="line" animated @update-value="updateTab" :value="nowTab" class="market-tabs-fill" style="--wails-draggable:no-drag">
       <n-tab-pane name="市场快讯" tab="市场快讯">
         <n-grid :cols="1" :y-gap="0">
@@ -1126,6 +1126,24 @@ function ReFlesh(source) {
 
 </template>
 <style scoped>
+/* 044 回归修复（2026-12-13）：上游 market-tabs-fill 的 height:100% 填充方案要求父链高度确定。
+   Web 壳层中根 n-card 高度为 auto，链在此断裂 → animated pane-wrapper 塌缩为 0 →
+   行情页「市场快讯/政策新闻」等 tab 内容全部渲染但被裁剪，视觉整屏空白。
+   本卡片补齐高度链：父为 flex 列容器（Web 壳层 .web-content）时 flex 生效；
+   块级确定高度父容器时 height:100% 生效；都不成立时退化为 auto（与上游桌面行为一致）。 */
+.market-page-card {
+  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.market-page-card > :deep(.n-card__content) {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
 /* 页签纵向逐级填充：图表高度不再依赖 window.innerHeight 魔法数，任何窗口尺寸都刚好占满一屏
    注意：必须用直接子代选择器（> :deep(...)），否则 height:100% 会泄漏到子组件内部的页签 pane，
    导致 animated 页签实测高度为 0 而整块空白（如资资动向表格） */
@@ -1145,6 +1163,8 @@ function ReFlesh(source) {
   height: 100%;
   box-sizing: border-box;
   padding-bottom: 0;
+  /* 填充式布局下内容（快讯列表 5900px+）超过 pane 高度时允许 pane 内滚动，否则列表被裁剪且无法滚动 */
+  overflow-y: auto;
 }
 /* 重大指数：二级 segment 页签继续填充，图表用百分比高度铺满剩余空间 */
 .major-index-pane {

@@ -571,6 +571,11 @@ function handleUserMenuSelect(key) {
   flex: 1;
   overflow: auto;
   min-height: 0;
+  /* 列方向 flex：路由页根卡片（如 market.vue .market-page-card）以 flex:1 占满剩余高度，
+     使 044 上游的 market-tabs-fill height:100% 填充链能解析（否则 pane 高度塌缩为 0，
+     行情页快讯/政策新闻整屏空白）。对非 flex 感知的块级子页无行为差异。 */
+  display: flex;
+  flex-direction: column;
 }
 
 .user-area {
@@ -605,6 +610,14 @@ function handleUserMenuSelect(key) {
 .n-menu-item-content-header,
 .n-menu-item-group-title {
   text-align: left !important;
+}
+
+/* .web-content 改为列方向 flex 后，路由页根元素成为 flex item：
+   默认 flex-shrink:1 会把长页面压缩到容器高度（内容被裁剪、无法滚动）。
+   一律禁止收缩，保持「内容自然高度 + .web-content 滚动」的原行为；
+   market.vue 的 .market-page-card 用自身更高优先级的 flex:1 1 0 占满剩余高度。 */
+.web-content > * {
+  flex-shrink: 0;
 }
 </style>
 

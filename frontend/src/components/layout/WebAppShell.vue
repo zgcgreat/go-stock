@@ -57,22 +57,34 @@ onBeforeUnmount(stopTelegraph)
 </script>
 
 <style scoped>
-.web-main-scrollbar {
-  height: calc(100dvh - 44px);
-}
+/* 注意：n-scrollbar 组件根不继承父组件 scoped 的 data-v 属性（实测元素仅有 class/role/style），
+   本 scoped 块中的高度规则从未命中，已移至下方全局 <style> 块。
+   044 上游 market-tabs-fill 的 height:100% 填充链要求每一层高度确定，
+   scrollbar 高度是链的锚点，必须真实生效。 */
+</style>
 
-/* 轮播条显示时压缩内容区高度（44px 头部 + 34px 轮播条），避免双层滚动 */
+<style>
+/* 全局规则（理由见上）：给主内容 scrollbar 显式视口高度。
+   44px 头部 + 34px 快讯轮播条；无轮播条时只扣头部。 */
 .web-main-scrollbar.with-telegraph {
   height: calc(100dvh - 78px);
 }
-
+.web-main-scrollbar {
+  height: calc(100dvh - 44px);
+}
 @supports not (height: 100dvh) {
-  .web-main-scrollbar {
-    height: calc(100vh - 44px);
-  }
-
   .web-main-scrollbar.with-telegraph {
     height: calc(100vh - 78px);
   }
+  .web-main-scrollbar {
+    height: calc(100vh - 44px);
+  }
+}
+
+/* naive-ui 的 .n-scrollbar-content 高度为 auto，height:100% 填充链在此断裂
+   （实测 044 后 market-tabs-fill pane 塌缩为 0 的最后一环）。
+   固定为容器高度：内容超出时由 .n-scrollbar-container(overflow:scroll) 滚动。 */
+.web-main-scrollbar .n-scrollbar-content {
+  height: 100%;
 }
 </style>
