@@ -798,3 +798,4 @@ StockUnusualProfileModal.vue、markdown.js、vipStatus.js）漏 add：本机工�
   (b) 被已提交代码 import 的文件 vs `git ls-files` 已提交集合（漏 add 防炸）；
 - REST 化上游 Wails 方法时按既有先例定权限档（读 protected / 写 AdminRequired，同 OKX 011 口径），
   数据层直连原函数（如 futures.*ForEnv），保证 Web 与桌面行为同源。
+- **L-84**：Vue3 scoped 样式对子组件（如 n-scrollbar）根不落 data-v 属性——scoped 里的组件根高度规则会静默失效（不报错、构建通过、规则永远不命中），须移到全局 style 块。排查 CSS 塌缩用「从目标元素向上打印祖先链的 computed height/flex/minHeight」+「检查元素是否带 data-v」。另：innerText/getQueries 有内容≠用户可见（pane h=0 裁剪），视觉验证必须截图或 getBoundingClientRect。
