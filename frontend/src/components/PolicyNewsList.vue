@@ -128,15 +128,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, onBeforeUnmount, ref} from 'vue'
-import {
-  GetAllDeptPolicyNews,
-  GetGovDepartments,
-  GetKeyDepartments,
-  GetPolicyNews,
-  GetStoredPolicyNews,
-  SaveKeyDepartments
-} from '../../wailsjs/go/main/App'
+import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import { GetAllDeptPolicyNews, GetGovDepartments, GetKeyDepartments, GetPolicyNews, GetStoredPolicyNews, SaveKeyDepartments } from '../../wailsjs/go/main/MarketService'
 import {RefreshCircleSharp} from '@vicons/ionicons5'
 import {useMessage} from 'naive-ui'
 import {BrowserOpenURL, EventsOn} from '../../wailsjs/runtime/runtime'

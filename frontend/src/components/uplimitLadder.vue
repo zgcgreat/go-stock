@@ -1,6 +1,8 @@
 <script setup>
 import {onBeforeMount, onBeforeUnmount, ref, computed, h, watch} from 'vue'
-import {GetConfig, GetUplimitHot, IsTradingTime, IsTradingDay, GetLatestTradingDay, GetStocksRealtimeQuotes} from "../services/wails-bridge.js";
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetStocksRealtimeQuotes } from '../../wailsjs/go/main/StockService'
+import { GetUplimitHot, IsTradingTime, IsTradingDay, GetLatestTradingDay } from '../../wailsjs/go/main/MarketService';
 import {NButton, NText, NTag, NTooltip, NProgress, useMessage} from "naive-ui";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
@@ -468,7 +470,7 @@ async function showKline(code, name) {
 </script>
 
 <template>
-  <div style="padding: 0 4px;">
+  <div class="uplimit-ladder-page">
     <n-spin :show="loading">
       <n-space vertical :size="16">
         <n-card size="small" :bordered="true">
@@ -731,6 +733,20 @@ async function showKline(code, name) {
 </template>
 
 <style scoped>
+.uplimit-ladder-page {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 0 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.uplimit-ladder-page :deep(.n-spin-container),
+.uplimit-ladder-page :deep(.n-spin-content) {
+  min-height: 100%;
+}
 :deep(.n-card) {
   transition: all 0.2s ease;
 }

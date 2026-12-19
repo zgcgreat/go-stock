@@ -140,15 +140,27 @@ deploy/
 
 */__pycache__/*
 
+
 .workbuddy
 frontend/tmp-tune
 
-# vite 临时构建验证目录（本机 safe-delete 拦截自动删除，手动清理即可）
-frontend/dist-buildtest/
-frontend/dist-sync-test/
+# 根目录误生成的构建产物与运行时配置备份
+/go-stock
+data/settings_backup_*.json
+# 本地接口运行时状态：含访问 token，绝不能入库
+data/local-api.json
+*.pdf
+docs/*.pdf
+/tmp_gocache/*
+analysis
+# 调试/探针临时目录
+/tmp_probe/
+/tmp_query/
+/tmpcheck/
 
-# 临时诊断目录
-.diag/
-
-# 编译临时产物（编辑器/工具生成的备份后缀）
-*.exe~
+# AI/IDE 工具本地目录
+/.screenshots/
+/.trae-html-share-packages/
+README.pdf
+/docs/videos/AI分析演示2.mp4
+/docs/videos/AI助手-分析示例.mp4

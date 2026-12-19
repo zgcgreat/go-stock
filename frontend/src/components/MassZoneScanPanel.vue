@@ -16,7 +16,8 @@ import {
   NButton, NEmpty, NFlex, NModal, NProgress, NSelect, NTag, NText, NTooltip, useMessage,
 } from 'naive-ui'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
-import { ExportTableToXLSX, GetConfig, GetMassZoneScanStatus, StartMassZoneScan, StopMassZoneScan } from '../../wailsjs/go/main/App'
+import { ExportTableToXLSX, GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetMassZoneScanStatus, StartMassZoneScan, StopMassZoneScan } from '../../wailsjs/go/main/MonitorService'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
 
@@ -149,12 +150,9 @@ function onHit(h) {
   rows.value.push(h)
 }
 
-// [017 Web 适配] Web 的 EventsOff 是 no-op（wails-bridge.js:1089），
-// 卸载必须调用 EventsOn 返回的 cleanup；桌面 Wails 仍保留 EventsOff 双保险。
-const massEventCleanups = []
 onMounted(() => {
-  massEventCleanups.push(EventsOn('massZoneScanProgress', onProgress))
-  massEventCleanups.push(EventsOn('massZoneScanHit', onHit))
+  EventsOn('massZoneScanProgress', onProgress)
+  EventsOn('massZoneScanHit', onHit)
   // 应用重启/页面刷新后，若 Go 侧扫描仍在进行，接上进度显示
   GetMassZoneScanStatus().then(onProgress).catch(() => {})
   GetConfig().then((res) => { darkTheme.value = !!res.darkTheme }).catch(() => {})

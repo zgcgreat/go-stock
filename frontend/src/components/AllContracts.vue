@@ -7,7 +7,7 @@
 // - 币安模拟盘 / 实盘：同一 BinanceTradingPanel 渲染两份实例，分别固定走币安测试网 / 实盘环境（与 OKX 同模式）。
 // 显隐由设置页「启用合约行情」开关控制（enableContracts）。
 import {onBeforeMount, ref} from 'vue'
-import {GetConfig} from '../services/wails-bridge.js'
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
 import BinanceFuturesList from './BinanceFuturesList.vue'
 import BinanceTradingPanel from './BinanceTradingPanel.vue'
 import OKXTradingPanel from './OKXTradingPanel.vue'
@@ -75,8 +75,29 @@ onBeforeMount(() => {
 <style scoped>
 .all-contracts-page {
   padding: 12px 16px;
+  box-sizing: border-box;
   height: 100%;
   overflow: hidden;
+}
+.all-contracts-page > :deep(.n-tabs) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.all-contracts-page > :deep(.n-tabs > .n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.all-contracts-page > :deep(.n-tabs > .n-tabs-pane-wrapper) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.all-contracts-page > :deep(.n-tabs > .n-tabs-pane-wrapper > .n-tab-pane) {
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-top: 10px;
 }
 
 /* 实盘页签：名称 + 红色「真实资金」小标 */

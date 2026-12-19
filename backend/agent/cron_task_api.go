@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	stockdata "go-stock/backend/data"
+	"go-stock/backend/data/assistant"
+	stockcode "go-stock/backend/data/code"
+	llmapi "go-stock/backend/data/llm"
 	newsapi "go-stock/backend/data/news"
 	stockapi "go-stock/backend/data/stock"
+	toolkit "go-stock/backend/data/toolkit"
+	toolsapi "go-stock/backend/data/tools"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -353,7 +357,7 @@ func (a *CronTaskApi) executeStockAnalysis(ctx context.Context, task *models.Cro
 		}
 	}
 	logger.SugaredLogger.Infof("content:%s", content.String())
-	stockdata.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult(params.StockCode, params.StockName, content.String(), "", prompt, task.UserID)
+	llmapi.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult(params.StockCode, params.StockName, content.String(), "", prompt)
 	return nil
 }
 
@@ -461,13 +465,17 @@ func (a *CronTaskApi) executeMarketAnalysis(ctx context.Context, task *models.Cr
 		UserID: task.UserID,
 	})
 	for msg := range ch {
-		if msg.ReasoningContent != "" {
-			content.WriteString(msg.ReasoningContent)
+		if msg == nil {
+			continue
 		}
-		content.WriteString(msg.Content)
+		// 只消费最终报告正文（Content）：ReasoningContent 携带的是 [STEP] 步骤/工具调用预告
+		// 等中间过程，不落库，与每日复盘口径一致
+		if msg.Content != "" {
+			content.WriteString(msg.Content)
+		}
 	}
 	logger.SugaredLogger.Infof("content:%s", content.String())
-	stockdata.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult("市场分析", "市场分析", content.String(), "", prompt, task.UserID)
+	llmapi.NewDeepSeekOpenAi(ctx, params.AiConfigId).SaveAIResponseResult("市场分析", "市场分析", content.String(), "", prompt)
 	return nil
 }
 

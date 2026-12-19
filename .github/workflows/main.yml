@@ -9,16 +9,17 @@ on:
       - '*-pre'
 
 env:
-  # Necessary for most environments as build failure can occur due to OOM issues
-  NODE_OPTIONS: "--max-old-space-size=4096"
   OFFICIAL_STATEMENT: ${{ vars.OFFICIAL_STATEMENT }}
-  BUILD_KEY: ${{ vars.BUILD_KEY }}
+  # 赞助码解密密钥：只存放在仓库 Secret（或 Variable）里，不落代码仓库。
+  # 缺失时构建产物会回退到占位密钥，导致赞助码校验失败（macOS/Linux 走 CI，最容易踩到）。
+  BUILD_KEY: ${{ secrets.BUILD_KEY || vars.BUILD_KEY }}
 
 permissions:
   contents: write
 
 jobs:
   build:
+    name: Build ${{ matrix.build.name }}
     strategy:
     # Failure in one platform build won't impact the others
       fail-fast: false
@@ -39,6 +40,15 @@ jobs:
           - name: 'go-stock-darwin-arm64'
             platform: 'darwin/arm64'
             os: 'macos-latest'
+          - name: 'go-stock-linux-amd64'
+            platform: 'linux/amd64'
+            # 固定 ubuntu-22.04：wails-build-action 依赖 libwebkit2gtk-4.0-dev，
+            # ubuntu-24.04 起该包已更名为 libwebkit2gtk-4.1-dev，action 内 apt 安装会失败
+            os: 'ubuntu-22.04'
+          - name: 'go-stock-linux-arm64'
+            platform: 'linux/arm64'
+            # 使用原生 ARM runner（公共仓库免费），避免交叉编译缺少 arm64 版 webkit/gtk 开发库
+            os: 'ubuntu-22.04-arm'
 
     runs-on: ${{ matrix.build.os }}
     steps:
@@ -57,6 +67,96 @@ jobs:
           MSG=$(git log -1 --pretty=format:'%s' | tr -d '"' | tr -d "'" | tr -d '\\')
           echo "commit_message=$MSG" >> $GITHUB_OUTPUT
 
+      - name: Build wails x go-stock
+        uses: ArvinLovegood/wails-build-action@v3.9
+        id: build
+        with:
+          build-name: ${{ matrix.build.name }}
+          build-platform: ${{ matrix.build.platform }}
+          package: true
+          go-version: '1.27'
+          build-tags: ${{ github.ref_name }}
+          build-commit-message: ${{ steps.get_commit_message.outputs.commit_message }}
+          build-statement: ${{ env.OFFICIAL_STATEMENT }}
+          build-key: ${{ env.BUILD_KEY }}
+          node-version: '22.22.2'
+          wails-version: 'v2.15.0'
+          nsis: 'true'
+
+      - name: Package Windows portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BUILD_NAME: ${{ matrix.build.name }}
+        run: |
+          $binary = Join-Path 'build\bin' $env:BUILD_NAME
+          $archive = Join-Path 'build\bin' ($env:BUILD_NAME -replace '\.exe$', '.zip')
+          Compress-Archive -LiteralPath $binary -DestinationPath $archive -CompressionLevel Optimal
+
+      - name: Upload Windows portable ZIP artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows portable ZIP ${{ matrix.build.name }}
+          path: build/bin/*.zip
+          if-no-files-found: error
+
+      - name: Upload Windows portable ZIP to release
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NAME: ${{ matrix.build.name }}
+        run: |
+          $archive = Join-Path 'build\bin' ($env:BUILD_NAME -replace '\.exe$', '.zip')
+          gh release upload $env:GITHUB_REF_NAME $archive --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Linux 便携版 ZIP：与 Windows 一致，同时作为客户端自动更新的下载包（体积约为裸二进制的 1/3）
+      - name: Package Linux portable ZIP
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          BUILD_NAME: ${{ matrix.build.name }}
+        run: |
+          # ARM 原生 runner 镜像较精简，可能未预装 zip
+          if ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends zip
+          fi
+          cd build/bin
+          # -9 最高压缩级别；保留 Unix 权限位，unzip 解压后二进制可直接执行
+          zip -9 "${BUILD_NAME}.zip" "${BUILD_NAME}"
+          ls -lh "${BUILD_NAME}" "${BUILD_NAME}.zip"
+
+      - name: Upload Linux portable ZIP artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Linux portable ZIP ${{ matrix.build.name }}
+          path: build/bin/*.zip
+          if-no-files-found: error
+
+      - name: Upload Linux portable ZIP to release
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NAME: ${{ matrix.build.name }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" "build/bin/${BUILD_NAME}.zip" --clobber
+
+  # 必须在全部构建完成后统一更新 Release 渠道标记：
+  # 每个矩阵任务上传资产时 action-gh-release 会用默认值覆盖 prerelease/body，
+  # 若在构建任务内更新渠道标记，会被后续任务的上传重置（曾导致 dev 版被标记为 latest 稳定版）
+  finalize:
+    name: Update release channel
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Determine release channel
         id: channel
         shell: bash
@@ -76,25 +176,9 @@ jobs:
             echo "channel_label=Dev（开发版）" >> $GITHUB_OUTPUT
           fi
 
-      - name: Build wails x go-stock
-        uses: ArvinLovegood/wails-build-action@v3.9
-        id: build
-        with:
-          build-name: ${{ matrix.build.name }}
-          build-platform: ${{ matrix.build.platform }}
-          package: true
-          go-version: '1.27'
-          build-tags: ${{ github.ref_name }}
-          build-commit-message: ${{ steps.get_commit_message.outputs.commit_message }}
-          build-statement: ${{ env.OFFICIAL_STATEMENT }}
-          build-key: ${{ env.BUILD_KEY }}
-          node-version: '22.22.2'
-          wails-version: 'v2.15.0'
-          nsis: 'true'
-
-      - name: Update release for channel
-        if: steps.channel.outputs.channel != 'release'
+      - name: Update release
         uses: actions/github-script@v7
+        id: update_release
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -103,30 +187,100 @@ jobs:
             const channelLabel = '${{ steps.channel.outputs.channel_label }}';
             const prerelease = '${{ steps.channel.outputs.prerelease }}' === 'true';
 
-            const { data: releases } = await github.rest.repos.listReleases({ owner, repo });
-            const release = releases.find(r => r.tag_name === tag);
+            // per_page 拉满：默认仅 30 条，release 数量超限后目标会找不到
+            const { data: releases } = await github.rest.repos.listReleases({ owner, repo, per_page: 100 });
+            // 只认已发布的 release：重跑/重推同一 tag 时仓库会残留同 tag 的 draft release（匿名不可见、
+            // 且 listReleases 排序中 draft 优先），命中 draft 会使 make_latest 校验失败
+            // （"Latest release cannot be draft or prerelease."），getReleaseByTag 同样查不到 draft
+            const publishedReleases = releases.filter(r => !r.draft);
+            const release = publishedReleases.find(r => r.tag_name === tag);
 
-            if (release) {
-              const updateParams = {
-                owner,
-                repo,
-                release_id: release.id,
-                prerelease: prerelease,
-                make_latest: 'false'
-              };
-
-              let channelNotice = '';
-              if (channel === 'dev') {
-                channelNotice = '\n\n---\n> ⚠️ **' + channelLabel + '** - 此版本为开发版，可能存在不稳定功能，仅供测试使用。';
-              } else if (channel === 'pre') {
-                channelNotice = '\n\n---\n> 🔄 **' + channelLabel + '** - 此版本为预发布版，欢迎体验新功能并反馈问题。';
-              }
-              if (channelNotice) {
-                updateParams.body = (release.body || '') + channelNotice;
-              }
-
-              await github.rest.repos.updateRelease(updateParams);
-              core.info(`Updated release ${tag}: prerelease=${prerelease}, channel=${channel}`);
-            } else {
+            if (!release) {
               core.warning(`Release not found for tag ${tag}`);
+              return;
             }
+
+            const updateParams = {
+              owner,
+              repo,
+              release_id: release.id,
+              prerelease: prerelease
+            };
+
+            // 稳定版标记为 latest，开发/预发布版不抢占 latest 标记
+            updateParams.make_latest = channel === 'release' ? 'true' : 'false';
+
+            // 先记录原始 Body 是否为空（action-gh-release 上传资产时不会写入说明），
+            // 空时自动汇总上一个发布版本以来的提交记录生成更新说明；
+            // 维护者手动填写的 Body 不会被覆盖
+            const bodyWasEmpty = !(release.body || '').trim();
+
+            let body = release.body || '';
+
+            let channelNotice = '';
+            if (channel === 'dev') {
+              channelNotice = '\n\n---\n> ⚠️ **' + channelLabel + '** - 此版本为开发版，可能存在不稳定功能，仅供测试使用。';
+            } else if (channel === 'pre') {
+              channelNotice = '\n\n---\n> 🔄 **' + channelLabel + '** - 此版本为预发布版，欢迎体验新功能并反馈问题。';
+            }
+            if (channelNotice && !body.includes(channelLabel)) {
+              body += channelNotice;
+            }
+
+            if (bodyWasEmpty) {
+              try {
+                // prevTag 只从已发布列表里取，避免 stale draft 抢占 idx 导致取错上一个版本
+                const idx = publishedReleases.findIndex(r => r.tag_name === tag);
+                const prevTag = idx >= 0 && publishedReleases[idx + 1] ? publishedReleases[idx + 1].tag_name : null;
+                const lines = [];
+                if (prevTag) {
+                  const { data: cmp } = await github.rest.repos.compareCommits({ owner, repo, base: prevTag, head: tag });
+                  for (const c of (cmp.commits || [])) {
+                    const subject = (c.commit.message || '').split('\n')[0].trim();
+                    if (!subject) continue;
+                    // 跳过无意义的版本发布提交（如 "release: v2026.11.27.2"）
+                    if (subject.toLowerCase() === tag.toLowerCase()) continue;
+                    if (/^(release[:\s]|发布|版本发布|bump (version|to))\s*v?\d+(\.\d+)*$/i.test(subject)) continue;
+                    lines.push(`- ${subject} (${c.sha.slice(0, 7)})`);
+                  }
+                }
+                const header = '### 更新内容\n\n';
+                const footer = prevTag ? `\n\n**完整变更**: ${prevTag}...${tag}` : '';
+                body = header + (lines.length ? lines.join('\n') : '暂无详细更新记录。') + footer + (channelNotice || '');
+              } catch (e) {
+                core.warning(`生成更新说明失败: ${e.message}`);
+              }
+            }
+
+            updateParams.body = body;
+            await github.rest.repos.updateRelease(updateParams);
+            core.info(`Updated release ${tag}: prerelease=${prerelease}, channel=${channel}, body=${body ? 'generated/preserved' : 'empty'}`);
+            // 输出 Release 正文与链接，供后续公告步骤复用（公告内容与 Release 页保持一致）
+            core.setOutput('release_body', body);
+            core.setOutput('release_url', release.html_url);
+
+      # 发布完成后自动向客户端「项目公告和通知」频道推送公告：
+      # 仅稳定版（*-release）发通知，dev/pre 版不在公告频道打扰用户；失败不阻断已完成的 Release
+      - name: Publish release announcement
+        if: steps.channel.outputs.channel == 'release'
+        continue-on-error: true
+        shell: bash
+        env:
+          DANMU_ADMIN_KEY: ${{ secrets.DANMU_ADMIN_KEY }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_BODY: ${{ steps.update_release.outputs.release_body }}
+          RELEASE_URL: ${{ steps.update_release.outputs.release_url }}
+        run: |
+          # secrets 未配置时显式告警并跳过（避免拿空密钥发出必然 403 的请求）
+          if [ -z "$DANMU_ADMIN_KEY" ]; then
+            echo "::warning::Secret DANMU_ADMIN_KEY 未配置或为空，公告发布已跳过"
+            exit 0
+          fi
+          CONTENT=$(printf '# %s 发布\n\n%s\n\n[前往下载](%s)' "$TAG" "$RELEASE_BODY" "$RELEASE_URL")
+          payload=$(jq -n --arg content "$CONTENT" '{content: $content}')
+          echo "公告内容预览:"
+          echo "$CONTENT"
+          curl -sS --max-time 15 -X POST http://45.136.15.224:1918/danmu/announce \
+            -H "X-Admin-Key: $DANMU_ADMIN_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$payload"

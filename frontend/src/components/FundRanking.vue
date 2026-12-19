@@ -1,17 +1,9 @@
 <script setup>
 import {h, ref, computed, reactive, onMounted, watch} from "vue";
 import {NButton, NText, NFlex, NTag, NDataTable} from "naive-ui";
-import {
-  FollowFund,
-  GetConfig,
-  GetEffectiveSponsorVip,
-  GetFollowedFund,
-  GetFundRanking,
-  GetFundTop10Holdings,
-  OpenURL,
-  SearchFundCodes
-} from "../services/wails-bridge.js";
-import {Environment} from "../services/wails-bridge.js";
+import { GetConfig, GetEffectiveSponsorVip, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { FollowFund, GetFollowedFund, GetFundRanking, GetFundTop10Holdings, SearchFundCodes } from '../../wailsjs/go/main/StockService';
+import {Environment} from "../../wailsjs/runtime";
 import {useMessage} from "naive-ui";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import StockSparkLine from "./stockSparkLine.vue";
@@ -42,9 +34,6 @@ const holdingsData = ref([])
 const holdingsLoading = ref(false)
 
 const klineModalShow = ref(false)
-// K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
-const klineWrapRef = ref(null)
-const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
 watch(klineModalShow, (v) => {
   if (v) {
     attachKlineFit()
@@ -55,6 +44,16 @@ watch(klineModalShow, (v) => {
 const klineStockCode = ref('')
 const klineStockName = ref('')
 let klineAutoCloseTimer = null
+// K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
+const klineWrapRef = ref(null)
+const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
+watch(klineModalShow, (v) => {
+  if (v) {
+    attachKlineFit()
+    return
+  }
+  detachKlineFit()
+})
 
 const paginationReactive = reactive({
   page: 1,
@@ -408,6 +407,7 @@ function showStockKline(stockCode, stockName, market) {
 </script>
 
 <template>
+  <div class="full-height-page">
     <n-flex :wrap="false" align="center" :size="12" style="flex-shrink: 0; margin-bottom: 8px;">
       <n-select v-model:value="marketType" :options="marketTypeOptions" style="width: 120px;" size="small"/>
       <n-input v-model:value="searchKeyword" placeholder="基金名称/代码" clearable size="small" style="width: 180px;" @update:value="onSearchKeywordChange"/>
@@ -430,7 +430,7 @@ function showStockKline(stockCode, stockName, market) {
       @update:sorter="handleSorterChange"
       :scroll-x="1700"
       flex-height
-      style="height: calc(100vh - 210px);margin-top: 10px"
+      style="height: 100%; margin-top: 10px"
     />
 
   <n-modal
@@ -474,6 +474,7 @@ function showStockKline(stockCode, stockName, market) {
       />
     </div>
   </n-modal>
+  </div>
 </template>
 
 <style scoped>

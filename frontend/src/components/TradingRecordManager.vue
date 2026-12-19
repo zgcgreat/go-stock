@@ -1,21 +1,6 @@
 <script setup>
 import {h,onMounted,onUnmounted,ref,reactive,watch} from 'vue'
 import {
-  AddTradingRecord,
-  GetTradingRecordList,
-  GetTradingRecordStatistics,
-  UpdateTradingRecord,
-  DeleteTradingRecord,
-  CheckFrequentTrading,
-  GetAllStockInfoList,
-  GetStockRealTimePrice,
-  GetConfig,
-  GetEffectiveSponsorVip,
-  ImportTradingRecordsFromExcel,
-  ExportTradingRecordTemplate,
-  isWailsMode
-} from '../services/wails-bridge.js'
-import {
   NButton,
   NDataTable,
   NDatePicker,
@@ -39,6 +24,7 @@ import {
 import sparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
+import { GetEffectiveSponsorVip } from '../../wailsjs/go/main/SystemService'
 import { getEffectiveVip } from '../utils/vipStatus'
 
 const message = useMessage()
@@ -46,6 +32,15 @@ const notify = useNotification()
 
 const vipLevel = ref(0)
 const showKlineModal = ref(false)
+watch(showKlineModal, (v) => {
+  if (v) {
+    attachKlineFit()
+    return
+  }
+  detachKlineFit()
+})
+const klineStockCode = ref('')
+const klineStockName = ref('')
 // K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
 const klineWrapRef = ref(null)
 const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
@@ -56,8 +51,6 @@ watch(showKlineModal, (v) => {
   }
   detachKlineFit()
 })
-const klineStockCode = ref('')
-const klineStockName = ref('')
 const longStopLossPrice = ref(0)
 const longTakeProfitPrice = ref(0)
 const costPrice = ref(0)
@@ -787,6 +780,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <div class="full-height-page">
   <n-input-group>
     <n-date-picker v-model:value="paginationReactive.range" type="daterange" style="width: 40%" />
     <n-select
@@ -876,7 +870,7 @@ onUnmounted(() => {
     :row-key="(rowData) => rowData.ID"
     @update:page="handlePageChange"
     flex-height
-    style="height: calc(100vh - 310px); margin-top: 10px"
+    style="height: 100%; margin-top: 10px"
   />
 
   <n-modal v-model:show="showAddModal" preset="card" title="添加交易日志" style="width: 820px;max-width: calc(100vw - 32px);">
@@ -1099,9 +1093,7 @@ onUnmounted(() => {
       </n-space>
     </div>
   </n-modal>
-
-  <!-- Web 模式的隐藏文件选择框（桌面端走原生对话框） -->
-  <input ref="importFileInput" type="file" accept=".xls,.xlsx,.txt,.csv" style="display: none" @change="onImportFileChange" />
+  </div>
 </template>
 
 <style scoped></style>

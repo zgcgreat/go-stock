@@ -189,7 +189,7 @@ func promptTemplateDeleteTool() *Tool {
 			if id <= 0 {
 				return nil, badRequestf("id 必须是正整数")
 			}
-			msg := assistant.NewPromptTemplateApi().DelPrompt(uint(id), 0)
+			msg := assistant.NewPromptTemplateApi().DelPrompt(uint(id))
 			switch msg {
 			case "删除成功":
 				return map[string]any{"deleted": true, "id": id}, nil

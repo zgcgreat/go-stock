@@ -3,9 +3,11 @@
 //       工具调用卡片状态机、流式期间的定期 markdown 格式化定时器、
 //       发送编排（dispatch 落库消息对 + 调后端）、重新生成/编辑重发、中断收尾。
 // 会话状态与历史持久化见 ./useAgentSessions.js；UI 提示（toast/分享浮层）留在宿主组件。
-import { nextTick, watch } from 'vue'
+import { nextTick } from 'vue'
 import { useMessage } from 'naive-ui'
-import { ChatWithAgent, AbortChatWithAgentBySession, SaveAIResponseResult, SendDesktopNotification } from '../../../wailsjs/go/main/App'
+import { SaveAIResponseResult } from '../../../wailsjs/go/main/AgentService'
+import { ChatWithAgent, AbortChatWithAgentBySession } from '../../../wailsjs/go/main/AgentService'
+import { SendDesktopNotification } from '../../../wailsjs/go/main/NotifyService'
 import { formatMarkdown } from './format'
 import { parseTodosSnapshot, extractPlanChecklist, parseStepText } from './streamParse'
 
@@ -77,8 +79,14 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     panelVisible
   } = config
 
-  // 模型展示名解析统一走模块级 resolveModelLabel（027 批次 F1：单一来源，
-  // 避免「内部局部函数 + 组件各自复制一份」再次分叉）
+  // 根据 AI 配置 id 解析模型展示名（下拉 label，含 [模型名]/[视觉] 后缀）
+  function modelLabelForConfig(configId) {
+    const opts = aiConfigOptions.value
+    if (!opts?.length) return ''
+    const id = configId != null ? Number(configId) : Number(opts[0].value)
+    const found = opts.find(o => Number(o.value) === id)
+    return found?.label != null ? String(found.label) : ''
+  }
 
   function formatCardDuration(ms) {
     if (ms == null || ms < 0) return ''
@@ -290,7 +298,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     if (images.length) userMsg.images = images
     messages.value.push(userMsg)
     const configId = overrideConfigId ?? aiConfigId.value ?? aiConfigOptions.value[0]?.value ?? 0
-    const modelName = resolveModelLabel(aiConfigOptions, configId)
+    const modelName = modelLabelForConfig(configId)
     messages.value.push({
       role: 'assistant',
       content: '',
@@ -535,6 +543,7 @@ export function useAgentStream({ sessions, scrollToBottom, config }) {
     editUserMessage,
     startFormatTimer,
     stopFormatTimer,
-    stopRunningToolCards
+    stopRunningToolCards,
+    modelLabelForConfig
   }
 }

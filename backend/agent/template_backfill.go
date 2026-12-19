@@ -45,7 +45,7 @@ func (r BackfillResult) String() string {
 
 // backfillTemplates 加载模板并按类型拆分。
 func backfillTemplates() (sys, usr []models.PromptTemplate) {
-	for _, t := range loadPromptTemplatesCached(0) {
+	for _, t := range loadPromptTemplatesCached() {
 		c := strings.TrimSpace(t.Content)
 		if c == "" {
 			continue
@@ -88,24 +88,20 @@ func scanBackfillIDs(table string, sysTemplates, usrTemplates []models.PromptTem
 	defer rows.Close()
 	for rows.Next() {
 		var id uint
-		// 044 冒烟修复：存量行归因列可能为 NULL（迁移加列未带默认值的历史行），
-		// 直接 Scan 到 int 会报「converting NULL to int is unsupported」，改用 Null 类型。
-		var sysID, usrID sql.NullInt64
-		var systemPrompt, userPrompt sql.NullString
+		var sysID, usrID int
+		var systemPrompt, userPrompt string
 		if err := rows.Scan(&id, &sysID, &usrID, &systemPrompt, &userPrompt); err != nil {
 			return nil, nil, total, err
 		}
-		sysIDVal, usrIDVal := int(sysID.Int64), int(usrID.Int64)
-		sysPromptVal, usrPromptVal := systemPrompt.String, userPrompt.String
 		matched := false
-		if sysIDVal == 0 {
-			if tid := matchBackfillID(sysPromptVal, sysTemplates); tid > 0 {
+		if sysID == 0 {
+			if tid := matchBackfillID(systemPrompt, sysTemplates); tid > 0 {
 				sysIDs[tid] = append(sysIDs[tid], id)
 				matched = true
 			}
 		}
-		if usrIDVal == 0 {
-			if tid := matchBackfillID(usrPromptVal, usrTemplates); tid > 0 {
+		if usrID == 0 {
+			if tid := matchBackfillID(userPrompt, usrTemplates); tid > 0 {
 				usrIDs[tid] = append(usrIDs[tid], id)
 				matched = true
 			}

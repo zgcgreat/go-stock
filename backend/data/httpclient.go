@@ -71,16 +71,6 @@ func parseProxyURL(proxyURL string) *url.URL {
 // GlobalProxyURL 返回全局「国外站点」（爬虫）代理地址；未启用或为空时返回空串（表示直连）。
 // 仅用于抓取网页数据与调非 AI 大模型接口的海外场景（海外新闻源、图床、GitHub 下载等）。
 // AI/模型请求不使用该值——AI 请求只看 AI 配置项的代理开关（见 agent.resolveAIProxyForConfig）。
-func GlobalProxyURL() string {
-	cfg := GetSettingConfig()
-	if cfg == nil || cfg.Settings == nil || !cfg.HttpProxyEnabled {
-		return ""
-	}
-	return strings.TrimSpace(cfg.HttpProxy)
-}
-
-// domesticHostSuffixes 已知国内站点域名后缀（国内 AI 平台、国内数据源、国内图床等）。
-// overseas 抓取场景下这些域名直连，避免国内端点被代理节点断连（EOF/TLS 超时）。
 var domesticHostSuffixes = []string{
 	"volces.com",        // 火山引擎（Ark / 数据源）
 	"aliyuncs.com",      // 阿里云（百炼 / OSS 图床）
@@ -149,51 +139,6 @@ func IsDomesticHost(host string) bool {
 
 // ResolveProxyURLForEndpoint 按目标 URL 解析抓取类请求应使用的代理地址（空串表示直连）。
 // 爬虫代理（全局）仅作用于海外目标：国内/本地目标恒直连，海外目标在全局代理启用时走代理。
-func ResolveProxyURLForEndpoint(rawURL string) string {
-	proxy := GlobalProxyURL()
-	if proxy == "" {
-		return ""
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return ""
-	}
-	if IsDomesticHost(u.Hostname()) {
-		return ""
-	}
-	return proxy
-}
-
-func ConfigureFromSettings(config *SettingConfig) {
-	if config == nil {
-		return
-	}
-
-	// 全局 HttpProxy 作用范围（HttpProxyMode）：
-	//   - overseas（默认）：共享客户端恒直连，仅海外抓取场景（海外新闻源、图床、
-	//     GitHub 下载、TradingView/Reuters 等）通过 GlobalProxyURL() + CreateProxiedHTTPClient
-	//     显式走代理；AI/模型请求不在此列（只看 AI 配置项的代理开关）。
-	//   - global：所有经 sharedTransport 的请求都走代理（兼容旧行为，用户显式选择）。
-	proxyURL := GlobalProxyURL()
-	httpConfigMutex.Lock()
-	if proxyURL != "" && config.HttpProxyMode == "global" {
-		if pu := parseProxyURL(proxyURL); pu != nil {
-			sharedTransport.Proxy = http.ProxyURL(pu)
-		} else {
-			sharedTransport.Proxy = nil
-		}
-	} else {
-		sharedTransport.Proxy = nil
-	}
-	httpConfigMutex.Unlock()
-
-	if config.CrawlTimeOut > 0 {
-		UpdateHTTPClientTimeout(time.Duration(config.CrawlTimeOut) * time.Second)
-	} else {
-		UpdateHTTPClientTimeout(300 * time.Second)
-	}
-}
-
 func CreateHTTPClientWithTimeout(timeout time.Duration) *resty.Client {
 	httpConfigMutex.RLock()
 	transport := sharedTransport
@@ -238,10 +183,6 @@ func CreateProxiedHTTPClient(timeout time.Duration, proxyURL string) *resty.Clie
 }
 
 // CreateGlobalProxiedHTTPClient 创建「国外站点」客户端：启用全局 HttpProxy 时走代理，否则直连。
-func CreateGlobalProxiedHTTPClient(timeout time.Duration) *resty.Client {
-	return CreateProxiedHTTPClient(timeout, GlobalProxyURL())
-}
-
 func CreateDownloadClient() *resty.Client {
 	downloadTransport := &http.Transport{
 		DialContext: (&net.Dialer{

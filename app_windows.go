@@ -88,6 +88,9 @@ func (a *App) startup(ctx context.Context) {
 
 	preCacheTradingDays()
 
+	// 后台预热向量库（一次性迁移 + 加载持久化库），不阻塞启动
+	a.warmupVectorStore()
+
 	runtime.EventsOn(ctx, "updateSettings", func(optionalData ...interface{}) {
 		config := data.GetSettingConfig()
 		if config.DarkTheme {
@@ -219,19 +222,6 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 		return true
 	}
 	return false
-}
-
-func (a *App) HideToTray() {
-	if a.ctx != nil {
-		runtime.WindowHide(a.ctx)
-	}
-}
-
-func (a *App) ShowFromTray() {
-	if a.ctx != nil {
-		runtime.WindowShow(a.ctx)
-		runtime.WindowUnminimise(a.ctx)
-	}
 }
 
 func getFrameless() bool {

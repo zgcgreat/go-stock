@@ -112,12 +112,14 @@
                           </template>
                           导出图
                         </NButton>
-                        <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading" @click="shareAiContent(msg)">
-                          <template #icon>
-                            <NIcon :component="ShareSocialOutline" />
-                          </template>
-                          分享
-                        </NButton>
+                        <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => onShareTargetSelect(key, msg)">
+                          <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading">
+                            <template #icon>
+                              <NIcon :component="ShareSocialOutline" />
+                            </template>
+                            分享
+                          </NButton>
+                        </NDropdown>
                       </div>
                     </template>
                     <template v-else>
@@ -132,7 +134,7 @@
                           </div>
                         </div>
                         <div class="msg-content">
-                          <MdPreview
+                          <AsyncMdPreview
                             :theme="theme"
                             :code-theme="codeTheme"
                             :style="{ textAlign: 'left' }"
@@ -149,7 +151,7 @@
                         <div v-if="msg.role === 'user' && msg.time" class="msg-meta msg-meta-user-inner">
                           <span class="msg-time">{{ msg.time }}</span>
                         </div>
-                        <MdPreview
+                        <AsyncMdPreview
                           :theme="theme"
                           :code-theme="codeTheme"
                           :style="{ textAlign: 'right' }"
@@ -194,12 +196,14 @@
                           </template>
                           导出图
                         </NButton>
-                        <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading" @click="shareAiContent(msg)">
-                          <template #icon>
-                            <NIcon :component="ShareSocialOutline" />
-                          </template>
-                          分享
-                        </NButton>
+                        <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => onShareTargetSelect(key, msg)">
+                          <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading">
+                            <template #icon>
+                              <NIcon :component="ShareSocialOutline" />
+                            </template>
+                            分享
+                          </NButton>
+                        </NDropdown>
                       </div>
                     </template>
                   </div>
@@ -307,7 +311,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, onBeforeMount, h } from 'vue'
 import { useRoute } from 'vue-router'
-import { NAvatar, NButton, NCard, NIcon, NInput, NScrollbar, NSelect, NSpin, NSwitch, useMessage, useNotification } from 'naive-ui'
+import { NAvatar, NButton, NCard, NDropdown, NIcon, NInput, NScrollbar, NSelect, NSpin, NSwitch, useMessage, useNotification } from 'naive-ui'
 import {
   ChatbubbleEllipsesOutline,
   ChevronDownOutline,
@@ -410,8 +414,10 @@ const exportImageKey = ref('')
 const shareTipVisible = ref(false)
 const shareTipText = ref('')
 const vipLevel = ref(0)
-const vipLoaded = ref(false)
-const vipLoading = ref(false)
+/** 赞助码未生效原因，用于向用户解释为什么 VIP2 权益仍被拦截 */
+const vipReason = ref('')
+/** 在途的 VIP 校验请求：并发调用共享同一个 Promise，避免其中一次提前返回读到 vipLevel=0 */
+let vipInflight = null
 const visibleCount = ref(DEFAULT_VISIBLE_COUNT)
 const expandedBubbles = ref({})
 const isAborted = ref(false)
@@ -477,6 +483,20 @@ function shareAiContent(msg) {
   shareTextToCommunity(text, 'AI助手')
 }
 
+// 分享目标下拉：社区网站（提示词广场）或弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+
+function onShareTargetSelect(key, msg) {
+  if (key === 'danmu') {
+    shareAiToDanmu(msg)
+  } else {
+    shareAiContent(msg)
+  }
+}
+
 function assistantReplyExportTarget(editorId, bubble) {
   const root = bubble?.querySelector('.ai-reply-export-root')
   if (root) return root
@@ -509,6 +529,7 @@ async function exportAiReplyImage(displayFromIndex, index, evt) {
       shareTipVisible.value = true
       return
     }
+    const {default: html2canvas} = await import('html2canvas')
     const canvas = await html2canvas(target, {
       useCORS: true,
       scale: 2,
@@ -575,6 +596,26 @@ function shareTextToCommunity(text, title) {
     .finally(() => {
       shareLoading.value = false
     })
+}
+
+// 分享该条 AI 回答 Markdown 正文到弹幕聊天室（发送结果由聊天室抽屉提示）
+async function shareAiToDanmu(msg) {
+  const text = (msg?.content ?? '').trim()
+  if (!text) {
+    message.warning('暂无可分享的 AI 回答内容')
+    return
+  }
+  if (isShareInFlight()) {
+    message.warning('分享正在处理中，请稍候')
+    return
+  }
+  // 长文本需渲染图片并上传图床，耗时数秒，期间按钮 loading 防重复点击
+  shareLoading.value = true
+  try {
+    await shareToDanmuChat(text, findPrecedingUserQuestion(msg))
+  } finally {
+    shareLoading.value = false
+  }
 }
 
 function abortStream(showTip = true) {
@@ -720,8 +761,7 @@ async function ensureVipInfo() {
   } catch (_) {
     vipLevel.value = 0
   } finally {
-    vipLoaded.value = true
-    vipLoading.value = false
+    vipInflight = null
   }
 }
 
@@ -736,7 +776,9 @@ async function togglePanel() {
     ensureSummaryEvent()
     await ensureVipInfo()
     if ((vipLevel.value ?? 0) < 2) {
-      message.warning('go-stock AI 助手功能仅对 VIP2 及以上赞助用户开放，请前往关于页面查看赞助方式。')
+      message.warning(vipReason.value
+        ? `go-stock AI 助手需要 VIP2 及以上有效赞助：${vipReason.value}`
+        : 'go-stock AI 助手功能仅对 VIP2 及以上赞助用户开放，请前往关于页面查看赞助方式。')
       return
     }
     openPanel()

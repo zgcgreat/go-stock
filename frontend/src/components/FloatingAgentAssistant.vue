@@ -151,9 +151,21 @@
                 </NButton>
                 <NButton quaternary circle size="small" title="分享到社区" :loading="shareLoading" @click="shareAiToCommunity">
                   <template #icon>
-                    <NIcon :component="ShareSocialOutline" />
+                    <NIcon :component="conclusionOnly ? EyeOffOutline : EyeOutline" :class="{ 'conclusion-only-active': conclusionOnly }" />
                   </template>
                 </NButton>
+                <NButton quaternary circle size="small" title="导出会话为 Markdown" @click="exportSessionMarkdown">
+                  <template #icon>
+                    <NIcon :component="DownloadOutline" />
+                  </template>
+                </NButton>
+                <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="onShareHeaderSelect">
+                  <NButton quaternary circle size="small" title="分享" :loading="shareLoading">
+                    <template #icon>
+                      <NIcon :component="ShareSocialOutline" />
+                    </template>
+                  </NButton>
+                </NDropdown>
                 <NButton quaternary circle size="small" title="关闭" @click="closePanel">
                   <template #icon>
                     <NIcon :component="CloseOutline" />
@@ -196,7 +208,7 @@
                   @open-feedback="openFeedbackDialog(group)"
                   @export-image="(evt) => exportAiReplyImage(group.assistantIndex, evt)"
                   @export-md="exportGroupMarkdown(group)"
-                  @share="shareAiContent(group.assistantMsg)"
+                  @share="(key) => onShareTargetSelect(key, group.assistantMsg)"
                   @regenerate="regenerateMessage(group)"
                   @regenerate-with-model="(mid) => regenerateMessage(group, mid)"
                   @open-report="openReportModal(group)"
@@ -518,12 +530,13 @@
     <template #header-extra>
       <NButton size="small" quaternary @click="copyReportContent">复制全文</NButton>
     </template>
-    <MdPreview
+    <AsyncMdPreview
       :theme="theme"
       :model-value="reportModalContent"
       editor-id="agent-report-modal"
       :sanitize="sanitizeMd"
       class="msg-markdown report-modal-md"
+      @onHtmlChanged="scheduleGlobalLinkify"
     />
   </NModal>
 
@@ -579,7 +592,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, onBeforeMount } from 'vue'
 import { useRoute } from 'vue-router'
 import { useEdgeTriggerDrag } from './useEdgeTriggerDrag'
-import { NButton, NCard, NEmpty, NIcon, NImage, NInput, NModal, NPopconfirm, NPopover, NScrollbar, NSelect, NSpin, NSwitch, useMessage } from 'naive-ui'
+import { NButton, NCard, NDropdown, NEmpty, NIcon, NImage, NInput, NModal, NPopconfirm, NPopover, NScrollbar, NSelect, NSpin, NSwitch, useMessage } from 'naive-ui'
 import {
   CloseOutline,
   SparklesOutline,
@@ -595,30 +608,16 @@ import {
   EyeOffOutline,
   DownloadOutline
 } from '@vicons/ionicons5'
-import {
-  ListFilesystemSkills,
-  GetAiConfigs,
-  GetConfig,
-  GetFollowList,
-  GetPromptTemplates,
-  GetEffectiveSponsorVip,
-  SearchStock,
-  ShareText,
-  SaveImage,
-  SubmitAgentFeedback,
-  UploadImageToImageBed,
-  ExportSessionMarkdown,
-  ChatWithAgent,
-  AbortChatWithAgentBySession,
-  ListResumableAgentRuns,
-  ResumeAgentChat
-} from '../../wailsjs/go/main/App'
+import { GetConfig, GetEffectiveSponsorVip, ShareText, SaveImage } from '../../wailsjs/go/main/SystemService'
+import { GetFollowList } from '../../wailsjs/go/main/StockService'
+import { ListFilesystemSkills, GetAiConfigs, GetPromptTemplates, SubmitAgentFeedback, UploadImageToImageBed } from '../../wailsjs/go/main/AgentService'
+import { SearchStock } from '../../wailsjs/go/main/StockService'
+import { ExportSessionMarkdown } from '../../wailsjs/go/main/AgentService'
 import { models } from '../../wailsjs/go/models'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
-import html2canvas from 'html2canvas'
-import { MdPreview } from 'md-editor-v3'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import { getEffectiveVip } from '../utils/vipStatus'
-import 'md-editor-v3/lib/preview.css'
+import { shareToDanmuChat, isShareInFlight } from '../utils/danmuShare'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import MessageGroup from './agent/MessageGroup.vue'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
@@ -693,47 +692,11 @@ const {
   sessionStates, sessionOrder, activeSessionId, sessionKeyword,
   sessionId, messages, isStreamLoad, reasoningExpandedMap,
   messageGroups, isGroupExpanded, toggleGroup, toggleReasoning,
-  initDefaultExpanded,
   renamingSessionId, renamingTitle,
   startRenameSession, confirmRenameSession, cancelRenameSession, togglePinSession,
   refreshSessionList, onSessionSearchInput,
-  setActiveSession, deleteSession, createSession, loadHistory
+  setActiveSession, deleteSession, createSession, loadHistory, initDefaultExpanded
 } = sessionsApi
-
-// ===== 044 断点续跑：列出可恢复运行 → 选一个恢复 =====
-const resumeDialogShow = ref(false)
-const resumableRuns = ref([])
-const resumeLoading = ref(false)
-function openResumeDialog() {
-  if (isStreamLoad.value) {
-    message.warning('请等待当前回答结束')
-    return
-  }
-  if (planStage.value === 'planning') {
-    message.warning('请先完成或取消当前规划')
-    return
-  }
-  resumeLoading.value = true
-  resumableRuns.value = []
-  resumeDialogShow.value = true
-  ListResumableAgentRuns().then((list) => {
-    resumableRuns.value = Array.isArray(list) ? list : []
-  }).catch((e) => {
-    message.error('获取可恢复任务失败：' + String(e?.message || e))
-  }).finally(() => { resumeLoading.value = false })
-}
-function resumeRun(run) {
-  if (!run?.runId) return
-  const configId = aiConfigId.value ?? aiConfigOptions.value[0]?.value ?? 0
-  // 新建会话承载恢复流：登记状态后激活，SSE 事件按新 sessionId 走常规渲染
-  const sid = `resume-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  ensureSessionState(sid)
-  setActiveSession(sid)
-  resumeDialogShow.value = false
-  ResumeAgentChat(run.runId, configId, sid, thinkingMode.value, run.mode || agentMode.value).catch((e) => {
-    message.error('恢复任务失败：' + String(e?.message || e))
-  })
-}
 
 const aiConfigOptions = ref([])
 const aiConfigId = ref(null)
@@ -953,15 +916,15 @@ const {
   onAgentMessage,
   abortStream: abortStreamCore,
   dispatchAgentMessage, regenerateMessage, editUserMessage,
-  stopFormatTimer
+  stopFormatTimer,
+  modelLabelForConfig
 } = useAgentStream({
   sessions: sessionsApi,
   scrollToBottom,
   config: {
     aiConfigId, aiConfigOptions, sysPromptId, selectedSkillDirs,
     memoryMode, memoryCount, thinkingMode, agentMode,
-    inputValue, pendingImages, panelVisible,
-    planHook
+    inputValue, pendingImages, panelVisible
   }
 })
 
@@ -1169,7 +1132,8 @@ watch(klineModalShow, (v) => {
 
 // 匹配股票代码：带显式前缀/后缀的代码（高置信度）+ 6位 A 股代码（首位 6/0/3/8/9）
 // 注意：\d{6}\.(?:SH|SZ|BJ) 必须排在 [60389]\d{5} 之前，否则会先匹配纯数字部分
-const STOCK_CODE_REGEX = /\b(?:(?:sh|sz|bj)\d{6}|\d{6}\.(?:SH|SZ|BJ)|hk\d{4,5}|\d{4,5}\.HK|gb_[a-zA-Z]{1,6}|[A-Z]{1,6}\.US|\d{4,6}\.CSI|100\.[A-Z]+|[60389]\d{5})\b/g
+// i 标志：大小写形式都能命中（000721.SZ / 000721.sz / SZ000721 等），下游 toEastMoneyCode 统一归一化
+const STOCK_CODE_REGEX = /\b(?:(?:sh|sz|bj)\d{6}|\d{6}\.(?:SH|SZ|BJ)|hk\d{4,5}|\d{4,5}\.HK|gb_[a-zA-Z]{1,6}|[A-Z]{1,6}\.US|\d{4,6}\.CSI|100\.[A-Z]+|[60389]\d{5})\b/gi
 
 /** 将各类股票代码归一化为东方财富格式（如 600519.SH / 00700.HK / AAPL.US），与 stock.vue 一致 */
 function toEastMoneyCode(code) {
@@ -1395,9 +1359,12 @@ function linkifyStocksInPreview(scopeRoot) {
       const match = STOCK_CODE_REGEX.exec(text)
       if (!match || match[0] !== text) return
       // 仅处理 linkify 自动链接（href 为代码本身或 http://代码），保留用户真实 markdown 链接
-      const href = a.getAttribute('href') || ''
+      // 注意：linkify-it 生成 href 时会把域名转成小写（000721.SZ → http://000721.sz），
+      // 必须大小写不敏感比较，否则 .SZ/.SH 形式的代码链接会被当成真实外链漏掉
+      const href = (a.getAttribute('href') || '').replace(/\/+$/, '').toLowerCase()
       const code = parseStockCodeMatch(text)
-      const isAutoLink = href === text || href === 'http://' + text || href === 'https://' + text
+      const textLower = text.toLowerCase()
+      const isAutoLink = href === textLower || href === 'http://' + textLower || href === 'https://' + textLower
       if (!isAutoLink) return
       const name = nameForCode(code)
       a.classList.add('stock-link')
@@ -1732,6 +1699,67 @@ function shareAiContent(msg) {
   shareTextToCommunity(text, findPrecedingUserQuestion(msg))
 }
 
+// 分享目标下拉：community=社区网站（提示词广场），danmu=弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+
+async function shareAiToDanmu(msg) {
+  const text = (msg?.content ?? '').trim()
+  if (!text) {
+    shareTipText.value = '暂无可分享的 AI 回答内容'
+    shareTipVisible.value = true
+    return
+  }
+  if (isShareInFlight()) {
+    shareTipText.value = '分享正在处理中，请稍候'
+    shareTipVisible.value = true
+    return
+  }
+  // 长文本需渲染图片并上传图床，耗时数秒，期间按钮 loading 防重复点击
+  shareLoading.value = true
+  try {
+    await shareToDanmuChat(text, findPrecedingUserQuestion(msg))
+  } finally {
+    shareLoading.value = false
+  }
+}
+
+/** MessageGroup 分享下拉选择：按 key 分发到社区或聊天室 */
+function onShareTargetSelect(key, msg) {
+  if (key === 'danmu') {
+    shareAiToDanmu(msg)
+  } else {
+    shareAiContent(msg)
+  }
+}
+
+/** 头部分享下拉：分享最近一条 AI 回复 */
+async function onShareHeaderSelect(key) {
+  if (key === 'danmu') {
+    const text = getLastAssistantContent()
+    if (!text) {
+      shareTipText.value = '暂无可分享的 AI 回复内容'
+      shareTipVisible.value = true
+      return
+    }
+    if (isShareInFlight()) {
+      shareTipText.value = '分享正在处理中，请稍候'
+      shareTipVisible.value = true
+      return
+    }
+    shareLoading.value = true
+    try {
+      await shareToDanmuChat(text, getLastUserQuestion())
+    } finally {
+      shareLoading.value = false
+    }
+  } else {
+    shareAiToCommunity()
+  }
+}
+
 function getLastAssistantContent() {
   for (let i = messages.value.length - 1; i >= 0; i--) {
     const m = messages.value[i]
@@ -1810,6 +1838,7 @@ async function exportAiReplyImage(assistantIndex, evt) {
     target.style.overflow = 'visible'
     target.style.overflowY = 'visible'
     await nextTick()
+    const {default: html2canvas} = await import('html2canvas')
     const canvas = await html2canvas(target, {
       useCORS: true,
       scale: 2,
@@ -1952,7 +1981,7 @@ const {
   side: triggerSide,
   style: triggerStyle,
   onPointerDown: onTriggerPointerDown,
-} = useEdgeTriggerDrag({ storageKey: sk('go-stock.trigger.ai'), defaultSide: 'right', defaultTopRatio: 0.5 })
+} = useEdgeTriggerDrag({ storageKey: 'go-stock.trigger.ai', defaultSide: 'right', defaultTopRatio: 0.5 })
 
 /** 拖动结束后的 click 抑制：真实拖动不触发面板开关 */
 function onTriggerClick() {
@@ -1987,9 +2016,11 @@ async function togglePanel() {
 
 function scrollToBottom(force = false) {
   // 用户翻阅历史时不打扰；发送消息/切换会话/打开面板等场景 force=true 强制跟随
+  // 流式跟随用瞬时滚动（auto）：平滑动画（smooth）在输出密集时会滞后于内容增长，
+  // 瞬时距底距离被动画放大到超过 80px 阈值，被 onMsgScroll 误判为用户上翻而中断跟随
   if (!force && userScrolledUp.value) return
   nextTick(() => {
-    scrollbarRef.value?.scrollTo({ top: 99999, behavior: 'smooth' })
+    scrollbarRef.value?.scrollTo({ top: 99999, behavior: force ? 'smooth' : 'auto' })
   })
 }
 
@@ -2036,11 +2067,6 @@ function sendMessage() {
   stockResults.value = []
   // @引用标记展开：@我的持仓/@我的自选股 替换为上下文数据块（引用在前、正文在后）
   text = expandAtReferences(text)
-  // 044 Plan 两段式：规划模式先出可编辑计划，确认后才执行（不直接落库消息对）
-  if (agentMode.value === 'plan_execute' && planStage.value !== 'review') {
-    startPlanning(text, images)
-    return
-  }
   dispatchAgentMessage(text, images)
 }
 
@@ -2059,8 +2085,8 @@ function sendQuickPrompt(p) {
 }
 
 // ---- 只看结论模式（参考 Manus 行动时间线折叠）：隐藏任务清单/步骤/工具卡片/思考区，仅保留正文与报告 ----
-const conclusionOnly = ref(loadBool(sk(STORAGE_KEY_CONCLUSION_ONLY), false))
-watch(conclusionOnly, (v) => localStorage.setItem(sk(STORAGE_KEY_CONCLUSION_ONLY), String(v)))
+const conclusionOnly = ref(loadBool(STORAGE_KEY_CONCLUSION_ONLY, false))
+watch(conclusionOnly, (v) => localStorage.setItem(STORAGE_KEY_CONCLUSION_ONLY, String(v)))
 
 // ---- 建议追问 chips（参考 ChatGPT/Kimi）：回复结束后按上下文生成一键追问 ----
 // 客户端规则生成（不依赖模型输出解析）：从最后回复中提取股票代码生成标的类追问，
@@ -2069,8 +2095,8 @@ const followUpChips = ref([])
 
 function extractCodesFromText(text) {
   const codes = []
-  // 复制正则源避免共享 lastIndex 污染 linkify 逻辑
-  const re = new RegExp(STOCK_CODE_REGEX.source, 'g')
+  // 复制正则源避免共享 lastIndex 污染 linkify 逻辑（flags 同步保留 i 标志）
+  const re = new RegExp(STOCK_CODE_REGEX.source, STOCK_CODE_REGEX.flags)
   let m
   while ((m = re.exec(text)) !== null) {
     const code = parseStockCodeMatch(m[0])
@@ -2585,7 +2611,7 @@ onBeforeUnmount(() => {
   width: 40px;
   box-shadow: -4px 0 16px rgba(102, 126, 234, 0.5);
 }
-/* [017] 悬浮圆球形态：拖离左右边缘后的独立小图标 */
+/* 悬浮圆球形态：拖离左右边缘后的独立小图标 */
 .edge-trigger-floating {
   width: 48px;
   height: 48px;
@@ -2599,17 +2625,31 @@ onBeforeUnmount(() => {
 .edge-trigger-floating.edge-trigger-busy {
   box-shadow: 0 4px 16px rgba(248, 113, 113, 0.8);
 }
-.edge-trigger-floating .edge-trigger-text { display: none; }
-.edge-trigger-floating .edge-trigger-badge { top: 4px; left: auto; right: 4px; }
-/* 贴左边缘：圆角与阴影镜像 */
+.edge-trigger-floating .edge-trigger-text {
+  display: none;
+}
+.edge-trigger-floating .edge-trigger-badge {
+  top: 4px;
+  left: auto;
+  right: 4px;
+}
+/* 贴左边缘：圆角与阴影镜像（贴右为默认样式） */
 .edge-trigger-dock-left {
   border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 12px rgba(102, 126, 234, 0.4);
 }
-.edge-trigger-dock-left:hover { box-shadow: 2px 0 16px rgba(102, 126, 234, 0.5); }
-.edge-trigger-dock-left.edge-trigger-busy { box-shadow: 4px 0 18px rgba(248, 113, 113, 0.8); }
+.edge-trigger-dock-left:hover {
+  box-shadow: 2px 0 16px rgba(102, 126, 234, 0.5);
+}
+.edge-trigger-dock-left.edge-trigger-busy {
+  box-shadow: 4px 0 18px rgba(248, 113, 113, 0.8);
+}
 /* 拖动中：禁过渡跟手 + 抓取光标 */
-.edge-trigger-dragging { transition: none; opacity: 0.9; cursor: grabbing; }
+.edge-trigger-dragging {
+  transition: none;
+  opacity: 0.9;
+  cursor: grabbing;
+}
 .edge-trigger-inner {
   position: relative;
   display: flex;

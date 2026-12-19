@@ -71,15 +71,6 @@ func marketScanLimit(klt string) int {
 }
 
 // MarketSignalScanRequest 全市场扫描请求
-type MarketSignalScanRequest struct {
-	Boards     []string `json:"boards"`     // [017] 板块细分：main/gem/star/bj 任意组合；空=全部
-	Markets    []string `json:"markets"`    // 市场范围：SH/SZ/BJ 任意组合；空=全部
-	Klt        string   `json:"klt"`        // 周期（101=日K，5/15/30/60=分时…）
-	MinScore   int      `json:"minScore"`   // 灵敏度档：4=灵敏 6=标准 7=严格（与前端 BUY_SELL_SCORE_OPTIONS 一致）
-	RecentDays int      `json:"recentDays"` // 只保留最近 N 个交易日内的信号
-}
-
-// MarketSignalHit 单条扫描命中
 type MarketSignalHit struct {
 	StockCode   string  `json:"stockCode"`   // 带市场前缀（sh600519，TDX 格式）
 	Code        string  `json:"code"`        // 纯代码（600519，展示与东财 K 线用）
@@ -100,20 +91,6 @@ type MarketSignalHit struct {
 }
 
 // MarketSignalScanProgress 扫描进度快照
-type MarketSignalScanProgress struct {
-	Running    bool   `json:"running"`
-	Total      int    `json:"total"`     // 本轮计划扫描的股票数
-	Scanned    int    `json:"scanned"`   // 已扫描数
-	Hits       int    `json:"hits"`      // 命中信号数
-	Current    string `json:"current"`   // 当前正在扫描的股票（名称+代码）
-	StartedAt  int64  `json:"startedAt"` // 开始时间（毫秒）
-	FinishedAt int64  `json:"finishedAt"`
-	Error      string `json:"error"`
-	BatchID    string `json:"batchId"` // 016：本轮批次 ID，前端据此校验回放快照是否属于当前批次
-}
-
-// MarketSignalScanHits 016 方案 C：最近一轮扫描的命中结果快照（进程内回放用）。
-// 扫描器是进程级全局单例，与用户无关；与 start/stop/status 保持同一可见性语义。
 type MarketSignalScanHits struct {
 	BatchID   string            `json:"batchId"`
 	StartedAt int64             `json:"startedAt"`

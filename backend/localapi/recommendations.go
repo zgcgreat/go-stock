@@ -190,7 +190,7 @@ func aiRecommendationStatsTool() *Tool {
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			res, err := stockapi.NewAiRecommendStocksService().GetAiRecommendStocksTodayStats(
-				argString(args, "date"), argInt(args, "days", 1, 1, 30), 0)
+				argString(args, "date"), argInt(args, "days", 1, 1, 30))
 			if err != nil {
 				return nil, fmt.Errorf("统计 AI 推荐池失败: %w", err)
 			}
@@ -212,7 +212,7 @@ func loadRecommendation(args map[string]any) (*models.AiRecommendStocks, error) 
 	if id <= 0 {
 		return nil, badRequestf("id 必须是正整数")
 	}
-	r, err := stockapi.NewAiRecommendStocksService().GetAiRecommendStocksByID(uint(id), 0)
+	r, err := stockapi.NewAiRecommendStocksService().GetAiRecommendStocksByID(uint(id))
 	if err != nil {
 		if isNotFoundErr(err) {
 			return nil, fmt.Errorf("%w: 推荐记录 %d 不存在", ErrNotFound, id)

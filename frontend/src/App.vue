@@ -7,18 +7,13 @@ import {
   Hide,
   WindowFullscreen,
   WindowUnfullscreen,
-  WindowSetTitle,
-  AnalyzeSentiment,
-  GetConfig,
-  GetGroupList,
-  GetVersionInfo,
-  IsTradingTime,
-  IsHKTradingTime,
-  IsUSTradingTime
-} from './services/wails-bridge.js'
-import {computed, h, onBeforeMount, onBeforeUnmount, onMounted, ref} from "vue";
-import {RouterLink, useRouter} from 'vue-router'
-import {createDiscreteApi,darkTheme,lightTheme , NIcon, NText,NButton,dateZhCN,zhCN} from 'naive-ui'
+  WindowSetTitle
+} from '../wailsjs/runtime'
+import {computed, h, onBeforeMount, onBeforeUnmount, onMounted, ref, watch} from "vue";
+import Auth from './utils/auth'
+import { useIsWebMode } from './composables/useResponsive'
+import {RouterLink, useRoute, useRouter} from 'vue-router'
+import {createDiscreteApi,darkTheme,lightTheme , NIcon, NText,NButton,NProgress,NDropdown,dateZhCN,zhCN} from 'naive-ui'
 import {
   AlarmOutline,
   AnalyticsOutline,
@@ -34,20 +29,33 @@ import {
   SettingsOutline, ServerOutline, Skull, SkullOutline, SkullSharp,
   SparklesOutline, FlashOutline, Star,
   StarOutline,
-  StatsChartOutline,
-  Wallet, WarningOutline, TimeOutline, SearchOutline,
+  StatsChartOutline, SwapHorizontalOutline,
+  Wallet, WarningOutline, TimeOutline, SearchOutline, BookmarkOutline,
 } from '@vicons/ionicons5'
+import { GetConfig, GetEffectiveSponsorVip, GetVersionInfo } from '../wailsjs/go/main/SystemService'
+import { GetGroupList } from '../wailsjs/go/main/StockService'
+import { RestartApp } from '../wailsjs/go/main/SystemService'
+import { IsTradingTime, IsHKTradingTime, IsUSTradingTime } from '../wailsjs/go/main/MarketService'
+import { AnalyzeSentiment } from '../wailsjs/go/main/AgentService';
+import FloatingAiAssistant from "./components/FloatingAiAssistant.vue";
+import DanmuChatDrawer from "./components/DanmuChatDrawer.vue";
 import FloatingAgentAssistant from "./components/FloatingAgentAssistant.vue";
 import SignalMonitorPanel from "./components/SignalMonitorPanel.vue";
+import ChristmasEffect from "./components/ChristmasEffect.vue";
 import {Dragon, Fire, FirefoxBrowser, Gripfire, Robot} from "@vicons/fa";
 import {Prompt, ReportAnalytics, ReportMoney, ReportSearch, TrendingUp} from "@vicons/tabler";
 import {LocalFireDepartmentRound} from "@vicons/material";
 import {AppsList20Regular, BoxSearch20Regular,SlideHide24Filled, CommentNote20Filled} from "@vicons/fluent";
 import {FireFilled, MoneyCollectOutlined, NotificationFilled, StockOutlined} from "@vicons/antd";
-import {useIsWebMode} from "./composables/useResponsive";
 import WebAppShell from "./components/layout/WebAppShell.vue";
 import {isTokenExpired} from "./router/router.js";
-import Auth from "./utils/auth.js";
+import {renderMarkdown} from './markdown';
+import { getEffectiveVip, syncSponsorOnStartup } from './utils/vipStatus'
+import { usePolling } from './utils/usePolling'
+
+
+
+
 // 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
 // 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
 // 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
@@ -78,9 +86,13 @@ window.addEventListener('user-info-updated', refreshAuthState)
 
 const loading = ref(true)
 const loadingMsg = ref("加载数据中...")
-const enableNews = ref(false)
 const contentStyle = ref("")
+const enableNews = ref(false)
 const enableFund = ref(false)
+// 「合约行情」菜单显隐：custom 编译隐藏（与"关于"页面同方向）；普通编译下
+// 受设置页「启用合约行情」开关（enableContracts）控制
+const enableContracts = ref(true)
+const isCustomBuild = ref(false)
 const enableAgent = ref(false)
 const enableDarkTheme = ref(null)
 const content = ref('未经授权,禁止商业目的!\n\n数据来源于网络,仅供参考;投资有风险,入市需谨慎')
@@ -92,7 +104,10 @@ const telegraph = ref([])
 const groupList = ref([])
 const officialStatement= ref("")
 const marketStatus = ref('')
-let marketStatusTimer = null
+const marketStatusTimer = usePolling(() => {
+  refreshMotto()
+  updateMarketStatus()
+}, 60000)
 
 const downloadState = ref({
   active: false, percentage: 0, speed: 0, avgSpeed: 0,
@@ -212,6 +227,32 @@ async function refreshEffectiveVip() {
     vipInactiveReason.value = ''
   }
 }
+
+/**
+ * VIP 过期提醒：本地赞助码已到期时弹应用内通知。
+ * 仅对「已到期」提醒（未配置赞助码/校验失败等场景不打扰）；同一次过期只提醒一次，
+ * 之后每小时复查一次，覆盖应用长期驻留期间跨过到期时间的场景；续期后自动复位标记。
+ */
+let vipExpiredNotified = false
+let vipExpiryTimer = null
+function checkVipExpiredNotice(notificationApi) {
+  GetEffectiveSponsorVip().then((res) => {
+    const reason = String(res?.reason ?? '')
+    if (res?.active || !reason.includes('已到期')) {
+      vipExpiredNotified = false
+      return
+    }
+    if (vipExpiredNotified) return
+    vipExpiredNotified = true
+    notificationApi.create({
+      title: 'VIP 权益已到期',
+      content: () => h('div', { style: { 'text-align': 'left', 'font-size': '14px', 'color': '#F98C24', 'white-space': 'pre-line' } },
+        { default: () => `${reason}\n请在「设置 → 赞助码」中更新赞助码以恢复 VIP 权益` }),
+      meta: () => h(NText, { type: 'warning' }, { default: () => 'go-stock' }),
+      duration: 0,
+    })
+  }).catch(() => {})
+}
 async function handleKlineAnalysisClick() {
   await refreshEffectiveVip()
   if (vipLevel.value < 2) {
@@ -326,6 +367,23 @@ const menuOptions = ref([
       },
       {
         // 037 上游同步：彭博市场新闻 tab
+        label: () =>
+            h(
+                RouterLink,
+                {
+                  href: '#',
+                  to: {name: 'market', query: {name: '彭博市场'}},
+                  onClick: () => {
+                    activeKey.value = 'market'
+                    EventsEmit("changeMarketTab", {ID: 0, name: '彭博市场'})
+                  },
+                },
+                {default: () => '彭博市场'}
+            ),
+        key: 'market_bloomberg',
+        icon: renderIcon(NewspaperSharp),
+      },
+      {
         label: () =>
             h(
                 RouterLink,
@@ -630,6 +688,22 @@ const menuOptions = ref([
         h(
             RouterLink,
             {
+              to: {name: 'contracts'},
+              onClick: () => {
+                activeKey.value = 'contracts'
+              },
+            },
+            {default: () => '合约行情'}
+        ),
+    show: !isCustomBuild.value && enableContracts.value,
+    key: 'contracts',
+    icon: renderIcon(SwapHorizontalOutline),
+  },
+  {
+    label: () =>
+        h(
+            RouterLink,
+            {
               to: {
                 name: 'fund',
                 query: {
@@ -792,6 +866,29 @@ const menuOptions = ref([
               ),
           key: 'stockChanges',
           icon: renderIcon(TrendingUp),
+        },
+        {
+          label: () =>
+              h(
+                  RouterLink,
+                  {
+                    to: {
+                      name: 'research',
+                      query: {
+                        name:"通达信异动",
+                      },
+                    },
+                    onClick: () => {
+                      activeKey.value = 'research'
+                      setTimeout(() => {
+                        EventsEmit("changeResearchTab", {ID: 2, name: '通达信异动'})
+                      }, 100)
+                    },
+                  },
+                  {default: () => '通达信异动'}
+              ),
+          key: 'tdxUnusual',
+          icon: renderIcon(FlashOutline),
         },
         {
           label: () =>
@@ -1176,17 +1273,20 @@ setTimeout(() => {
 }, 8000)
 
 onBeforeUnmount(() => {
-  window.removeEventListener('user-info-updated', refreshAuthState)
-  if (marketStatusTimer) {
-    clearInterval(marketStatusTimer)
-    marketStatusTimer = null
-  }
+  marketStatusTimer.stop()
+  if (vipExpiryTimer) clearInterval(vipExpiryTimer)
   EventsOff("realtime_profit")
   EventsOff("loadingMsg")
   EventsOff("telegraph")
   EventsOff("newsPush")
-  eventCleanups.forEach(fn => fn())
-  eventCleanups.length = 0
+  EventsOff("dailyReviewGenerated")
+  EventsOff("morningStrategyGenerated")
+  EventsOff("groupListChanged")
+  EventsOff("updateDownloadStart")
+  EventsOff("downloadProgress")
+  EventsOff("updateDownloadComplete")
+  EventsOff("updateDownloadFailed")
+  EventsOff("updateApplied")
 })
 
 window.onerror = function (msg, source, lineno, colno, error) {
@@ -1214,48 +1314,41 @@ onBeforeMount(() => {
       content.value = result.officialStatement+"\n\n"+content.value
     }
     officialStatement.value = result.officialStatement || ""
+    isCustomBuild.value = result.customBuild === true
+    if (result.customBuild) {
+      // 定制版本编译（wails build -tags custom）：隐藏"关于"与"合约行情"菜单
+      menuOptions.value.forEach((item) => {
+        if (item.key === 'about' || item.key === 'contracts') {
+          item.show = false
+        }
+      })
+    }
     updateMarketStatus()
   }).catch(err => {
     console.error("GetVersionInfo error:", err)
   })
 
-  GetGroupList().then(result => {
-    groupList.value = result
-    menuOptions.value.map((item) => {
-      if (item.key === 'stock') {
-        item.children.push(...groupList.value.map(item => {
-          return {
-            label: () =>
-                h(
-                    'a',
-                    {
-                      href: '#',
-                      type: 'info',
-                      onClick: () => {
-                        router.push({
-                          name: 'stock',
-                          query: {
-                            groupName: item.name,
-                            groupId: item.ID,
-                          },
-                        })
-                        setTimeout(() => {
-                          EventsEmit("changeTab", item)
-                        }, 100)
-                      },
-                      to: {
-                        name: 'stock',
-                        query: {
-                          groupName: item.name,
-                          groupId: item.ID,
-                        },
-                      }
-                    },
-                    {default: () => item.name,}
-                ),
-            key: item.ID,
-          }
-        }))
+  refreshStockGroupMenu()
+  // 监听分组变化（新增/改名/删除），实时刷新菜单栏
+  EventsOn("groupListChanged", () => {
+    refreshStockGroupMenu()
+  })
+
+
+  GetConfig().then((res) => {
+    enableFund.value = res.enableFund
+    enableAgent.value = res.enableAgent
+    enableContracts.value = res.enableContracts !== false
+
+    menuOptions.value.filter((item) => {
+      if (item.key === 'fund') {
+        item.show = res.enableFund
+      }
+      if (item.key === 'agent') {
+        item.show = res.enableAgent
+      }
+      if (item.key === 'contracts') {
+        item.show = !isCustomBuild.value && enableContracts.value
       }
     })
   }).catch(err => {
@@ -1298,18 +1391,15 @@ onMounted(() => {
   }
 
   updateMarketStatus()
-  marketStatusTimer = setInterval(() => {
-    refreshMotto()
-    updateMarketStatus()
-  }, 60000)
-  contentStyle.value = "max-height: calc(92vh);overflow: hidden"
+  marketStatusTimer.start()
   GetConfig().then((res) => {
     if (res.enableNews) {
       enableNews.value = true
     }
     enableFund.value = res.enableFund
     enableAgent.value = res.enableAgent
-    const {notification } =createDiscreteApi(["notification"], {
+    enableContracts.value = res.enableContracts !== false
+    const {notification, dialog } =createDiscreteApi(["notification","dialog"], {
       configProviderProps: {
         theme: enableDarkTheme.value ? darkTheme : lightTheme ,
         max: 3,
@@ -1349,11 +1439,7 @@ onMounted(() => {
           //type:"error",
          // avatar: () => h(NIcon,{component:Notifications,color:"red"}),
           title: data.time,
-          content: () => h('div',{type:"error",style:{
-              "text-align":"left",
-              "font-size":"14px",
-              "color":"#f67979"
-            }}, { default: () => data.content }),
+          content: renderContent("#f67979"),
           meta: () => h(NText,{type:"warning"}, { default: () => data.source}),
           duration:1000*40,
         })
@@ -1362,28 +1448,165 @@ onMounted(() => {
           //type:"info",
           //avatar: () => h(NIcon,{component:Notifications}),
           title: data.time,
-          content: () => h('div',{type:"info",style:{
-            "text-align":"left",
-              "font-size":"14px",
-              "color": data.source==="go-stock"?"#F98C24":"#549EC8"
-            }}, { default: () => data.content }),
+          content: renderContent(data.source==="go-stock"?"#F98C24":"#549EC8"),
           meta: () => h(NText,{type:"warning"}, { default: () => data.source}),
           duration:1000*30 ,
         })
       }
     })
+
+    EventsOn("dailyReviewGenerated", (data) => {
+      if (!data) return
+      if (data.status === 'failed') {
+        notification.create({
+          title: `每日复盘生成失败（${data.date}）`,
+          content: () => h('div', {style: {"text-align": "left", "font-size": "14px", "color": "#f67979"}},
+              {default: () => data.errorMessage || '未知错误'}),
+          duration: 1000 * 30,
+        })
+      } else if (data.status === 'success') {
+        notification.create({
+          title: `每日复盘已生成（${data.date}）`,
+          content: () => h('div', {style: {"text-align": "left", "font-size": "14px"}},
+              {default: () => data.summary || ''}),
+          duration: 1000 * 30,
+        })
+      }
+    })
+
+    EventsOn("morningStrategyGenerated", (data) => {
+      if (!data) return
+      if (data.status === 'failed') {
+        notification.create({
+          title: `盘前策略生成失败（${data.date}）`,
+          content: () => h('div', {style: {"text-align": "left", "font-size": "14px", "color": "#f67979"}},
+              {default: () => data.errorMessage || '未知错误'}),
+          duration: 1000 * 30,
+        })
+      } else if (data.status === 'success') {
+        notification.create({
+          title: `盘前策略已生成（${data.date}）`,
+          content: () => h('div', {style: {"text-align": "left", "font-size": "14px"}},
+              {default: () => data.summary || ''}),
+          duration: 1000 * 30,
+        })
+      }
+    })
+
+    EventsOn("updateDownloadStart", (data) => {
+      downloadState.value = {
+        active: true, percentage: 0, speed: 0, avgSpeed: 0,
+        downloaded: 0, total: data.total || 0, version: data.version || '',
+        proxy: data.proxy || '(直连)', proxySpeed: data.proxySpeed || 0,
+        message: data.message || '', retrying: false,
+      }
+      if (downloadNotification) { downloadNotification.destroy(); downloadNotification = null }
+      downloadNotification = notification.create({
+        title: () => '正在下载新版本 ' + downloadState.value.version,
+        content: renderDownloadContent,
+        meta: () => h(NText, { type: 'warning' }, { default: () => 'go-stock' }),
+        duration: 0,
+      })
+    })
+
+    EventsOn("downloadProgress", (data) => {
+      if (data.status === 'retrying') {
+        downloadState.value.retrying = true
+        downloadState.value.percentage = 0
+        downloadState.value.downloaded = 0
+        downloadState.value.speed = 0
+        return
+      }
+      downloadState.value.retrying = false
+      downloadState.value.percentage = data.percentage || 0
+      downloadState.value.speed = data.speed || 0
+      downloadState.value.avgSpeed = data.avgSpeed || 0
+      downloadState.value.downloaded = data.downloaded || 0
+      downloadState.value.total = data.total || 0
+      if (data.proxy) {
+        downloadState.value.proxy = data.proxy
+      }
+    })
+
+    EventsOn("updateDownloadComplete", (data) => {
+      downloadState.value.active = false
+      downloadState.value.percentage = 100
+      if (downloadNotification) { downloadNotification.destroy(); downloadNotification = null }
+      notification.create({
+        title: '版本下载完成',
+        content: () => h('div', { style: { 'text-align': 'left', 'font-size': '14px', 'color': '#52c41a' } },
+          { default: () => '新版本 ' + data.version + ' 下载完成，正在安装更新...' }),
+        meta: () => h(NText, { type: 'warning' }, { default: () => 'go-stock' }),
+        duration: 5000,
+      })
+    })
+
+    // 更新安装就绪，弹出对话框让用户选择是否立即重启生效
+    EventsOn("updateApplied", (data) => {
+      dialog.warning({
+        title: '更新已就绪',
+        content: () => h('div', { style: { 'text-align': 'left', 'font-size': '14px' } },
+          { default: () => '新版本 ' + (data?.version || '') + ' 已安装完成，重启应用后即可生效。是否立即重启？' }),
+        positiveText: '立即重启',
+        negativeText: '稍后重启',
+        // 返回 promise 让按钮进入 loading 态：后端收尾（WAL checkpoint）期间用户可感知"正在重启"
+        onPositiveClick: () =>
+          RestartApp().catch(err => {
+            console.error('RestartApp error:', err)
+            notification.create({
+              title: '重启失败',
+              content: () => h('div', { style: { 'text-align': 'left', 'font-size': '14px', 'color': '#f67979' } },
+                { default: () => '重启应用失败：' + err }),
+              meta: () => h(NText, { type: 'warning' }, { default: () => 'go-stock' }),
+              duration: 10000,
+            })
+          }),
+      })
+    })
+
+    EventsOn("updateDownloadFailed", (data) => {
+      downloadState.value.active = false
+      if (downloadNotification) { downloadNotification.destroy(); downloadNotification = null }
+      const items = [
+        h('div', { style: { 'margin-bottom': '8px' } },
+          { default: () => '新版本 ' + data.version + ' 自动下载失败: ' + data.error })
+      ]
+      if (data.manualLinks) {
+        items.push(h('div', { style: { 'margin-bottom': '4px' } }, { default: () => '请手动下载后替换程序文件:' }))
+        items.push(h('div', {
+          style: { 'font-size': '12px', 'word-break': 'break-all', 'margin-bottom': '2px', 'color': '#549EC8' }
+        }, { default: () => '加速镜像: ' + data.manualLinks.mirror }))
+        items.push(h('div', {
+          style: { 'font-size': '12px', 'word-break': 'break-all', 'color': '#549EC8' }
+        }, { default: () => '原始地址: ' + data.manualLinks.original }))
+      }
+      notification.create({
+        title: '版本下载失败',
+        content: () => h('div', { style: { 'text-align': 'left', 'font-size': '14px', 'color': '#f67979' } },
+          { default: () => items }),
+        meta: () => h(NText, { type: 'warning' }, { default: () => 'go-stock' }),
+        duration: 0,
+      })
+    })
+
+    // VIP 过期提醒：启动后延迟 5 秒做首次检查（避开启动加载高峰），此后每小时复查一次
+    setTimeout(() => checkVipExpiredNotice(notification), 1000 * 5)
+    vipExpiryTimer = setInterval(() => checkVipExpiredNotice(notification), 1000 * 60 * 60)
+
   }).catch(err => {
     console.error("GetConfig(onMounted) error:", err)
   })
 })
 </script>
 <template>
-  <n-config-provider ref="containerRef" :theme="enableDarkTheme" :locale="zhCN" :date-locale="dateZhCN">
+  <n-config-provider ref="containerRef" class="app-config-provider" :theme="enableDarkTheme" :locale="zhCN" :date-locale="dateZhCN">
+    <ChristmasEffect />
     <n-message-provider>
       <n-notification-provider>
         <n-modal-provider>
           <n-dialog-provider>
             <n-watermark
+                class="app-shell"
                 :content="''"
                 cross
                 selectable
@@ -1452,6 +1675,12 @@ onMounted(() => {
   </n-config-provider>
 </template>
 <style>
+/* 圣诞期间给顶部导航卡片加一圈淡淡红绿光晕（由 ChristmasEffect 在 body 上打 go-stock-xmas 标记）
+   只作用于装饰，不改变布局，也不影响看盘数据可读性 */
+body.go-stock-xmas .app-navigation .n-card {
+  box-shadow: inset 0 0 0 1px rgba(196, 38, 48, 0.28), 0 0 14px rgba(52, 140, 84, 0.14);
+}
+
 /* 通知卡片默认固定宽度（新闻/复盘/提醒等）；
    异动类通知（内容带 data-widen 标记，如通达信异动每条一行）保持按最长一行自适应 */
 .n-notification-container .n-notification {
@@ -1576,6 +1805,48 @@ onMounted(() => {
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(128, 128, 128, 0.4);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(128, 128, 128, 0.75);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 菜单/下拉弹出层滚动条样式（naive-ui 弹出层渲染到 body，需全局作用域） */
+.n-dropdown-menu,
+.n-dropdown-menu .n-vm-list,
+.n-base-select-menu,
+.n-base-select-menu .n-vm-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.4) transparent;
+}
+/* 弹出层默认 z-index 很低（约 2000）：从高 z-index 弹窗/抽屉（如 AI 助手 K线弹窗 10010、
+   AI 分析抽屉 10030）里打开 NSelect/NDropdown/NTooltip 时会沉到下层，统一抬到最高层。
+   这些都是瞬态菜单，永远置顶不会遮挡持久 UI；应用内最高层级弹窗为 10030 */
+.n-dropdown-menu,
+.n-base-select-menu,
+.n-popover,
+.n-tooltip {
+  z-index: 10060 !important;
+}
+.n-dropdown-menu::-webkit-scrollbar,
+.n-dropdown-menu .n-vm-list::-webkit-scrollbar,
+.n-dropdown-menu .n-scrollbar-container::-webkit-scrollbar,
+.n-base-select-menu::-webkit-scrollbar,
+.n-base-select-menu .n-vm-list::-webkit-scrollbar,
+.n-base-select-menu .n-scrollbar-container::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 *::-webkit-scrollbar-track {
   background: transparent;

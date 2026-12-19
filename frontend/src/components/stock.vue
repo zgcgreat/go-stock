@@ -1,49 +1,17 @@
 <script setup>
 import {computed, h, nextTick, onBeforeMount, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
-import * as echarts from 'echarts';
-import {
-  AddGroup,
-  AddStockGroup,
-  Follow,
-  GetAiConfigs,
-  GetAIResponseResult,
-  GetAllGroupStocks,
-  GetConfig,
-  GetEffectiveSponsorVip,
-  GetFollowList,
-  GetGroupList,
-  GetPromptTemplates,
-  GetStockHolderNumData, // 041：股东户数/筹码集中度（公开市场数据）
-  GetStockKLine,
-  GetStockList,
-  GetStockMinutePriceLineData,
-  GetVersionInfo,
-  Greet,
-  InitializeGroupSort,
-  NewChatStream,
-  OpenURL,
-  RemoveGroup,
-  RemoveStockGroup,
-  RestartAsAdmin,
-  SaveAIResponseResult,
-  SaveAsMarkdown,
-  SaveImage,
-  SaveWordFile,
-  SendDingDingMessageByType,
-  SetAlarmChangePercent,
-  SetCostPriceAndVolume,
-  SetStockAICron,
-  SetStockSort,
-  SetTradingPrice,
-  ShareAnalysis,
-  UnFollow,
-  UpdateGroup,
-  UpdateGroupSort
-} from '../services/wails-bridge.js'
+import { GetConfig, GetEffectiveSponsorVip, GetVersionInfo, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { GetConceptList, GetFollowList, GetFollowStockInfos, GetGroupList, GetStockConceptsByStockCode, GetStockList, SetAlarmChangePercent, SetCostPriceAndVolume, SetStockSort, SetTradingPrice, UnFollow } from '../../wailsjs/go/main/StockService'
+import { GetAiConfigs, GetPromptTemplates, SaveAIResponseResult } from '../../wailsjs/go/main/AgentService'
+import { SetStockAICron } from '../../wailsjs/go/main/StrategyService'
+import { SendDingDingMessageByType } from '../../wailsjs/go/main/NotifyService'
+import { RestartAsAdmin } from '../../wailsjs/go/main/SystemService'
 import {
   NAvatar,
   NButton,
+  NButtonGroup,
   NDataTable,
+  NDatePicker,
   NDropdown,
   NFlex,
   NForm,
@@ -64,36 +32,35 @@ import {
   WindowFullscreen,
   WindowReload,
   WindowUnfullscreen
-} from '../services/wails-bridge.js'
-import {useIsWebMode} from "../composables/useResponsive";
-import * as Bridge from '../services/wails-bridge.js'
-import {Add, ChatboxOutline, CreateOutline} from '@vicons/ionicons5'
-import {MdEditor, MdPreview} from 'md-editor-v3';
+} from '../../wailsjs/runtime'
+import {Add, CreateOutline} from '@vicons/ionicons5'
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 // preview.css相比style.css少了编辑器那部分样式
 //import 'md-editor-v3/lib/preview.css';
-import 'md-editor-v3/lib/style.css';
 
-import {ExportPDF} from '@vavt/v3-extension';
-import '@vavt/v3-extension/lib/asset/ExportPDF.css';
-import html2canvas from "html2canvas";
-import {asBlob} from 'html-docx-js-typescript';
+import { AsyncExportPDF as ExportPDF } from '../utils/mdEditorAsync';
 
-import vueDanmaku from 'vue3-danmaku'
-import {keys, padStart} from "lodash";
+import {keys, padStart} from "lodash-es";
 import {useRoute, useRouter} from 'vue-router'
 import MoneyTrend from "./moneyTrend.vue";
 import StockSparkLine from "./stockSparkLine.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
-import { resolveStockName } from "./kline/stockName";
+// 个股异动画像弹窗（公共组件，与通达信异动看板共用）
+import StockUnusualProfileModal from "./StockUnusualProfileModal.vue";
+import {renderMarkdown} from '../markdown';
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
-// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
-// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
-// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
-const eventCleanups = []
-function onEvent(name, callback) {
-  const cleanup = EventsOn(name, callback)
-  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
-}
+import { resolveStockName } from "./kline/stockName";
+import { getEffectiveVip } from '../utils/vipStatus'
+// 从 stock.vue 拆分出的子模块（composables / 纯函数工具）
+import { useTdxTransaction } from './stock/useTdxTransaction'
+import { useFeishiChart } from './stock/useFeishiChart'
+import { useDailyKlineChart } from './stock/useDailyKlineChart'
+import { useHolderData } from './stock/useHolderData'
+import { useAiResultExport } from './stock/useAiResultExport'
+import { toEastMoneyCode, fromEastMoneyCode } from './stock/eastmoneyCode'
+import { useDraggableTabs } from './stock/useDraggableTabs'
+import { useGroupManager } from './stock/useGroupManager'
+import { useAiAnalysis } from './stock/useAiAnalysis'
 
 const route = useRoute()
 const router = useRouter()
@@ -107,9 +74,7 @@ function openUnusualProfile(row) {
   unusualProfileRef.value?.open({stockCode: code, stockName: name})
 }
 
-const danmus = ref([])
-const ws = ref(null)
-const dialog = useDialog()
+const dialog = useDialog();
 const toolbars = [0];
 
 const upColor = '#ec0000';
@@ -120,9 +85,6 @@ const kLineChartRef = ref(null);
 const kLineChartRef2 = ref(null);
 
 
-const handleProgress = (progress) => {
-  //console.log(`Export progress: ${progress.ratio * 100}%`);
-};
 const enableEditor = ref(false)
 const mdPreviewRef = ref(null)
 const mdEditorRef = ref(null)
@@ -131,10 +93,9 @@ const tipsRef = ref(null)
 const message = useMessage()
 const notify = useNotification()
 const stocks = ref([])
+const stockCodeSet = ref(new Set())
 const results = ref({})
-// 041 上游同步：股东户数/筹码集中度（季度级低频数据，按自然月 localStorage 缓存）
-const holderInfoMap = ref({})
-const HOLDER_CACHE_PREFIX = 'holderInfo_'
+const resultKeyByCode = new Map()
 const stockList = ref([])
 const followList = ref([])
 const groupList = ref([])
@@ -142,6 +103,15 @@ const groupList = ref([])
 const codeToGroupNames = ref(new Map())
 // 股票代码 -> 所属分组 ID 数组（用于「全部」标签页表格的分组条件筛选，按 ID 匹配避免重名）
 const codeToGroupIds = ref(new Map())
+const conceptList = ref([])
+// 股票代码 -> 所属概念名数组（用于「全部」标签页表格的概念列渲染）
+const codeToConceptNames = ref(new Map())
+// 股票代码 -> 所属概念 ID 数组（用于「全部」标签页表格的概念条件筛选与下拉勾选判断）
+const codeToConceptIds = ref(new Map())
+// 概念筛选：0 表示不按概念筛选
+const tableConceptFilter = ref(0)
+// 「设置概念」时新建概念后待加入的股票（null 表示非设置概念流程打开的概念弹窗）
+const pendingAddStockConcept = ref(null)
 const options = ref([])
 const modalShow = ref(false)
 const modalShow2 = ref(false)
@@ -149,6 +119,7 @@ const modalShow3 = ref(false)
 const modalShow4 = ref(false)
 const modalShow5 = ref(false)
 const modalShow6 = ref(false)
+const modalShow7 = ref(false)
 const lwKlineCode = ref('')
 const lwKlineName = ref('')
 // 多周期 K 线弹窗：尺寸与图表高度自适应，与全站其他 K 线弹窗统一
@@ -198,19 +169,73 @@ const data = reactive({
   resultText: "Please enter your name below 👇",
   fullscreen: false,
   airesult: "",
+  // AI 思考过程（reasoning_content 增量），与正式输出 airesult 分离展示，不参与导出/入库
+  aithinking: "",
+  // 流式会话标志：从发起新ChatStream到收到DONE之间为true。
+  // newChatStream 事件守卫用它判断"是否本页发起的分析"，不能用 loading——
+  // loading 在收到首个增量时就会被置false（关闭加载动画），守卫会把后续所有增量连同DONE一起丢弃
+  aiStreaming: false,
   openAiEnable: false,
   loading: true,
   analysisStatus: "",
-  enableDanmu: false,
   darkTheme: false,
   changePercent: 0
 })
-const feishiInterval = ref(null)
+// ===== AI 思考过程（参考K线AI分析布局）：默认折叠，展开后小区域自动滚动，实时预览最新一行 =====
+// 注意：必须在 data 声明之后——watch 注册时会立即求值 getter，放在 data 之前会触发 TDZ ReferenceError
+const aiThinkingExpanded = ref(false)
+const aiThinkingScrollRef = ref(null)
+const aiThinkingPreview = computed(() => {
+  const s = (data.aithinking || '').trimEnd()
+  if (!s) return ''
+  const idx = s.lastIndexOf('\n')
+  const line = (idx >= 0 ? s.slice(idx + 1) : s).trim()
+  return line.length > 80 ? line.slice(0, 80) + '…' : line
+})
+watch(() => data.aithinking, () => {
+  // 用 aiStreaming 判断会话中；loading 在首个增量时就已置false，用它会让滚动失效
+  if (!modalShow4.value || !aiThinkingExpanded.value || !data.aiStreaming) return
+  nextTick(() => {
+    const el = aiThinkingScrollRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+})
+// —— 以下子模块从 stock.vue 拆分至 components/stock/ 目录（composables）——
+// gotdx 分时明细/成交明细弹窗
+const {
+  tdxMinuteBundle, tdxMinuteBundleList, tdxTransactionList, tdxTransactionLoading,
+  tdxTransactionChartRef, tdxRealTimeInfo, tdxAutoRefresh, tdxAmountFilter,
+  tdxSelectedDateRange, tdxDateDisabled, tdxIsMultiDay, tdxActiveQuickDays,
+  tdxAmountFilterOptions, filteredTdxTransactionList, tdxAmountStats, formatWan, amountTagType,
+  tdxNetInflowChartRef, tdxTransactionPagination, tdxTransactionColumns,
+  selectRecentDays, showTransactionDetail, onTdxDateRangeChange,
+  handleTdxTransactionModalClose, refreshTdxTransaction, toggleAutoRefresh,
+} = useTdxTransaction({ data, modalShow7, message })
+
+// 分时图（echarts）
+const {
+  clearFeishi, showFenshi, handleFeishi,
+} = useFeishiChart({ data, kLineChartRef2, modalShow2, message })
+
+// 日K线图（echarts）
+const { handleKLine } = useDailyKlineChart({ data, kLineChartRef })
+
+// 股东户数/筹码集中度（月度缓存）
+const {
+  holderInfoMap, loadHolderData, holderNumText, holderDateText, holderRatioType, isAShareCardCode,
+} = useHolderData(stocks)
+
 const aiAnalysisTimeout = ref(null)
+
+// 全市场股票列表模块级缓存（list + 搜索 options）：跨路由切换复用，仅首次进入拉取
+let stockListCache = null
 
 
 const currentGroupId = ref(0)
 
+watch(stocks, (codes) => {
+  stockCodeSet.value = new Set(codes)
+}, { deep: true })
 
 const theme = computed(() => {
   return data.darkTheme ? 'dark' : 'light'
@@ -227,6 +252,11 @@ const tabNavBgColor = computed(() => {
 
 const icon = ref('https://raw.githubusercontent.com/ArvinLovegood/go-stock/master/build/appicon.png');
 
+const {
+  saveAsImage, copyToClipboard, scrollToAiResultBottom,
+  saveAsMarkdown, saveAsWord, share,
+} = useAiResultExport({ data, mdPreviewRef, mdEditorRef, tipsRef, aiResultScrollRef, message, notify, icon })
+
 const sortedResults = computed(() => {
   const sortedKeys = keys(results.value).sort();
   const sortedObject = {};
@@ -236,20 +266,52 @@ const sortedResults = computed(() => {
   return sortedObject
 });
 
-const groupResults = computed(() => {
-  if (currentGroupId.value === 0) {
-    return sortedResults.value
+// 按分组 ID 预分桶的行情结果：每个分组页签只渲染自己分组的卡片。
+// 旧实现 groupResults 按 currentGroupId 过滤却被所有已挂载页签的 v-for 复用，
+// 导致切换页签时其他页签的卡片跟着整个重渲染，行情推送也被放大到每个页签。
+const groupedResults = computed(() => {
+  const map = new Map()
+  for (const g of groupList.value) {
+    if (g && g.ID) map.set(g.ID, {})
   }
-  // 用 Set 替换 Array.includes，避免在自选股数量多时退化为 O(n^2) 查找
-  const codeSet = new Set(stocks.value)
-  const group = {}
   for (const key in sortedResults.value) {
     const item = sortedResults.value[key]
-    if (item && codeSet.has(item['股票代码'])) {
-      group[key] = item
+    const gids = codeToGroupIds.value.get(item['股票代码'])
+    if (!gids) continue
+    for (const gid of gids) {
+      const bucket = map.get(gid)
+      if (bucket) bucket[key] = item
     }
   }
-  return group
+  return map
+})
+
+// 概念筛选下拉选项：首项为「全部概念」，其余来自 conceptList
+const conceptFilterOptions = computed(() => {
+  const opts = [{ label: '全部概念', value: 0 }]
+  for (const c of conceptList.value) {
+    if (c && c.ID) opts.push({ label: c.name, value: c.ID })
+  }
+  return opts
+})
+
+// 当前分组内还没有行情数据的股票（用于页签切换时的占位骨架卡片）
+const pendingGroupStocks = computed(() => {
+  if (currentGroupId.value === 0) return []
+  const quoted = new Set()
+  for (const value of Object.values(results.value)) {
+    if (value?.['股票代码']) quoted.add(value['股票代码'])
+  }
+  const nameByCode = new Map()
+  for (const item of followList.value || []) {
+    const code = normalizeFollowStockCode(item.StockCode)
+    if (code && !nameByCode.has(code)) nameByCode.set(code, item.Name)
+  }
+  const items = []
+  for (const code of stocks.value) {
+    if (!quoted.has(code)) items.push({ StockCode: code, Name: nameByCode.get(code) || code })
+  }
+  return items
 })
 
 // ——「全部」标签页：表格分页 + 搜索 ——
@@ -406,7 +468,7 @@ const allTableColumns = [
       const children = [h('div', { style: 'display:flex; align-items:center;' }, line1)]
       if (item.HOLD_FOCUS) {
         children.push(h('div', { style: 'font-size:12px; color:var(--n-text-color-disabled, #888);' },
-          `${item.HOLD_FOCUS} (${holderDateText(item).slice(5)}报告)`))
+          `${item.HOLD_FOCUS} (${holderDateText(item)}报告期)`))
       }
       return h('div', { style: 'line-height:1.4;' }, children)
     }
@@ -474,113 +536,27 @@ const allTableColumns = [
 ]
 
 const showPopover = ref(false)
-// 拖拽相关变量
-const dragSourceIndex = ref(null)
-const dragTargetIndex = ref(null)
+// —— 以下子模块从 stock.vue 拆分至 components/stock/ 目录（composables）——
+const { initDraggableTabs, cleanupDraggableTabs } = useDraggableTabs({ groupList, message })
 
-// 拖拽处理函数
-function handleTabDragStart(event, name) {
-  // "全部"标签（name=0）不应该触发拖拽
-  if (name === 0) {
-    event.preventDefault();
-    return;
-  }
-  dragSourceIndex.value = name;
-  event.dataTransfer.effectAllowed = 'move';
-  event.target.classList.add('tab-dragging');
-}
+const {
+  addTabModel, addTabPane, addConceptModel, addConceptPane, renameTabPane, renameModel,
+  followGroupOptions, setGroupOptions, setConceptOptions,
+  fetchGroupList, refreshCodeToGroups, refreshCodeToConcepts,
+  handleFollowSelect, saveTabPane, saveConceptPane,
+  openRenameGroup, saveRenameGroup, handleSetGroupSelect, renderSetGroupLabel,
+  handleSetConceptSelect, renderSetConceptLabel,
+  addTab, updateTab, delTab, delStockGroup,
+} = useGroupManager({
+  groupList, conceptList, codeToGroupNames, codeToGroupIds, codeToConceptNames, codeToConceptIds,
+  currentGroupId, stocks, followList, tableGroupFilter, showPopover, pendingAddStockConcept,
+  data, message, dialog, route,
+  monitor, loadFollowStocks,
+})
 
-
-function handleTabDragOver(event) {
-  event.preventDefault()
-  event.dataTransfer.dropEffect = 'move'
-}
-
-function handleTabDragEnter(event, name) {
-  event.preventDefault();
-  // "全部"标签（name=0）不应该作为拖拽目标
-  if (name > 0) {
-    dragTargetIndex.value = name;
-    if (event.target.classList) {
-      // 查找最近的标签元素并添加高亮样式
-      let tabElement = event.target.closest('.n-tabs-tab');
-      if (tabElement) {
-        tabElement.classList.add('tab-drag-over');
-      }
-    }
-  }
-}
-
-function handleTabDragLeave(event) {
-  // 查找最近的标签元素并移除高亮样式
-  let tabElement = event.target.closest('.n-tabs-tab')
-  if (tabElement && tabElement.classList) {
-    tabElement.classList.remove('tab-drag-over')
-  }
-  // 不要重置 dragTargetIndex，因为可能会在元素间快速移动
-}
-
-function handleTabDrop(event) {
-  event.preventDefault();
-
-  // 移除所有高亮样式
-  const tabs = document.querySelectorAll('.n-tabs-tab');
-  if(!tabs || tabs.length === 0){
-    return
-  }
-  tabs.forEach(tab => {
-    tab.classList.remove('tab-drag-over');
-  });
-
-  if (dragSourceIndex.value !== null && dragTargetIndex.value !== null &&
-      dragSourceIndex.value !== dragTargetIndex.value) {
-
-    // 确保索引有效（排除"全部"选项卡）
-    if (dragSourceIndex.value > 0 && dragTargetIndex.value > 0) {
-      // 查找源分组和目标分组
-      const sourceGroup = groupList.value.find(g => g.ID === dragSourceIndex.value);
-      const targetGroup = groupList.value.find(g => g.ID === dragTargetIndex.value);
-
-      if (sourceGroup && targetGroup) {
-        // 计算新的位置序号（使用目标分组的sort值）
-        const newSortPosition = targetGroup.sort;
-
-        // 调用后端API更新组排序
-        UpdateGroupSort(sourceGroup.ID, newSortPosition).then(result => {
-          if (result) {
-            message.success('分组排序更新成功');
-            // 重新获取分组列表以更新界面
-            GetGroupList().then(result => {
-              groupList.value = result;
-            });
-          } else {
-            message.error('分组排序更新失败');
-          }
-        }).catch(error => {
-          message.error('分组排序更新失败: ' + error.message);
-        });
-      }
-    }
-  }
-
-  // 重置状态
-  dragSourceIndex.value = null;
-  dragTargetIndex.value = null;
-}
-
-function handleTabDragEnd(event) {
-  // 移除所有高亮样式
-  const tabs = document.querySelectorAll('.n-tabs-tab')
-  if(!tabs || tabs.length === 0){
-    return
-  }
-  tabs.forEach(tab => {
-    tab.classList.remove('tab-drag-over', 'tab-dragging')
-  })
-
-  dragSourceIndex.value = null
-  dragTargetIndex.value = null
-}
+const { aiReCheckStock, aiCheckStock } = useAiAnalysis({
+  data, aiAnalysisTimeout, enableTools, thinkingMode, modalShow4, message,
+})
 
 onBeforeMount(() => {
   GetGroupList().then(result => {
@@ -598,21 +574,30 @@ onBeforeMount(() => {
   }).catch(err => { console.error("GetGroupList error:", err) })
   // 加载全量分组归属，用于「全部」标签页表格的分组列
   refreshCodeToGroups()
-  GetStockList("").then(result => {
-    stockList.value = result
-    options.value = result.map(item => {
-      return {
-        label: item.name + " - " + item.ts_code,
-        value: item.ts_code
-      }
-    })
-  }).catch(err => { console.error("GetStockList error:", err) })
+  // 加载概念列表 + 全量概念归属，用于「全部」标签页表格的概念列与下拉勾选
+  GetConceptList().then(result => {
+    conceptList.value = result
+  }).catch(err => { console.error("GetConceptList error:", err) })
+  refreshCodeToConcepts()
+  // 全市场股票列表走模块级缓存：代码全集基本不变，路由每次进入不重复拉取
+  if (stockListCache) {
+    stockList.value = stockListCache.list
+    options.value = stockListCache.options
+  } else {
+    GetStockList("").then(result => {
+      stockList.value = result
+      options.value = result.map(item => {
+        return {
+          label: item.name + " - " + item.ts_code,
+          value: item.ts_code
+        }
+      })
+      stockListCache = {list: result, options: options.value}
+    }).catch(err => { console.error("GetStockList error:", err) })
+  }
   GetConfig().then(result => {
     if (result.openAiEnable) {
       data.openAiEnable = true
-    }
-    if (result.enableDanmu) {
-      data.enableDanmu = true
     }
     if (result.darkTheme) {
       data.darkTheme = true
@@ -654,8 +639,8 @@ onBeforeMount(() => {
     addBTN.value = data === 1;
   })
 
-  onEvent("stock_price", (data) => {
-    updateData(data)
+  EventsOn("stock_price", (data) => {
+    queueStockUpdate(data)
   })
 
   onEvent("refreshFollowList", (data) => {
@@ -663,8 +648,12 @@ onBeforeMount(() => {
     WindowReload()
   })
 
-  onEvent("newChatStream", async (msg) => {
+  EventsOn("newChatStream", async (msg) => {
+    // 仅处理本页面发起的AI分析（流式会话中）；页面浏览历史结果等状态下收到的事件一律忽略
+    if (!data.aiStreaming) return
     if (msg === "DONE") {
+      // 流式会话结束
+      data.aiStreaming = false
       // 清除超时定时器
       if (aiAnalysisTimeout.value) {
         clearTimeout(aiAnalysisTimeout.value)
@@ -699,7 +688,8 @@ onBeforeMount(() => {
         data.airesult = data.airesult + msg.content
       }
       if (msg.reasoning_content) {
-        data.airesult = data.airesult + msg.reasoning_content
+        // 思考过程与正式输出分离：只进思考区，不进结果与导出/入库内容
+        data.aithinking = data.aithinking + msg.reasoning_content
       }
       if (msg.extraContent) {
         data.airesult = data.airesult + msg.extraContent
@@ -818,71 +808,6 @@ const unwatch = watch(groupList, () => {
   });
 });
 
-// ===== 041 上游同步：股东户数/筹码集中度（公开市场数据，本地按自然月缓存）=====
-function holderCacheMonth() {
-  const d = new Date()
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-function readHolderCache(code) {
-  try {
-    const raw = localStorage.getItem(HOLDER_CACHE_PREFIX + holderCacheMonth() + '_' + code)
-    return raw ? JSON.parse(raw) : null
-  } catch (e) { return null }
-}
-function writeHolderCache(code, item) {
-  try { localStorage.setItem(HOLDER_CACHE_PREFIX + holderCacheMonth() + '_' + code, JSON.stringify(item)) }
-  catch (e) { /* 缓存失败不影响展示 */ }
-}
-function pruneHolderCache() {
-  const prefix = HOLDER_CACHE_PREFIX + holderCacheMonth() + '_'
-  const stale = []
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (key && key.startsWith(HOLDER_CACHE_PREFIX) && !key.startsWith(prefix)) stale.push(key)
-  }
-  stale.forEach(key => localStorage.removeItem(key))
-}
-function isAShareCardCode(code) {
-  const c = String(code || '').toLowerCase()
-  return c.startsWith('sh') || c.startsWith('sz') || c.startsWith('bj')
-}
-function loadHolderData() {
-  pruneHolderCache()
-  const pending = stocks.value.filter(code => isAShareCardCode(code) && !holderInfoMap.value[code])
-  if (!pending.length) return
-  const uncached = pending.filter(c => !readHolderCache(c))
-  for (const code of pending) {
-    const cached = readHolderCache(code)
-    if (cached) holderInfoMap.value[code] = cached
-  }
-  if (uncached.length) fetchHolderDataBatch(uncached)
-}
-function fetchHolderDataBatch(codes) {
-  const concurrency = 8
-  let index = 0
-  const worker = () => {
-    if (index >= codes.length) return Promise.resolve()
-    const code = codes[index++]
-    return GetStockHolderNumData(code).then(res => {
-      if (res) { holderInfoMap.value[code] = res; writeHolderCache(code, res) }
-    }).catch(() => {}).then(worker)
-  }
-  for (let i = 0; i < Math.min(concurrency, codes.length); i++) worker()
-}
-function holderNumText(item) {
-  if (!item?.HOLDERTOTALNUM) return '-'
-  return Number(item.HOLDERTOTALNUM).toLocaleString() + ' 户'
-}
-function holderDateText(item) {
-  return String(item?.ENDDATE || '').split(' ')[0]
-}
-// 股东人数环比：减少=筹码趋于集中（红 error），增加=趋于分散（绿 success）
-function holderRatioType(item) {
-  const r = Number(item?.TOTAL_NUM_RATIO)
-  if (!isFinite(r) || r === 0) return 'info'
-  return r < 0 ? 'error' : 'success'
-}
-
 // 在组件卸载时清理监听器
 onBeforeUnmount(() => {
   unwatch();
@@ -892,108 +817,19 @@ onMounted(() => {
     initDraggableTabs();
   });
 
-  message.loading("Loading...")
-  GetFollowList(currentGroupId.value).then(result => {
-
-    followList.value = result
-    for (const followedStock of result) {
-      if (followedStock.StockCode.startsWith("us")) {
-        followedStock.StockCode = "gb_" + followedStock.StockCode.replace("us", "").toLowerCase()
-      }
-      if (!stocks.value.includes(followedStock.StockCode)) {
-        stocks.value.push(followedStock.StockCode)
-      }
-      Greet(followedStock.StockCode).then(result => {
-        updateData(result)
-      })
-    }
-    //monitor()
-    message.destroyAll()
-    loadHolderData() // 041：股东数据（低频，逐批拉取）
-  })
+  loadFollowStocks(currentGroupId.value, true)
 
   GetVersionInfo().then((res) => {
     icon.value = res.icon
     refreshEffectiveVip()
   })
-  // 创建 WebSocket 连接
-  ws.value = new WebSocket('ws://8.134.249.145:16688/ws'); // 替换为你的 WebSocket 服务器地址
-  //ws.value = new WebSocket('ws://localhost:16688/ws'); // 替换为你的 WebSocket 服务器地址
-
-  ws.value.onopen = () => {
-    //console.log('WebSocket 连接已打开');
-  };
-
-  ws.value.onmessage = (event) => {
-    if (data.enableDanmu) {
-      danmus.value.push(event.data);
-    }
-  };
-
-  ws.value.onerror = (error) => {
-    console.error('WebSocket 错误:', error);
-  };
-
-  ws.value.onclose = () => {
-    //console.log('WebSocket 连接已关闭');
-  };
 })
-// 清理拖拽事件监听器
-// 清理拖拽事件监听器
-function cleanupDraggableTabs() {
-  const tabs = document.querySelectorAll('.n-tabs-tab');
-  if(!tabs || tabs.length === 0){
-    return
-  }
-  tabs.forEach((tab) => {
-    // 移除所有可能的拖拽事件监听器
-    tab.removeEventListener('dragstart', handleTabDragStart);
-    tab.removeEventListener('dragover', handleTabDragOver);
-    tab.removeEventListener('dragenter', handleTabDragEnter);
-    tab.removeEventListener('dragleave', handleTabDragLeave);
-    tab.removeEventListener('drop', handleTabDrop);
-    tab.removeEventListener('dragend', handleTabDragEnd);
-    // 移除draggable属性
-    tab.removeAttribute('draggable');
-  });
-}
-
-// 初始化可拖拽选项卡
-function initDraggableTabs() {
-  // 移除之前可能添加的事件监听器
-  cleanupDraggableTabs();
-
-  // 添加拖拽事件监听器到选项卡元素
-  setTimeout(() => {
-    const tabs = document.querySelectorAll('.n-tabs-tab');
-    if(!tabs || tabs.length === 0){
-      return
-    }
-    tabs.forEach((tab, index) => {
-      const dataIndex = tab.getAttribute('data-name');
-      const name = parseInt(dataIndex);
-
-      // 只为分组标签（name > 0）添加拖拽功能
-      if (name > 0) {
-        tab.setAttribute('draggable', 'true');
-        tab.addEventListener('dragstart', (e) => handleTabDragStart(e, name));
-        tab.addEventListener('dragover', handleTabDragOver);
-        tab.addEventListener('dragenter', (e) => handleTabDragEnter(e, name));
-        tab.addEventListener('dragleave', handleTabDragLeave);
-        tab.addEventListener('drop', handleTabDrop);
-        tab.addEventListener('dragend', handleTabDragEnd);
-      }
-    });
-  }, 100);
-}
-
 onBeforeUnmount(() => {
   // //console.log(`the component is now unmounted.`)
   //clearInterval(ticker.value)
-  ws.value.close()
   message.destroyAll()
   notify.destroyAll()
-  clearInterval(feishiInterval.value)
+  // 分时图轮询由 usePolling 在组件卸载时自动清理
   // 清理 AI 分析超时定时器
   if (aiAnalysisTimeout.value) {
     clearTimeout(aiAnalysisTimeout.value)
@@ -1019,6 +855,8 @@ onBeforeUnmount(() => {
   eventCleanups.length = 0
 
   cleanupDraggableTabs()
+  if (stockUpdateFrame) cancelAnimationFrame(stockUpdateFrame)
+  stockUpdateQueue.clear()
 
 })
 
@@ -1042,68 +880,6 @@ function isTradingTime() {
   return false;
 }
 
-// 添加一个获取分组列表的函数，用于处理初始化逻辑
-function fetchGroupList() {
-  InitializeGroupSort().then(initResult => {
-    if (initResult) {
-      GetGroupList().then(result => {
-        groupList.value = result
-        if (route.query.groupId) {
-          message.success("切换分组:" + route.query.groupName)
-          currentGroupId.value = Number(route.query.groupId)
-        }
-      })
-    } else {
-      message.error("初始化分组序号失败")
-    }
-  })
-}
-
-// 刷新「股票代码 -> 所属分组名/ID 数组」映射，供「全部」标签页表格分组列与分组筛选使用。
-// 一次拉取全量 group_stock_info（含 GroupInfo），前端按 stockCode 聚合。
-function refreshCodeToGroups() {
-  GetAllGroupStocks().then(list => {
-    const nameMap = new Map()
-    const idMap = new Map()
-    if (Array.isArray(list)) {
-      for (const gs of list) {
-        const code = gs.stockCode
-        if (!code) continue
-        const gname = gs.groupInfo && gs.groupInfo.name ? gs.groupInfo.name : ''
-        const gid = gs.groupInfo && gs.groupInfo.ID ? gs.groupInfo.ID : 0
-        if (gname && gid) {
-          if (!nameMap.has(code)) nameMap.set(code, [])
-          nameMap.get(code).push({ id: gid, name: gname })
-        }
-        if (gid) {
-          if (!idMap.has(code)) idMap.set(code, [])
-          idMap.get(code).push(gid)
-        }
-      }
-    }
-    codeToGroupNames.value = nameMap
-    codeToGroupIds.value = idMap
-  }).catch(err => { console.error("GetAllGroupStocks error:", err) })
-}
-
-// 关注时的分组选择下拉选项（参考形态选股 allStockList.vue）
-const followGroupOptions = computed(() => {
-  const opts = [{label: '默认（不分组）', key: 0}]
-  groupList.value.forEach(g => opts.push({label: g.name, key: g.ID}))
-  opts.push({type: 'divider', key: 'divider'})
-  opts.push({label: '新建分组', key: 'new'})
-  return opts
-})
-
-// 「设置分组」下拉选项：分组列表 + 分隔符 + 新建分组（与关注下拉一致，复用 new 流程）
-const setGroupOptions = computed(() => {
-  const opts = []
-  groupList.value.forEach(g => opts.push({label: g.name, key: g.ID}))
-  opts.push({type: 'divider', key: 'divider'})
-  opts.push({label: '新建分组', key: 'new'})
-  return opts
-})
-
 // 新建分组后待关注的股票（null 表示非关注流程打开的分组弹窗）
 const pendingFollow = ref(null)
 // 「设置分组」时新建分组后待加入的股票（null 表示非设置分组流程打开的分组弹窗）
@@ -1112,21 +888,6 @@ const pendingAddStockGroup = ref(null)
 function groupNameById(id) {
   const g = groupList.value.find(item => item.ID === id)
   return g ? g.name : ''
-}
-
-function handleFollowSelect(key) {
-  if (key === 'new') {
-    if (!data?.code) {
-      message.error("请输入有效股票代码")
-      showPopover.value = true
-      return
-    }
-    pendingFollow.value = {code: data.code, name: data.name}
-    addTabModel.value = {name: '', sort: 1}
-    addTabPane.value = true
-    return
-  }
-  doFollowStock(Number(key))
 }
 
 // 关注并加入分组（groupId=0 表示不分组），参考形态选股 doFollow
@@ -1183,13 +944,6 @@ function removeMonitor(code, name, key) {
   })
 }
 
-
-function SendDanmu() {
-  //danmus.value.push(data.name)
-  //console.log("SendDanmu",data.name)
-  //console.log("SendDanmu-readyState", ws.value.readyState)
-  ws.value.send(data.name)
-}
 
 // 在线搜索防抖（用于场内 ETF 等本地缓存未覆盖的标的）
 let stockSearchTimer = null
@@ -1265,9 +1019,26 @@ function blinkBorder(findId) {
   }
 }
 
-async function updateData(result) {
-  ////console.log("stock_price",result['日期'],result['时间'],result['股票代码'],result['股票名称'],result['当前价格'],result['盘前盘后'])
+function normalizeFollowStockCode(code) {
+  const value = String(code || '').toLowerCase()
+  return value.startsWith('us') ? `gb_${value.slice(2)}` : value
+}
 
+function setFollowStocks(items) {
+  const codes = []
+  const seen = new Set()
+  for (const item of items || []) {
+    const code = normalizeFollowStockCode(item.StockCode)
+    if (!code || seen.has(code)) continue
+    seen.add(code)
+    codes.push(code)
+  }
+  stocks.value = codes
+}
+
+function prepareStockResult(result, previous = null) {
+  ////console.log("stock_price",result['日期'],result['时间'],result['股票代码'],result['股票名称'],result['当前价格'],result['盘前盘后'])
+  if (!result || !result['股票代码']) return null
   if (result["当前价格"] <= 0) {
     result["当前价格"] = result["卖一报价"]
   }
@@ -1304,37 +1075,175 @@ async function updateData(result) {
     checkPriceLineAlerts(result)
   }
 
-  // 行情系高频推送，避免整体重建 results 触发全卡片重渲染：
-  // 只移除同一股票（sort 变化导致 key 变化时）的旧条目，再写入新条目。
   const _stockCode = result["股票代码"]
   result.key = GetSortKey(result.sort, _stockCode)
-  let _prev = null
-  for (const oldKey in results.value) {
-    const old = results.value[oldKey]
-    if (old && old["股票代码"] === _stockCode) {
-      _prev = old
-      if (oldKey !== result.key) delete results.value[oldKey]
-      break
-    }
-  }
-  // 缓存上一次推送的数值，供 n-number-animation 平滑过渡（替代 from=0 的高频重启动画）
-  result.lastChangePercent = _prev ? _prev.changePercent : 0
-  result.lastProfitAmountToday = _prev ? _prev.profitAmountToday : 0
-  results.value[result.key] = result
-  if (!stocks.value.includes(_stockCode)) {
-    delete results.value[result.key]
+  result.lastChangePercent = previous ? previous.changePercent : 0
+  result.lastProfitAmountToday = previous ? previous.profitAmountToday : 0
+  return result
+}
+
+function updateData(result) {
+  const code = result?.['股票代码']
+  if (!code) return
+  const previousKey = resultKeyByCode.get(code)
+  const previous = previousKey ? results.value[previousKey] : null
+  const prepared = prepareStockResult(result, previous)
+  if (!prepared) return
+  if (previousKey && previousKey !== prepared.key) delete results.value[previousKey]
+  resultKeyByCode.set(code, prepared.key)
+  results.value[prepared.key] = prepared
+  if (!stockCodeSet.value.has(code)) {
+    delete results.value[prepared.key]
+    resultKeyByCode.delete(code)
   }
 }
 
+function updateDataBatch(items) {
+  const currentCodes = new Set(stockCodeSet.value)
+  const previousByCode = new Map()
+  const nextResults = {}
+
+  for (const [key, value] of Object.entries(results.value)) {
+    const code = value?.['股票代码']
+    if (code) previousByCode.set(code, value)
+    if (code && !currentCodes.has(code)) nextResults[key] = value
+  }
+
+  for (const item of items || []) {
+    const prepared = prepareStockResult(item, previousByCode.get(item?.['股票代码']))
+    if (!prepared || !currentCodes.has(prepared['股票代码'])) continue
+    nextResults[prepared.key] = prepared
+  }
+
+  results.value = nextResults
+  resultKeyByCode.clear()
+  for (const value of Object.values(nextResults)) {
+    resultKeyByCode.set(value['股票代码'], value.key)
+  }
+}
+
+const stockUpdateQueue = new Map()
+let stockUpdateFrame = 0
+
+// 卡片「更多」菜单：低频操作收纳，保持主操作行简洁
+function getMoreOptions(result) {
+  const isA = result['买一报价'] > 0
+  const opts = []
+  if (isA) opts.push({ label: '资金', key: 'money' })
+  opts.push({ label: '成交明细', key: 'transaction' })
+  if (isA) {
+    opts.push({ label: '公告', key: 'notice' })
+    opts.push({ label: '研报', key: 'report' })
+  }
+  opts.push({ type: 'divider', key: 'd1' })
+  if (data.openAiEnable) opts.push({ label: 'AI分析', key: 'ai' })
+  opts.push({ label: '取消关注', key: 'unfollow', props: { style: { color: '#E88080' } } })
+  opts.push({ label: '移出分组', key: 'removeGroup', props: { style: { color: '#E88080' } } })
+  return opts
+}
+
+function handleMoreSelect(key, result, groupId) {
+  const code = result['股票代码']
+  const name = result['股票名称']
+  switch (key) {
+    case 'money':
+      showMoney(code, name)
+      break
+    case 'transaction':
+      showTransactionDetail(code, name)
+      break
+    case 'notice':
+      searchNotice(code)
+      break
+    case 'report':
+      searchStockReport(code)
+      break
+    case 'ai':
+      aiCheckStock(name, code)
+      break
+    case 'unfollow':
+      removeMonitor(code, name, result.key)
+      break
+    case 'removeGroup':
+      delStockGroup(code, name, groupId)
+      break
+  }
+}
+
+
+function queueStockUpdate(item) {
+  const code = item?.['股票代码']
+  if (!code || !stockCodeSet.value.has(code)) return
+  stockUpdateQueue.set(code, item)
+  if (stockUpdateFrame) return
+  stockUpdateFrame = requestAnimationFrame(() => {
+    stockUpdateFrame = 0
+    const updates = [...stockUpdateQueue.values()]
+    stockUpdateQueue.clear()
+    for (const update of updates) updateData(update)
+  })
+}
+
+let followLoadSeq = 0
+// 页签切换防抖缓存：记录最近加载的分组与时间（5 秒 TTL），见 loadFollowStocks
+const lastLoadedGroupId = ref(null)
+let lastLoadedAt = 0
+// 「全部」页签全量行情快照（模块级，跨路由切换复用）：进入页面时先渲染快照再等实时数据
+let allStockInfosCache = null
+let allStockInfosCacheAt = 0
+async function loadFollowStocks(groupId, showLoading = false) {
+  // 同一分组短时间重复切换（如页签来回点）直接复用上次结果：
+  // 分组成员不变时重拉 GetFollowList/GetFollowStockInfos 纯属浪费，行情差额由 stock_price 事件持续补齐
+  if (groupId === lastLoadedGroupId.value && followList.value.length && Date.now() - lastLoadedAt < 5000) {
+    if (showLoading) message.destroyAll()
+    return
+  }
+  const seq = ++followLoadSeq
+  if (showLoading) message.loading('Loading...')
+  try {
+    // 先渲染分组股票列表（本地查询，页签秒切），行情批量拉取较慢，随后异步填充
+    const list = await GetFollowList(groupId)
+    if (seq !== followLoadSeq || groupId !== currentGroupId.value) return
+    followList.value = Array.isArray(list) ? list : []
+    setFollowStocks(followList.value)
+    // 「全部」页签：先用上次批量行情快照立即填充表格（秒开），随后的实时批量拉取会覆盖为最新数据
+    // （仅在快照足够新鲜时使用，避免展示过期价格）
+    if (groupId === 0 && allStockInfosCache && Date.now() - allStockInfosCacheAt < 60000) {
+      updateDataBatch(allStockInfosCache)
+    }
+    // 分组成员已就绪即可记录缓存命中；行情随后异步填充
+    lastLoadedGroupId.value = groupId
+    lastLoadedAt = Date.now()
+    loadHolderData()
+    if (showLoading) message.destroyAll()
+    if (!stocks.value.length) showPopover.value = true
+    const infos = await GetFollowStockInfos(groupId)
+    if (seq !== followLoadSeq || groupId !== currentGroupId.value) return
+    updateDataBatch(Array.isArray(infos) ? infos : [])
+    // 「全部」页签的全量行情批量的模块级快照：下次进入页面时秒开表格
+    if (groupId === 0) {
+      allStockInfosCache = Array.isArray(infos) ? infos : []
+      allStockInfosCacheAt = Date.now()
+    }
+  } catch (error) {
+    console.error('加载自选行情失败:', error)
+    message.error('加载自选行情失败: ' + (error?.message || String(error)))
+  } finally {
+    if (seq === followLoadSeq && showLoading) message.destroyAll()
+  }
+}
 
 async function monitor() {
   if (stocks.value && stocks.value.length === 0) {
     showPopover.value = true
   }
-  for (let code of stocks.value) {
-    Greet(code).then(result => {
-      updateData(result)
-    })
+  const groupId = currentGroupId.value
+  try {
+    const infos = await GetFollowStockInfos(groupId)
+    if (groupId !== currentGroupId.value) return
+    updateDataBatch(Array.isArray(infos) ? infos : [])
+  } catch (error) {
+    console.error('刷新自选行情失败:', error)
   }
 }
 
@@ -1479,650 +1388,10 @@ function setStock(code, name) {
   modalShow.value = true
 }
 
-function clearFeishi() {
-  //console.log("clearFeishi")
-  clearInterval(feishiInterval.value)
-}
-
-function showFsChart(code, name) {
-  data.name = name
-  data.code = code
-  const chart = echarts.init(kLineChartRef2.value);
-  GetStockMinutePriceLineData(code, name).then(result => {
-    // console.log("GetStockMinutePriceLineData", result)
-    const priceData = result.priceData
-    if (!priceData || priceData.length === 0) {
-      message.warning('暂无分时数据')
-      return
-    }
-    let category = []
-    let price = []
-    let openprice = 0
-    let closeprice = 0
-    let volume = []
-    let volumeRate = []
-    let min = 0
-    let max = 0
-    openprice = priceData[0].price
-    closeprice = priceData[priceData.length - 1].price
-    for (let i = 0; i < priceData.length; i++) {
-      category.push(priceData[i].time)
-      price.push(priceData[i].price)
-      if (min === 0 || min > priceData[i].price) {
-        min = priceData[i].price
-      }
-      if (max < priceData[i].price) {
-        max = priceData[i].price
-      }
-      if (i > 0) {
-        let b = priceData[i].volume - priceData[i - 1].volume
-        volumeRate.push(((b - volume[i - 1]) / volume[i - 1] * 100).toFixed(2))
-        volume.push(b)
-      } else {
-        volume.push(priceData[i].volume)
-        volumeRate.push(0)
-      }
-    }
-
-    let option = {
-      title: {
-        subtext: "[" + result.date + "] 开盘:" + openprice + " 最新:" + closeprice + " 最高:" + max + " 最低:" + min,
-        left: 'center',
-        top: '10',
-        textStyle: {
-          color: data.darkTheme ? '#ccc' : '#456'
-        }
-      },
-      legend: {
-        data: ['股价', '成交量'],
-        //orient: 'vertical',
-        textStyle: {
-          color: data.darkTheme ? '#ccc' : '#456'
-        },
-        right: 50,
-      },
-      darkMode: data.darkTheme,
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: {
-          type: 'cross',
-          animation: false,
-          label: {
-            backgroundColor: '#505765'
-          }
-        }
-      },
-      axisPointer: {
-        link: [
-          {
-            xAxisIndex: 'all'
-          }
-        ],
-        label: {
-          backgroundColor: '#888'
-        }
-      },
-      xAxis: [
-        {
-          type: 'category',
-          data: category,
-          axisLabel: {
-            show: false
-          }
-        },
-        {
-          gridIndex: 1,
-          type: 'category',
-          data: category,
-        },
-      ],
-      grid: [
-        {
-          left: '8%',
-          right: '8%',
-          height: '50%',
-        },
-        {
-          left: '8%',
-          right: '8%',
-          top: '70%',
-          height: '15%'
-        },
-      ],
-      yAxis: [
-        {
-          axisLine: {
-            show: true
-          },
-          splitLine: {
-            show: false
-          },
-          name: "股价",
-          min: (min - min * 0.01).toFixed(2),
-          max: (max + max * 0.01).toFixed(2),
-          minInterval: 0.01,
-          type: 'value'
-        },
-        {
-          gridIndex: 1,
-          axisLine: {
-            show: true
-          },
-          splitLine: {
-            show: false
-          },
-          name: "成交量",
-          type: 'value',
-        },
-      ],
-      visualMap: {
-        type: 'piecewise',
-        seriesIndex: 0,
-        top: 0,
-        left: 10,
-        orient: 'horizontal',
-        textStyle: {
-          color: data.darkTheme ? '#fff' : '#456'
-        },
-        pieces: [
-          {
-            text: '低于开盘价',
-            gt: 0,
-            lte: openprice,
-            color: '#31F113',
-            textStyle: {
-              color: data.darkTheme ? '#fff' : '#456'
-            },
-          },
-          {
-            text: '大于开盘价小于收盘价',
-            gt: openprice,
-            lte: closeprice,
-            color: '#1651EF',
-            textStyle: {
-              color: data.darkTheme ? '#fff' : '#456'
-            },
-          },
-          {
-            text: '大于收盘价',
-            gt: closeprice,
-            color: '#AC3B2A',
-            textStyle: {
-              color: data.darkTheme ? '#fff' : '#456'
-            },
-          }
-        ],
-      },
-      series: [
-        {
-          name: "股价",
-          data: price,
-          type: 'line',
-          smooth: false,
-          showSymbol: false,
-          lineStyle: {
-            width: 3
-          },
-          markPoint: {
-            symbol: 'arrow',
-            symbolRotate: 90,
-            symbolSize: [10, 20],
-            symbolOffset: [10, 0],
-            itemStyle: {
-              color: '#FC290D'
-            },
-            label: {
-              position: 'right',
-            },
-            data: [
-              {type: 'max', name: 'Max'},
-              {type: 'min', name: 'Min'}
-            ]
-          },
-          markLine: {
-            symbol: 'none',
-            data: [
-              {type: 'average', name: 'Average'},
-              {
-                lineStyle: {
-                  color: '#FFCB00',
-                  width: 0.5
-                },
-                yAxis: openprice,
-                name: '开盘价'
-              },
-              {
-                yAxis: closeprice,
-                symbol: 'none',
-                lineStyle: {
-                  color: 'red',
-                  width: 0.5
-                },
-              }
-            ]
-          },
-        },
-        {
-          xAxisIndex: 1,
-          yAxisIndex: 1,
-          name: "成交量",
-          data: volume,
-          type: 'bar',
-        },
-
-      ]
-    };
-    chart.setOption(option);
-  }).catch(err => {
-    message.error('分时数据加载失败：' + (err && err.message ? err.message : err))
-  })
-}
-
-function showFenshi(code, name, changePercent) {
-  data.code = code
-  data.name = name
-  data.changePercent = changePercent
-  data.fenshiURL = 'http://image.sinajs.cn/newchart/min/n/' + data.code + '.gif' + "?t=" + Date.now()
-
-  if (code.startsWith('hk')) {
-    data.fenshiURL = 'http://image.sinajs.cn/newchart/hk_stock/min/' + data.code.replace("hk", "") + '.gif' + "?t=" + Date.now()
-  }
-  if (code.startsWith('gb_')) {
-    data.fenshiURL = 'http://image.sinajs.cn/newchart/usstock/min/' + data.code.replace("gb_", "") + '.gif' + "?t=" + Date.now()
-  }
-
-  modalShow2.value = true
-}
-
-function handleFeishi() {
-  showFsChart(data.code, data.name);
-  feishiInterval.value = setInterval(() => {
-    showFsChart(data.code, data.name);
-  }, 1000 * 10)
-}
-
-function calculateMA(dayCount, values) {
-  var result = [];
-  for (var i = 0, len = values.length; i < len; i++) {
-    if (i < dayCount) {
-      result.push('-');
-      continue;
-    }
-    var sum = 0;
-    for (var j = 0; j < dayCount; j++) {
-      sum += +values[i - j][1];
-    }
-    result.push((sum / dayCount).toFixed(2));
-  }
-  return result;
-}
-
-function handleKLine() {
-  GetStockKLine(data.code, data.name, 365).then(result => {
-    //console.log("GetStockKLine",result)
-    const chart = echarts.init(kLineChartRef.value);
-    const categoryData = [];
-    const values = [];
-    const volumns = [];
-    for (let i = 0; i < result.length; i++) {
-      let resultElement = result[i]
-      //console.log("resultElement:{}",resultElement)
-      categoryData.push(resultElement.day)
-      let flag = resultElement.close > resultElement.open ? 1 : -1
-      values.push([
-        resultElement.open,
-        resultElement.close,
-        resultElement.low,
-        resultElement.high
-      ])
-      volumns.push([i, resultElement.volume / 10000, flag])
-    }
-    ////console.log("categoryData",categoryData)
-    ////console.log("values",values)
-    let option = {
-      darkMode: data.darkTheme,
-      //backgroundColor: '#1c1c1c',
-      // color:['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc'],
-      animation: false,
-      legend: {
-        bottom: 10,
-        left: 'center',
-        data: ['日K', 'MA5', 'MA10', 'MA20', 'MA30'],
-        textStyle: {
-          color: data.darkTheme ? '#ccc' : '#456'
-        },
-      },
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: {
-          type: 'cross',
-          lineStyle: {
-            color: '#376df4',
-            width: 1,
-            opacity: 1
-          }
-        },
-        borderWidth: 2,
-        borderColor: data.darkTheme ? '#456' : '#ccc',
-        backgroundColor: data.darkTheme ? '#456' : '#fff',
-        padding: 10,
-        textStyle: {
-          color: data.darkTheme ? '#ccc' : '#456'
-        },
-        formatter: function (params) {//修改鼠标划过显示为中文
-          //console.log("params",params)
-          let volum = params[5].data;//ma5的值
-          let ma5 = params[1].data;//ma5的值
-          let ma10 = params[2].data;//ma10的值
-          let ma20 = params[3].data;//ma20的值
-          let ma30 = params[4].data;//ma30的值
-          params = params[0];//开盘收盘最低最高数据汇总
-          let currentItemData = params.data;
-
-          return params.name + '<br>' +
-              '开盘:' + currentItemData[1] + '<br>' +
-              '收盘:' + currentItemData[2] + '<br>' +
-              '最低:' + currentItemData[3] + '<br>' +
-              '最高:' + currentItemData[4] + '<br>' +
-              '成交量(万手):' + volum[1] + '<br>' +
-              'MA5日均线:' + ma5 + '<br>' +
-              'MA10日均线:' + ma10 + '<br>' +
-              'MA20日均线:' + ma20 + '<br>' +
-              'MA30日均线:' + ma30
-        }
-        // position: function (pos, params, el, elRect, size) {
-        //   const obj = {
-        //     top: 10
-        //   };
-        //   obj[['left', 'right'][+(pos[0] < size.viewSize[0] / 2)]] = 30;
-        //   return obj;
-        // }
-        // extraCssText: 'width: 170px'
-      },
-      axisPointer: {
-        link: [
-          {
-            xAxisIndex: 'all'
-          }
-        ],
-        label: {
-          backgroundColor: '#888'
-        }
-      },
-      visualMap: {
-        show: false,
-        seriesIndex: 5,
-        dimension: 2,
-        pieces: [
-          {
-            value: -1,
-            color: downColor
-          },
-          {
-            value: 1,
-            color: upColor
-          }
-        ]
-      },
-      grid: [
-        {
-          left: '10%',
-          right: '8%',
-          height: '50%',
-        },
-        {
-          left: '10%',
-          right: '8%',
-          top: '63%',
-          height: '16%'
-        }
-      ],
-      xAxis: [
-        {
-          type: 'category',
-          data: categoryData,
-          boundaryGap: false,
-          axisLine: {onZero: false},
-          splitLine: {show: false},
-          min: 'dataMin',
-          max: 'dataMax',
-          axisPointer: {
-            z: 100
-          }
-        },
-        {
-          type: 'category',
-          gridIndex: 1,
-          data: categoryData,
-          boundaryGap: false,
-          axisLine: {onZero: false},
-          axisTick: {show: false},
-          splitLine: {show: false},
-          axisLabel: {show: false},
-          min: 'dataMin',
-          max: 'dataMax'
-        }
-      ],
-      yAxis: [
-        {
-          scale: true,
-          splitArea: {
-            show: true
-          }
-        },
-        {
-          scale: true,
-          gridIndex: 1,
-          splitNumber: 2,
-          axisLabel: {show: false},
-          axisLine: {show: false},
-          axisTick: {show: false},
-          splitLine: {show: false}
-        }
-      ],
-      dataZoom: [
-        {
-          type: 'inside',
-          xAxisIndex: [0, 1],
-          start: 86,
-          end: 100
-        },
-        {
-          show: true,
-          xAxisIndex: [0, 1],
-          type: 'slider',
-          top: '85%',
-          start: 86,
-          end: 100
-        }
-      ],
-
-      series: [
-        {
-          name: '日K',
-          type: 'candlestick',
-          data: values,
-          itemStyle: {
-            color: upColor,
-            color0: downColor,
-            // borderColor: upBorderColor,
-            // borderColor0: downBorderColor
-          },
-          markPoint: {
-            label: {
-              formatter: function (param) {
-                return param != null ? param.value + '' : '';
-              }
-            },
-            data: [
-              {
-                name: '最高',
-                type: 'max',
-                valueDim: 'highest'
-              },
-              {
-                name: '最低',
-                type: 'min',
-                valueDim: 'lowest'
-              },
-              {
-                name: '平均收盘价',
-                type: 'average',
-                valueDim: 'close'
-              }
-            ],
-            tooltip: {
-              formatter: function (param) {
-                return param.name + '<br>' + (param.data.coord || '');
-              }
-            }
-          },
-          markLine: {
-            symbol: ['none', 'none'],
-            data: [
-              [
-                {
-                  name: 'from lowest to highest',
-                  type: 'min',
-                  valueDim: 'lowest',
-                  symbol: 'circle',
-                  symbolSize: 10,
-                  label: {
-                    show: false
-                  },
-                  emphasis: {
-                    label: {
-                      show: false
-                    }
-                  }
-                },
-                {
-                  type: 'max',
-                  valueDim: 'highest',
-                  symbol: 'circle',
-                  symbolSize: 10,
-                  label: {
-                    show: false
-                  },
-                  emphasis: {
-                    label: {
-                      show: false
-                    }
-                  }
-                }
-              ],
-              {
-                name: 'min line on close',
-                type: 'min',
-                valueDim: 'close'
-              },
-              {
-                name: 'max line on close',
-                type: 'max',
-                valueDim: 'close'
-              }
-            ]
-          }
-        },
-        {
-          name: 'MA5',
-          type: 'line',
-          data: calculateMA(5, values),
-          smooth: true,
-          showSymbol: false,
-          lineStyle: {
-            opacity: 0.6
-          }
-        },
-        {
-          name: 'MA10',
-          type: 'line',
-          data: calculateMA(10, values),
-          smooth: true,
-          showSymbol: false,
-          lineStyle: {
-            opacity: 0.6
-          }
-        },
-        {
-          name: 'MA20',
-          type: 'line',
-          data: calculateMA(20, values),
-          smooth: true,
-          showSymbol: false,
-          lineStyle: {
-            opacity: 0.6
-          }
-        },
-        {
-          name: 'MA30',
-          type: 'line',
-          data: calculateMA(30, values),
-          smooth: true,
-          showSymbol: false,
-          lineStyle: {
-            opacity: 0.6
-          }
-        },
-        {
-          name: '成交量(手)',
-          type: 'bar',
-          xAxisIndex: 1,
-          yAxisIndex: 1,
-          itemStyle: {
-            color: '#7fbe9e'
-          },
-          data: volumns
-        }
-      ]
-    };
-    chart.setOption(option);
-    chart.on('click', {seriesName: '日K'}, function (params) {
-      //console.log("click:",params);
-    });
-  })
-}
-
 function showMoney(code, name) {
   data.code = code
   data.name = name
   modalShow5.value = true
-}
-
-/** 新浪/应用内代码转为东方财富接口常用格式（如 600519.SH） */
-function toEastMoneyCode(code) {
-  if (!code) return ''
-  const c = String(code).trim()
-  if (/\.(SH|SZ|BJ|HK|US|SS)$/i.test(c)) return c.toUpperCase()
-  const lower = c.toLowerCase()
-  if (lower.startsWith('sh')) return lower.slice(2) + '.SH'
-  if (lower.startsWith('sz')) return lower.slice(2) + '.SZ'
-  if (lower.startsWith('bj')) return lower.slice(2) + '.BJ'
-  if (lower.startsWith('hk')) return lower.slice(2).toUpperCase() + '.HK'
-  if (lower.startsWith('us')) return lower.slice(2).toUpperCase() + '.US'
-  if (lower.startsWith('gb_')) return lower.slice(3).toUpperCase() + '.US'
-  if (/^\d+$/.test(c)) {
-    const d = c[0]
-    if (d === '6') return c + '.SH'
-    if (d === '0' || d === '3') return c + '.SZ'
-    if (d === '8' || d === '9') return c + '.BJ'
-    return c + '.SZ'
-  }
-  // 纯字母代码视为美股（如 AAPL → AAPL.US）
-  if (/^[a-zA-Z]+$/.test(c)) return c.toUpperCase() + '.US'
-  return ''
-}
-
-/** 东方财富格式转回应用内部代码格式（如 000001.SZ → sh000001） */
-function fromEastMoneyCode(emCode) {
-  if (!emCode) return ''
-  const c = String(emCode).trim().toUpperCase()
-  if (c.endsWith('.SH')) return 'sh' + c.slice(0, -3)
-  if (c.endsWith('.SZ')) return 'sz' + c.slice(0, -3)
-  if (c.endsWith('.BJ')) return 'bj' + c.slice(0, -3)
-  if (c.endsWith('.HK')) return 'hk' + c.slice(0, -3).toLowerCase()
-  if (c.endsWith('.US')) return 'us' + c.slice(0, -3).toLowerCase()
-  return c.toLowerCase()
 }
 
 async function refreshEffectiveVip() {
@@ -2228,6 +1497,7 @@ async function updateCostPriceAndVolumeNew(code, price, volume, alarm, formModel
   if (formModel.cron !== undefined) {
     tasks.push(SetStockAICron(formModel.cron || '', code))
   }
+
   tasks.push(SetAlarmChangePercent(safeAlarm, safeAlarmPrice, code))
   // 无条件保存交易价格（允许将开仓价、止盈价、止损价、成本价清空为 0）
   tasks.push(SetTradingPrice(code, safeEntryPrice, safeTakeProfitPrice, safeStopLossPrice, safeCostPrice))
@@ -2376,91 +1646,6 @@ function checkPriceLineAlerts(result) {
   }
 }
 
-function aiReCheckStock(stock, stockCode) {
-  if (!data.aiConfigId) {
-    message.error("请先选择AI模型配置")
-    return
-  }
-  // 清除之前的超时定时器
-  if (aiAnalysisTimeout.value) {
-    clearTimeout(aiAnalysisTimeout.value)
-    aiAnalysisTimeout.value = null
-  }
-  data.modelName = ""
-  data.airesult = ""
-  data.time = ""
-  data.name = stock
-  data.code = stockCode
-  data.loading = true
-  modalShow4.value = true
-  data.analysisStatus = "正在连接AI服务..."
-  message.loading("ai检测中...", {
-    duration: 0,
-  })
-  //
-
-  //message.info("sysPromptId:"+data.sysPromptId)
-  NewChatStream(stock, stockCode, data.question, data.aiConfigId, data.sysPromptId, enableTools.value,thinkingMode.value)
-    .catch(err => {
-      data.loading = false
-      data.analysisStatus = ""
-      message.destroyAll()
-      const errMsg = err?.message || err || "未知错误"
-      message.error("AI分析请求失败: " + errMsg)
-      data.airesult = "❌ AI分析请求失败: " + errMsg
-    })
-
-  // 设置超时兜底（5分钟）
-  aiAnalysisTimeout.value = setTimeout(() => {
-    if (data.loading) {
-      data.loading = false
-      data.analysisStatus = ""
-      message.destroyAll()
-      message.error("AI分析超时，请检查网络连接或AI服务配置")
-      if (!data.airesult) {
-        data.airesult = "❌ AI分析超时，请检查网络连接或AI服务配置是否正确。"
-      }
-    }
-    aiAnalysisTimeout.value = null
-  }, 5 * 60 * 1000)
-}
-
-function aiCheckStock(stock, stockCode) {
-  GetAIResponseResult(stockCode).then(result => {
-    if (result.content) {
-      data.modelName = result.modelName
-      data.chatId = result.chatId
-      data.question = result.question
-      data.name = stock
-      data.code = stockCode
-      data.loading = false
-      modalShow4.value = true
-      data.airesult = result.content
-      const date = new Date(result.CreatedAt);
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      const seconds = String(date.getSeconds()).padStart(2, '0');
-      data.time = `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
-    } else {
-      data.modelName = ""
-      data.question = ""
-      data.airesult = ""
-      data.time = ""
-      data.name = stock
-      data.code = stockCode
-      data.loading = false
-      modalShow4.value = true
-      // message.loading("ai检测中...", {
-      //   duration: 0,
-      // })
-      // NewChatStream(stock, stockCode, "", data.sysPromptId)
-    }
-  })
-}
-
 function getTypeName(type) {
   switch (type) {
     case 1:
@@ -2480,7 +1665,7 @@ function getHeight() {
 }
 
 window.onerror = function (msg, source, lineno, colno, error) {
-  // 将错误信息发送给后端
+  // 将错误信息发送给后端（仅传可序列化的原始字段，响应式对象会导致 JSON 循环引用报错）
   EventsEmit("frontendError", {
     page: "stock.vue",
     message: msg,
@@ -2488,123 +1673,10 @@ window.onerror = function (msg, source, lineno, colno, error) {
     lineno: lineno,
     colno: colno,
     error: error ? error.stack : null,
-    data: data,
-    results: results,
-    followList: followList,
-    stockList: stockList,
-    stocks: stocks,
-    formModel: formModel,
   });
   message.error("发生错误:" + msg)
   return true;
 };
-
-function saveAsImage(name, code) {
-  const previewEl = mdPreviewRef.value?.$el || mdEditorRef.value?.$el
-  const element = previewEl?.querySelector('.md-editor-preview-wrapper') ||
-                  previewEl?.querySelector('.md-editor-preview') ||
-                  document.querySelector('.md-editor-preview')
-  if (!element) {
-    message.error('无法找到分析结果元素')
-    return
-  }
-  const savedStyles = []
-  let el = element.parentElement
-  while (el && el !== document.body) {
-    const style = getComputedStyle(el)
-    if (style.overflow === 'hidden' || style.overflowY === 'hidden' || style.overflowY === 'auto' || style.overflowY === 'scroll') {
-      savedStyles.push({ el, overflow: el.style.overflow, overflowY: el.style.overflowY, height: el.style.height, maxHeight: el.style.maxHeight })
-      el.style.overflow = 'visible'
-      el.style.overflowY = 'visible'
-      el.style.height = 'auto'
-      el.style.maxHeight = 'none'
-    }
-    el = el.parentElement
-  }
-  const savedTargetStyle = { height: element.style.height, maxHeight: element.style.maxHeight, overflow: element.style.overflow, overflowY: element.style.overflowY }
-  element.style.height = 'auto'
-  element.style.maxHeight = 'none'
-  element.style.overflow = 'visible'
-  element.style.overflowY = 'visible'
-  nextTick(async () => {
-    const isDark = document.documentElement.getAttribute('theme-mode') === 'dark'
-    try {
-      const canvas = await html2canvas(element, {
-        useCORS: true,
-        scale: 2,
-        allowTaint: true,
-        logging: false,
-        backgroundColor: isDark ? '#1e1e1e' : '#ffffff'
-      })
-      element.style.height = savedTargetStyle.height
-      element.style.maxHeight = savedTargetStyle.maxHeight
-      element.style.overflow = savedTargetStyle.overflow
-      element.style.overflowY = savedTargetStyle.overflowY
-      savedStyles.forEach(({ el, overflow, overflowY, height, maxHeight }) => {
-        el.style.overflow = overflow
-        el.style.overflowY = overflowY
-        el.style.height = height
-        el.style.maxHeight = maxHeight
-      })
-      const dataUrl = canvas.toDataURL('image/png')
-      const base64 = dataUrl.replace(/^data:image\/png;base64,/, '')
-      const result = await SaveImage(name + '[' + code + ']AI分析', base64)
-      if (result && !result.includes('异常') && !result.includes('无法')) {
-        message.success('已导出为 PNG 图片：' + result)
-      } else {
-        message.info(result || '导出取消')
-      }
-    } catch (e) {
-      element.style.height = savedTargetStyle.height
-      element.style.maxHeight = savedTargetStyle.maxHeight
-      element.style.overflow = savedTargetStyle.overflow
-      element.style.overflowY = savedTargetStyle.overflowY
-      savedStyles.forEach(({ el, overflow, overflowY, height, maxHeight }) => {
-        el.style.overflow = overflow
-        el.style.overflowY = overflowY
-        el.style.height = height
-        el.style.maxHeight = maxHeight
-      })
-      message.error('导出图片失败: ' + (e?.message ?? e))
-    }
-  })
-}
-
-async function copyToClipboard() {
-  try {
-    await navigator.clipboard.writeText(data.airesult);
-    message.success('分析结果已复制到剪切板');
-  } catch (err) {
-    message.error('复制失败: ' + err);
-  }
-}
-
-function scrollToAiResultBottom() {
-  nextTick(() => {
-    requestAnimationFrame(() => {
-      const el = aiResultScrollRef.value
-      if (el) {
-        el.scrollTop = el.scrollHeight
-      }
-    })
-  })
-}
-
-function saveAsMarkdown() {
-  SaveAsMarkdown(data.code, data.name).then(result => {
-    message.success(result)
-  })
-}
-
-function saveAsMarkdown_old() {
-  const blob = new Blob([data.airesult], {type: 'text/markdown;charset=utf-8'});
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `${data.name}[${data.code}]-${data.time}ai-analysis-result.md`;
-  link.click();
-  URL.revokeObjectURL(link.href);
-  link.remove()
-}
 
 function getHtml(ref) {
   if (ref.value) {
@@ -2616,146 +1688,6 @@ function getHtml(ref) {
     console.error('mdPreviewRef is not yet available');
     return "";
   }
-}
-
-// 导出文档
-async function saveAsWord() {
-  // 将富文本内容拼接为一个完整的html
-  const html = getHtml(mdPreviewRef)
-  const tipsHtml = getHtml(tipsRef)
-  const value = `
-         ${html}
-         <hr>
-         <div style="font-size: 12px;color: red">
-         ${tipsHtml}
-          </div>
-<br>
-本报告由go-stock项目生成：
-<p>
-<a href="https://github.com/ArvinLovegood/go-stock">
-AI赋能股票分析：自选股行情获取，成本盈亏展示，涨跌报警推送，市场整体/个股情绪分析，K线技术指标分析等。数据全部保留在本地。支持DeepSeek，OpenAI， Ollama，LMStudio，AnythingLLM，硅基流动，火山方舟，阿里云百炼等平台或模型。
-</a></p>
-`
-  // landscape就是横着的，portrait是竖着的，默认是竖屏portrait。
-  const blob = await asBlob(value, {orientation: 'portrait'})
-  const {platform} = await Environment()
-  switch (platform) {
-    case 'windows':
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = `${data.name}[${data.code}]-ai-analysis-result.docx`;
-      a.click()
-      // 下载后将标签移除
-      URL.revokeObjectURL(a.href);
-      a.remove()
-      break
-    default:
-      const arrayBuffer = await blob.arrayBuffer()
-      const uint8Array = new Uint8Array(arrayBuffer)
-      const binary = uint8Array.reduce((data, byte) => data + String.fromCharCode(byte), '')
-      const base64 = btoa(binary)
-      await SaveWordFile(`${data.name}[${data.code}]-ai-analysis-result.docx`, base64).then(result => {
-        message.success(result)
-      })
-  }
-}
-
-function share(code, name) {
-  ShareAnalysis(code, name).then(msg => {
-    //message.info(msg)
-    notify.info({
-      avatar: () =>
-          h(NAvatar, {
-            size: 'small',
-            round: false,
-            src: icon.value
-          }),
-      title: '分享到社区',
-      duration: 1000 * 30,
-      content: () => {
-        return h('div', {
-          style: {
-            'text-align': 'left',
-            'font-size': '14px',
-          }
-        }, {default: () => msg})
-      },
-    })
-  })
-}
-
-const addTabModel = ref({
-  name: '',
-  sort: 1,
-})
-const addTabPane = ref(false)
-
-function addTab() {
-  addTabPane.value = true
-}
-
-function saveTabPane() {
-  AddGroup(addTabModel.value).then(result => {
-    message.info(result)
-    addTabPane.value = false
-    GetGroupList().then(gList => {
-      groupList.value = gList
-      // 通知 App.vue 菜单栏立即刷新分组子项
-      EventsEmit("groupListChanged")
-      // 若来自关注流程的新建分组，创建成功后执行关注+加分组
-      if (pendingFollow.value) {
-        const created = gList.find(g => g.name === addTabModel.value.name)
-        const pf = pendingFollow.value
-        pendingFollow.value = null
-        if (created) {
-          data.code = pf.code
-          data.name = pf.name
-          doFollowStock(created.ID)
-        }
-      }
-      // 若来自「设置分组」流程的新建分组，创建成功后把股票加入新分组
-      if (pendingAddStockGroup.value) {
-        const created = gList.find(g => g.name === addTabModel.value.name)
-        const ps = pendingAddStockGroup.value
-        pendingAddStockGroup.value = null
-        if (created) {
-          AddStockGroupInfo(created.ID, ps.code, ps.name)
-        }
-      }
-    })
-  })
-}
-
-// 修改分组名称
-const renameTabPane = ref(false)
-const renameModel = reactive({id: 0, name: ''})
-
-function openRenameGroup() {
-  const g = groupList.value.find(item => item.ID === currentGroupId.value)
-  if (!g) {
-    message.warning('请先选择一个分组')
-    return
-  }
-  renameModel.id = g.ID
-  renameModel.name = g.name
-  renameTabPane.value = true
-}
-
-function saveRenameGroup() {
-  const newName = renameModel.name.trim()
-  if (!newName) {
-    message.warning('请输入分组名称')
-    return
-  }
-  UpdateGroup(renameModel.id, newName).then(result => {
-    message.info(result)
-    renameTabPane.value = false
-    GetGroupList().then(gList => {
-      groupList.value = gList
-      // 通知 App.vue 菜单栏立即刷新分组子项
-      EventsEmit("groupListChanged")
-    })
-  }).catch(err => message.error('修改失败: ' + (err?.message || err)))
 }
 
 function AddStockGroupInfo(groupId, code, name) {
@@ -2775,93 +1707,6 @@ function AddStockGroupInfo(groupId, code, name) {
     }
   }).catch(err => {
     message.error('设置分组失败: ' + (err?.message || err))
-  })
-}
-
-// 「设置分组」下拉的统一选中处理：new → 打开新建分组弹窗（创建后把股票加入）；普通项 → 切换（未所属加入 / 已所属移出）
-function handleSetGroupSelect(groupId, stockCode, stockName) {
-  if (groupId === 'new') {
-    pendingAddStockGroup.value = {code: stockCode, name: stockName}
-    addTabModel.value = {name: '', sort: 1}
-    addTabPane.value = true
-    return
-  }
-  const belongSet = new Set(codeToGroupIds.value.get(stockCode) || [])
-  if (belongSet.has(groupId)) {
-    // 已所属该分组 → 移出（不切换页签，仅刷新映射）
-    RemoveStockGroup(stockCode, stockName, groupId).then(result => {
-      message.info(result)
-      refreshCodeToGroups()
-    })
-  } else {
-    AddStockGroupInfo(groupId, stockCode, stockName)
-  }
-}
-
-// 「设置分组」下拉的统一 option 渲染：new 项蓝色加 ➕；普通项右侧显示绿色 ✓（若已所属）
-function renderSetGroupLabel(option, stockCode) {
-  if (option.key === 'new') {
-    return h('div', {style: 'color:#2080f0; font-weight:bold;'}, '➕ 新建分组')
-  }
-  const belongSet = new Set(codeToGroupIds.value.get(stockCode) || [])
-  return h('div', {style: 'display:flex; justify-content:space-between; align-items:center; min-width:120px;'}, [
-    h('span', null, option.label),
-    belongSet.has(option.key) ? h('span', {style: 'color:#18a058; margin-left:8px; font-weight:bold;'}, '✓') : null
-  ])
-}
-
-function updateTab(name) {
-  stocks.value = []
-  const tabId= Number(name)
-  currentGroupId.value = tabId;
-  GetFollowList(tabId).then(result => {
-    followList.value = result
-
-    for (const followedStock of result) {
-      if (followedStock.StockCode.startsWith("us")) {
-        followedStock.StockCode = "gb_" + followedStock.StockCode.replace("us", "").toLowerCase()
-      }
-      stocks.value.push(followedStock.StockCode)
-      Greet(followedStock.StockCode).then(result => {
-        updateData(result)
-      })
-    }
-    //monitor()
-    message.destroyAll()
-  })
-}
-
-function delTab(groupId) {
-  let infos = groupList.value = groupList.value.filter(item => item.ID === Number(groupId))
-  dialog.create({
-    title: '删除分组',
-    type: 'warning',
-    content: '确定要删除[' + infos[0].name + ']分组吗？分组数据将不能恢复哟！',
-    positiveText: '确定',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      RemoveGroup(Number(groupId)).then(result => {
-        message.info(result)
-        // 若「全部」标签页正在按被删分组筛选，重置为「全部分组」
-        if (tableGroupFilter.value === Number(groupId)) tableGroupFilter.value = 0
-        GetGroupList().then(result => {
-          groupList.value = result
-          // 通知 App.vue 菜单栏立即刷新分组子项
-          EventsEmit("groupListChanged")
-        })
-        // 分组删除后成员关系变化，刷新「全部」标签页表格的分组列映射
-        refreshCodeToGroups()
-      })
-    }
-  })
-}
-
-function delStockGroup(code, name, groupId) {
-  RemoveStockGroup(code, name, groupId).then(result => {
-    updateTab(groupId)
-    // 刷新「全部」标签页表格的分组列映射
-    refreshCodeToGroups()
-    message.info(result)
   })
 }
 
@@ -2885,33 +1730,25 @@ function searchStockReport(stockCode) {
   })
 }
 
-// 监听多周期 K 线模态框：关闭时清除定时器，开关同时驱动图表高度自适应
+// 监听多周期 K 线模态框关闭，清除定时器；开关同时驱动图表高度自适应
 watch(modalShow6, (newVal) => {
   if (newVal) {
     attachKlineFit()
-    return
-  }
-  detachKlineFit()
-  if (klineAutoCloseTimer.value) {
-    clearTimeout(klineAutoCloseTimer.value)
-    klineAutoCloseTimer.value = null
+  } else {
+    detachKlineFit()
+    if (klineAutoCloseTimer.value) {
+      clearTimeout(klineAutoCloseTimer.value)
+      klineAutoCloseTimer.value = null
+    }
   }
 })
+
 </script>
 
 <template>
-  <vue-danmaku v-model:danmus="danmus" useSlot
-               style="height:100px; width:100%;z-index: 9;position:absolute; top: 400px; pointer-events: none;">
-    <template v-slot:dm="{ index, danmu }">
-      <n-gradient-text type="info">
-        <n-icon :component="ChatboxOutline"/>
-        {{ danmu }}
-      </n-gradient-text>
-    </template>
-  </vue-danmaku>
-  <n-tabs type="card" style="--wails-draggable:no-drag"
+  <n-tabs class="stock-page-tabs" type="card" style="--wails-draggable:no-drag"
           :style="{ '--stock-tab-nav-bg': tabNavBgColor }"
-          animated addable :data-currentGroupId="currentGroupId"
+          addable :data-currentGroupId="currentGroupId"
           :value="String(currentGroupId)" @add="addTab" @update:value="updateTab" placement="top" @close="(key)=>{delTab(key)}">
 
     <template #suffix>
@@ -2920,8 +1757,8 @@ watch(modalShow6, (newVal) => {
       </n-button>
     </template>
 
-    <n-tab-pane closable name="0" :tab="'全部'">
-      <div style="margin: 8px;">
+    <n-tab-pane class="stock-page-table-pane" closable name="0" :tab="'全部'" display-directive="show:lazy">
+      <div class="stock-page-table-wrap" style="margin: 8px;">
         <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
           <n-input v-model:value="tableSearchKeyword" clearable placeholder="搜索股票名称/代码"
                    style="width:280px;" />
@@ -2938,50 +1775,62 @@ watch(modalShow6, (newVal) => {
           size="small"
           striped
           flex-height
-          style="height: calc(100vh - 190px);"
+          style="height: 100%;"
         />
       </div>
     </n-tab-pane>
-    <n-tab-pane closable v-for="group in groupList" :group-id="group.ID" :name="String(group.ID)" :tab="group.name">
+    <n-tab-pane closable v-for="group in groupList" :group-id="group.ID" :name="String(group.ID)" :tab="group.name" display-directive="show:lazy">
       <n-grid :x-gap="8" :cols="3" :y-gap="8">
-        <n-gi :id="result['股票代码']+'_gi'" v-for="result in groupResults" :key="result.key" style="margin-left: 2px;">
+        <n-gi :id="result['股票代码']+'_gi'" v-for="result in (groupedResults.get(group.ID) || {})" :key="result.key" style="margin-left: 2px;">
           <n-card :data-sort="result.sort" :id="result['股票代码']" :data-code="result['股票代码']" :bordered="true"
                   :title="result['股票名称']" :closable="false"
                   @close="removeMonitor(result['股票代码'],result['股票名称'],result.key)">
+            <!-- 行情区：大字价格 + 涨跌幅 + 盈亏 | 分时走势 -->
             <n-grid :cols="12" :y-gap="6">
               <n-gi :span="6">
-                <n-text :type="result.type">
-                  <n-number-animation :duration="1000" :precision="2" :from="result['上次当前价格']"
-                                      :to="Number(result['当前价格'])"/>
-                  <n-tag size="small" :type="result.type" :bordered="false" v-if="result['盘前盘后']>0">
-                    ({{ result['盘前盘后'] }} {{ result['盘前盘后涨跌幅'] }}%)
-                  </n-tag>
-                </n-text>
-                <n-text style="padding-left: 10px;" :type="result.type">
-                  <n-number-animation :duration="1000" :precision="3" :from="result.lastChangePercent" :to="result.changePercent"/>
-                  %
-                </n-text>&nbsp;
-                <n-text size="small" v-if="result.costVolume>0" :type="result.type">
-                  <n-number-animation :duration="1000" :precision="2" :from="result.lastProfitAmountToday" :to="result.profitAmountToday"/>
-                </n-text>
+                <n-flex vertical :size="2">
+                  <n-flex align="baseline" :size="6">
+                    <n-text :type="result.type" style="font-size: 18px; font-weight: 600;">
+                      <n-number-animation :duration="1000" :precision="2" :from="result['上次当前价格']"
+                                          :to="Number(result['当前价格'])"/>
+                    </n-text>
+                    <n-text :type="result.type" style="font-size: 13px;">
+                      <n-number-animation :duration="1000" :precision="3" :from="result.lastChangePercent" :to="result.changePercent"/>
+                      %
+                    </n-text>
+                  </n-flex>
+                  <n-flex align="center" :size="4">
+                    <n-tag size="tiny" :type="result.type" :bordered="false" v-if="result['盘前盘后']>0">
+                      盘后 {{ result['盘前盘后'] }} {{ result['盘前盘后涨跌幅'] }}%
+                    </n-tag>
+                    <n-text v-if="result.costVolume>0" size="small" :type="result.type">
+                      盈亏 <n-number-animation :duration="1000" :precision="2" :from="result.lastProfitAmountToday" :to="result.profitAmountToday"/>
+                    </n-text>
+                  </n-flex>
+                </n-flex>
               </n-gi>
               <n-gi :span="6">
                 <stock-spark-line :last-price="Number(result['当前价格'])" :open-price="Number(result['昨日收盘价'])"
                                   :stock-code="result['股票代码']" :stock-name="result['股票名称']"></stock-spark-line>
               </n-gi>
             </n-grid>
-            <n-grid :cols="2" :y-gap="4" :x-gap="4">
+            <!-- 关键行情：高/低/昨收/今开 -->
+            <n-grid :cols="4" :y-gap="4" :x-gap="4" style="margin-top: 4px;">
               <n-gi>
-                <n-text :type="'info'">{{ "最高 " + result["今日最高价"] + " " + result.highRate }}%</n-text>
+                <n-text :type="result.highRate >= 0 ? 'error' : 'success'" style="font-size: 12px;">
+                  {{ "高 " + result["今日最高价"] + " " + result.highRate + "%" }}
+                </n-text>
               </n-gi>
               <n-gi>
-                <n-text :type="'info'">{{ "最低 " + result["今日最低价"] + " " + result.lowRate }}%</n-text>
+                <n-text :type="result.lowRate >= 0 ? 'error' : 'success'" style="font-size: 12px;">
+                  {{ "低 " + result["今日最低价"] + " " + result.lowRate + "%" }}
+                </n-text>
               </n-gi>
               <n-gi>
-                <n-text :type="'info'">{{ "昨收 " + result["昨日收盘价"] }}</n-text>
+                <n-text :type="'info'" :depth="3" style="font-size: 12px;">{{ "昨收 " + result["昨日收盘价"] }}</n-text>
               </n-gi>
               <n-gi>
-                <n-text :type="'info'">{{ "今开 " + result["今日开盘价"] }}</n-text>
+                <n-text :type="'info'" :depth="3" style="font-size: 12px;">{{ "今开 " + result["今日开盘价"] }}</n-text>
               </n-gi>
             </n-grid>
             <!-- 041 上游同步：股东户数/环比/筹码集中度（仅A股，按自然月缓存） -->
@@ -3049,68 +1898,60 @@ watch(modalShow6, (newVal) => {
               </n-collapse-item>
             </n-collapse>
             <template #header-extra>
-
-              <n-tag size="small" :bordered="false">{{ result['股票代码'] }}</n-tag>&nbsp;
-              <n-button size="tiny" secondary type="primary"
-                        @click="removeMonitor(result['股票代码'],result['股票名称'],result.key)">
-                取消关注
-              </n-button>&nbsp;
-
-              <n-button size="tiny" v-if="data.openAiEnable" secondary type="warning"
-                        @click="aiCheckStock(result['股票名称'],result['股票代码'])">
-                AI分析
-              </n-button>
-              <n-button secondary type="error" size="tiny"
-                        @click="delStockGroup(result['股票代码'],result['股票名称'],group.ID)">移出分组
-              </n-button>
+              <n-tag size="small" :bordered="false">{{ result['股票代码'] }}</n-tag>
             </template>
             <template #footer>
-              <n-flex vertical :size="8">
-                <n-flex justify="center">
-                  <n-text :type="'info'">{{ result["日期"] + " " + result["时间"] }}</n-text>
-                  <n-tag size="small" v-if="result.volume>0" :type="result.profitType">{{ result.volume + "股" }}</n-tag>
-                  <n-tag size="small" v-if="result.costPrice>0" :type="result.profitType">
-                    {{
-                      "成本:" + result.costPrice + "*" + result.costVolume + " " + result.profit + "%" + " ( " + result.profitAmount + " ¥ )"
-                    }}
-                  </n-tag>
-                </n-flex>
-                <n-flex justify="center">
-                  <n-button size="tiny" type="primary" secondary
-                            @click="showLightweightKline(result['股票代码'],result['股票名称'])">
-                    多周期K线
-                  </n-button>
-                </n-flex>
+              <n-flex justify="center" align="center" :size="6">
+                <n-text :type="'info'" :depth="3" style="font-size: 12px;">{{ result["日期"] + " " + result["时间"] }}</n-text>
+                <n-tag size="small" v-if="result.volume>0" :type="result.profitType">{{ result.volume + "股" }}</n-tag>
+                <n-tag size="small" v-if="result.costPrice>0" :type="result.profitType">
+                  {{ "成本:" + result.costPrice + "*" + result.costVolume + " " + result.profit + "% (" + result.profitAmount + "¥)" }}
+                </n-tag>
+                <n-button size="tiny" type="primary" secondary
+                          @click="showLightweightKline(result['股票代码'],result['股票名称'])">
+                  多周期K线
+                </n-button>
               </n-flex>
             </template>
             <template #action>
-              <n-flex justify="left">
-                <n-button size="tiny" type="warning" @click="setStock(result['股票代码'],result['股票名称'])"> 成本
-                </n-button>
-                <n-button size="tiny" type="error"
-                          @click="showFenshi(result['股票代码'],result['股票名称'],result.changePercent)"> 分时
-                </n-button>
-                <n-button size="tiny" type="error" @click="showK(result['股票代码'],result['股票名称'])"> 日K</n-button>
-                <n-button size="tiny" type="error" v-if="result['买一报价']>0"
-                          @click="showMoney(result['股票代码'],result['股票名称'])"> 资金
-                </n-button>
-                <n-button size="tiny" type="success" @click="search(result['股票代码'],result['股票名称'])"> 详情
-                </n-button>
-                <n-button v-if="result['买一报价']>0" size="tiny" type="success"
-                          @click="searchNotice(result['股票代码'])"> 公告
-                </n-button>
-                <n-button v-if="result['买一报价']>0" size="tiny" type="success"
-                          @click="searchStockReport(result['股票代码'])"> 研报
-                </n-button>
-                <n-flex justify="right">
+              <n-flex justify="space-between" align="center" :size="4">
+                <n-flex :size="4">
+                  <n-button size="tiny" type="warning" secondary @click="setStock(result['股票代码'],result['股票名称'])">成本</n-button>
+                  <n-button size="tiny" type="error" secondary
+                            @click="showFenshi(result['股票代码'],result['股票名称'],result.changePercent)">分时</n-button>
+                  <n-button size="tiny" type="error" secondary @click="showK(result['股票代码'],result['股票名称'])">日K</n-button>
+                  <n-button size="tiny" type="success" secondary @click="search(result['股票代码'],result['股票名称'])">详情</n-button>
+                </n-flex>
+                <n-flex :size="4">
                   <n-dropdown trigger="click" :options="setGroupOptions"
                               :menu-props="() => ({ style: 'max-height:300px; overflow-y:auto;' })"
                               :render-label="(option) => renderSetGroupLabel(option, result['股票代码'])"
                               @select="(groupId) => handleSetGroupSelect(groupId, result['股票代码'], result['股票名称'])">
-                    <n-button type="warning" size="tiny">设置分组</n-button>
+                    <n-button type="warning" size="tiny" quaternary>分组</n-button>
+                  </n-dropdown>
+                  <n-dropdown trigger="click" :options="setConceptOptions"
+                              :menu-props="() => ({ style: 'max-height:300px; overflow-y:auto;' })"
+                              :render-label="(option) => renderSetConceptLabel(option, result['股票代码'])"
+                              @select="(conceptId) => handleSetConceptSelect(conceptId, result['股票代码'], result['股票名称'])">
+                    <n-button type="info" size="tiny" quaternary>概念</n-button>
+                  </n-dropdown>
+                  <n-dropdown trigger="click" :options="getMoreOptions(result)"
+                              :menu-props="() => ({ style: 'max-height:300px; overflow-y:auto;' })"
+                              @select="(key) => handleMoreSelect(key, result, group.ID)">
+                    <n-button size="tiny" quaternary>更多▾</n-button>
                   </n-dropdown>
                 </n-flex>
               </n-flex>
+            </template>
+          </n-card>
+        </n-gi>
+        <!-- 行情返回前的占位卡片：页签切换立即可见，避免空白等待 -->
+        <n-gi v-for="item in pendingGroupStocks" :key="'pending_' + item.StockCode" style="margin-left: 2px;">
+          <n-card :id="item.StockCode" :data-code="item.StockCode" :title="item.Name" :bordered="true">
+            <n-skeleton text width="65%" />
+            <n-skeleton text width="40%" />
+            <template #header-extra>
+              <n-tag size="small" :bordered="false">{{ item.StockCode }}</n-tag>
             </template>
           </n-card>
         </n-gi>
@@ -3141,10 +1982,6 @@ watch(modalShow6, (newVal) => {
         </template>
         <span>输入股票名称/代码关键词开始吧~~~</span>
       </n-popover>
-
-      <n-button type="info" @click="SendDanmu" v-if="data.enableDanmu">
-        <n-icon :component="ChatboxOutline"/> &nbsp;发送弹幕
-      </n-button>
     </n-input-group>
     <!--    </n-card>-->
   </div>
@@ -3295,16 +2132,27 @@ watch(modalShow6, (newVal) => {
 
   <n-modal transform-origin="center" v-model:show="modalShow4" preset="card" style="width: 800px;max-width: calc(100vw - 32px);"
            :title="'['+data.name+']AI分析'">
+    <!-- 思考过程：与正式输出分离；默认折叠显示最新一行，展开后小区域自动滚动；不参与导出/分享/入库 -->
+    <div v-if="data.aithinking" class="ai-think" :class="{ 'ai-think--dark': data.darkTheme }">
+      <div class="ai-think__head" @click="aiThinkingExpanded = !aiThinkingExpanded">
+        <n-flex :size="6" align="center" :wrap="false" style="flex: 1; min-width: 0">
+          <n-spin v-if="data.loading" :size="11" />
+          <span style="white-space: nowrap">💭 思考过程{{ data.loading ? '（输出中）' : '' }}</span>
+          <span v-if="aiThinkingPreview" class="ai-think__preview">{{ aiThinkingPreview }}</span>
+        </n-flex>
+        <span class="ai-think__toggle">{{ aiThinkingExpanded ? '收起 ▲' : '展开 ▼' }}</span>
+      </div>
+      <div v-show="aiThinkingExpanded" ref="aiThinkingScrollRef" class="ai-think__body">{{ data.aithinking }}</div>
+    </div>
     <n-spin size="small" :show="data.loading && !data.airesult">
-      <MdEditor v-if="enableEditor" :toolbars="toolbars" ref="mdEditorRef" style="height: 440px;max-height: 60vh;text-align: left"
+      <AsyncMdEditor v-if="enableEditor" :toolbars="toolbars" ref="mdEditorRef" style="height: 440px;max-height: 60vh;text-align: left"
                 :modelValue="data.airesult" :theme="theme">
         <template #defToolbars>
-          <ExportPDF :file-name="data.name+'['+data.code+']AI分析报告'" style="text-align: left"
-                     :modelValue="data.airesult" @onProgress="handleProgress"/>
+          <ExportPDF style="text-align: left" :modelValue="data.airesult"/>
         </template>
-      </MdEditor>
+      </AsyncMdEditor>
       <div v-if="!enableEditor" ref="aiResultScrollRef" style="height: 440px;max-height: 60vh;text-align: left;overflow-y: auto;">
-        <MdPreview ref="mdPreviewRef" :modelValue="data.airesult" :theme="theme"/>
+        <AsyncMdPreview ref="mdPreviewRef" :modelValue="data.airesult" :theme="theme"/>
       </div>
     </n-spin>
     <template #footer>
@@ -3515,6 +2363,39 @@ watch(modalShow6, (newVal) => {
 </template>
 
 <style scoped>
+.stock-page-tabs {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stock-page-tabs :deep(.n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.stock-page-tabs :deep(.n-tabs-pane-wrapper),
+.stock-page-tabs :deep(.n-tab-pane) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.stock-page-tabs :deep(.n-tab-pane) {
+  height: 100%;
+  overflow: auto;
+}
+.stock-page-tabs :deep(.stock-page-table-pane) {
+  display: flex;
+  overflow: hidden;
+}
+.stock-page-table-wrap {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+}
+.stock-page-table-wrap > .n-data-table {
+  flex: 1 1 0;
+  min-height: 0;
+}
 .md-editor-preview h3 {
   text-align: center !important;
 }
@@ -3581,5 +2462,60 @@ watch(modalShow6, (newVal) => {
 
 .tab-dragging {
   opacity: 0.5;
+}
+
+/* AI 思考过程折叠区（与K线AI分析同款）：默认一条实时预览，展开后小区域滚动；不参与导出/分享 */
+.ai-think {
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.ai-think--dark {
+  border-color: #27272a;
+  background: #141414;
+}
+.ai-think__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(148, 163, 184, 0.08);
+  color: #64748b;
+}
+.ai-think--dark .ai-think__head {
+  color: #94a3b8;
+}
+.ai-think__toggle {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+.ai-think__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+.ai-think__body {
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+.ai-think--dark .ai-think__body {
+  color: #94a3b8;
 }
 </style>

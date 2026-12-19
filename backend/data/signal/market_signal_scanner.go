@@ -84,7 +84,7 @@ type MarketSignalHit struct {
 	TimeText    string  `json:"timeText"`    // 信号时间文本（yyyy-MM-dd HH:mm）
 	Price       float64 `json:"price"`       // 信号价（信号 K 线收盘价，与前端 detectRecentBuySell 展示口径一致）
 	SignalPrice float64 `json:"signalPrice"` // 算法价（买=low / 卖=high）
-	Score       float64 `json:"score"`       // 共振路数（0-15，扩展维度启用时 0-19）
+	Score       float64 `json:"score"`       // 共振路数（0-14）
 	Reasons     string  `json:"reasons"`     // 命中信号（顿号分隔）
 	LatestClose float64 `json:"latestClose"` // 最新收盘价
 	LatestPct   float64 `json:"latestPct"`   // 最新一根涨跌幅 %
@@ -116,15 +116,7 @@ type marketSignalScanner struct {
 	mu       sync.Mutex
 	running  bool
 	cancel   context.CancelFunc
-	progress MarketSignalScanProgress
-
-	// 016：命中结果环形缓冲（方案 C，进程内回放）。hitBuf 固定长度，hitHead 指向下一写入位；
-	// hitCount 为当前有效条数，hitTotal 为本轮累计条数，batchSeq 保证同毫秒内批次 ID 唯一。
-	hitBuf   []MarketSignalHit
-	hitHead  int
-	hitCount int
-	hitTotal int
-	batchSeq uint64
+	progress stockdata.MarketSignalScanProgress
 }
 
 var marketSignalScannerInst = &marketSignalScanner{}
@@ -140,8 +132,10 @@ func StartMarketSignalScan(req stockdata.MarketSignalScanRequest, cbs MarketSign
 	ctx, cancel := context.WithCancel(context.Background())
 	s.running = true
 	s.cancel = cancel
-	// 016 方案 C：每轮扫描开启新批次，清掉上一轮命中缓冲（回放只反映最近一轮）。
-	s.beginBatch()
+	s.progress = stockdata.MarketSignalScanProgress{
+		Running:   true,
+		StartedAt: time.Now().UnixMilli(),
+	}
 	s.mu.Unlock()
 
 	go s.run(ctx, req, cbs)
@@ -259,7 +253,7 @@ func (s *marketSignalScanner) run(ctx context.Context, req stockdata.MarketSigna
 			want[m] = true
 		}
 	}
-	// [017] 板块细分过滤（主板/创业板/科创板/北交所，空=全部）
+	// 板块细分过滤（主板/创业板/科创板/北交所，空=全部）
 	boards := map[string]bool{}
 	for _, b := range req.Boards {
 		b = strings.ToLower(strings.TrimSpace(b))
@@ -454,8 +448,9 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 				Lag:         last - p.I,
 				Bars:        n,
 			}
-			// 016 方案 C：除实时广播外，留一份进程内快照供切换页签/刷新后回放
-			s.appendHit(hit)
+			s.mu.Lock()
+			s.progress.Hits++
+			s.mu.Unlock()
 			if cbs.OnHit != nil {
 				cbs.OnHit(hit)
 			}

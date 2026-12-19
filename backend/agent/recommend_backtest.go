@@ -343,6 +343,10 @@ func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, 
 	if bt.UserPromptId == 0 {
 		bt.UserPromptId = uint(matchUserPromptTemplateID(r.UserPrompt))
 	}
+	bt.UserPromptId = r.UserPromptId
+	if bt.UserPromptId == 0 {
+		bt.UserPromptId = matchUserPromptTemplateID(r.UserPrompt)
+	}
 	// 快照技能 ID（目录名，逗号分隔；空=未使用技能）。存量记录无此字段时留空，
 	// 技能维度统计仅覆盖技能推荐的新记录。
 	bt.SkillId = strings.TrimSpace(r.SkillId)
@@ -431,7 +435,7 @@ func backtestDedupKey(b models.AiRecommendBacktest) string {
 	}
 	uph := ""
 	if b.UserPromptId > 0 {
-		uph = strconv.Itoa(int(b.UserPromptId))
+		uph = strconv.Itoa(b.UserPromptId)
 	} else {
 		uph = assistant.ShortPromptHash(b.UserPrompt)
 	}
@@ -915,6 +919,16 @@ func (a *RecommendBacktestApi) BacktestStats(periodDays int) (*BacktestStats, er
 		stats.WinRate = float64(stats.Win) / n * 100
 		stats.AdjWinRate = float64(adjWin) / n * 100
 		stats.AvgExcess = round2(sumExcess / n)
+	}
+	if winSamples > 0 {
+		stats.AvgWinReturn = round2(sumWinRet / float64(winSamples))
+	}
+	if loseSamples > 0 {
+		stats.AvgLoseReturn = round2(sumLoseRet / float64(loseSamples))
+		if sumLoseRet < 0 {
+			// 盈亏比 = 平均盈利 / |平均亏损|
+			stats.ProfitLossRatio = round2((sumWinRet / float64(winSamples)) / -(sumLoseRet / float64(loseSamples)))
+		}
 	}
 	if winSamples > 0 {
 		stats.AvgWinReturn = round2(sumWinRet / float64(winSamples))

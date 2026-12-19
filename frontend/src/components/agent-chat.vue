@@ -260,10 +260,10 @@ const chatRef = ref(null);
 const isShowToBottom = ref(false);
 
 const icon = ref('https://raw.githubusercontent.com/ArvinLovegood/go-stock/master/build/appicon.png');
-import {darkTheme, NFlex, NImage, NSelect, useMessage} from "naive-ui";
-// 043 Phase6 M4：独立 /agent 页流式错误提示（bridge emit error 此前被静默忽略）
-const agentMessageApi = useMessage();
-import {AbortChatWithAgentBySession, ChatWithAgent, GetAiConfigs, GetConfig, GetSponsorInfo, GetVersionInfo, SubmitAgentFeedback, ListResumableAgentRuns, ResumeAgentChat} from "../../wailsjs/go/main/App";
+import {darkTheme, NFlex, NImage,NSelect} from "naive-ui";
+import { GetConfig, GetSponsorInfo, GetVersionInfo } from '../../wailsjs/go/main/SystemService'
+import { GetAiConfigs, SubmitAgentFeedback } from '../../wailsjs/go/main/AgentService'
+import { AbortChatWithAgentBySession, ChatWithAgent } from '../../wailsjs/go/main/AgentService';
 import {models} from '../../wailsjs/go/models';
 import {EventsOff, EventsOn} from '../../wailsjs/runtime'
 import {stripToolMetaMarkers} from './agent/format.js';
@@ -907,43 +907,7 @@ function parseStepText(text) {
 }
 
 const handleAgentMessage = (data) => {
-  // 044 Plan 两段式：规划阶段的事件按 PLAN_SESSION_ID 单独收集，不写入正式 chatList
-  if (planStage.value === 'planning' && data?.sessionId === PLAN_SESSION_ID) {
-    if (data?.error) {
-      planError.value = String(data.error)
-      planStage.value = 'review'
-      return
-    }
-    if (data.content === 'agent-DONE') {
-      const todos = planLinesToTodos(planDraft.value)
-      if (todos.length === 0) {
-        planError.value = '未能从模型回复中解析出执行步骤，可直接在下方手动添加'
-      }
-      planTodos.value = todos
-      planStage.value = 'review'
-      return
-    }
-    if (data.reasoning_content && !data.reasoning_content.startsWith('[STATS]')) {
-      // 规划请求不需要步骤/工具元信息，忽略以 [STEP]/[STATS] 开头的内部事件
-      if (!data.reasoning_content.startsWith('[STEP]')) {
-        planDraft.value += data.reasoning_content
-      }
-    }
-    if (data.content && data.content !== 'agent-DONE') {
-      planDraft.value += data.content
-    }
-    return
-  }
   if (data?.sessionId !== AGENT_CHAT_SESSION_ID) return;
-  // 043 Phase6 M4：bridge 在 HTTP/读取/连接错误时 emit {error, sessionId}。
-  // 此前无 error 分支，错误被当正常 assistant 消息吞掉。这里显式提示并结束加载态。
-  if (data?.error) {
-    isStreamLoad.value = false;
-    loading.value = false;
-    stopFormatTimer();
-    agentMessageApi.error(String(data.error), { duration: 8000 });
-    return;
-  }
   if (data.content === 'agent-DONE') {
     isStreamLoad.value = false;
     loading.value = false;
@@ -1238,7 +1202,6 @@ function inputEnterWithMode(overrideMode) {
     window.$message?.warning('请先配置并选择 AI 模型');
     return;
   }
-  const mode = overrideMode == null ? (agentMode.value === 'auto' ? '' : agentMode.value) : overrideMode;
   const params = {
     avatar: 'https://tdesign.gtimg.com/site/avatar.jpg',
     name: '宇宙无敌大韭菜',
@@ -1276,7 +1239,7 @@ function inputEnterWithMode(overrideMode) {
     false,
     0,
     false,
-    mode,
+    agentMode.value === 'auto' ? '' : agentMode.value,
     AGENT_CHAT_SESSION_ID,
     '',
     ''
@@ -1286,39 +1249,7 @@ function inputEnterWithMode(overrideMode) {
     stopFormatTimer();
     console.error('start agent chat error', error);
   });
-}
-
-// 044 第一段：发规划请求。用 react 快速模式 + 明确提示词让模型只输出步骤清单；
-// 用独立 sessionId 收流，不进 chatList，用户确认后才真正执行。
-function startPlanning() {
-  const aiConfigId = Number(selectValue.value);
-  if (!Number.isInteger(aiConfigId) || aiConfigId <= 0) {
-    window.$message?.warning('请先配置并选择 AI 模型');
-    return;
-  }
-  const q = inputValue.value.trim();
-  planQuestion.value = q;
-  planDraft.value = '';
-  planTodos.value = [];
-  planError.value = '';
-  planStage.value = 'planning';
-  const planningPrompt = `请仅为下面这个任务制定执行计划，不要执行任何工具、不要给出最终答案。\n要求：只输出一个编号步骤列表，每行一步，格式为「1. 步骤描述」，不要输出其它解释文字，步骤控制在 3-8 步。\n\n任务：${q}`;
-  ChatWithAgent(
-    planningPrompt,
-    aiConfigId,
-    0,
-    false,
-    0,
-    false,
-    'react',
-    PLAN_SESSION_ID,
-    '',
-    ''
-  ).catch((error) => {
-    planError.value = String(error?.message || error);
-    planStage.value = 'review';
-  });
-}
+};
 
 // 重新生成 / 编辑重发：撤回最后一轮问答（index 0 为回答、1 为提问）。
 // fillInput=true 时把原问题回填输入框由用户修改；false 时直接按原问题重发（对齐主流交互）
@@ -1349,8 +1280,10 @@ function resetLastTurn(fillInput) {
 }
 .chat-box {
   position: relative;
+  width: auto;
   height: 100%;
-  margin: 5px 10px 5px 10px;
+  margin: 0 10px;
+  box-sizing: border-box;
   text-align: left;
   .feedback-btns {
     display: inline-flex;

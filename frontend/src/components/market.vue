@@ -1,12 +1,13 @@
 <script setup>
 import * as echarts from "echarts";
-import {computed, h, nextTick, onBeforeMount, onBeforeUnmount, onMounted,onUnmounted, ref} from 'vue'
+import {computed, h, nextTick, onBeforeMount, onBeforeUnmount, onMounted, onUnmounted, ref, watch} from 'vue'
 import {
   GetAIResponseResult,
   GetConfig,
   GetIndustryRank,
   GetPromptTemplates,
   GetTelegraphList,
+  GetVersionInfo,
   GlobalStockIndexes,
   IsTradingTime,
   IsHKTradingTime,
@@ -27,8 +28,10 @@ import BloombergMarketNews from "./BloombergMarketNews.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { CaretDown, CaretUp, PulseOutline,} from "@vicons/ionicons5";
 import {NAvatar, NButton, NFlex, NText, useMessage, useNotification} from "naive-ui";
-import {MdPreview} from "md-editor-v3";
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
+import { shareToDanmuChat, isShareInFlight } from '../utils/danmuShare'
 import {useRoute} from 'vue-router'
+import {usePolling} from "../utils/usePolling";
 import RankTable from "./rankTable.vue";
 import IndustryMoneyRank from "./industryMoneyRank.vue";
 import StockResearchReportList from "./StockResearchReportList.vue";
@@ -37,6 +40,8 @@ import LongTigerRankList from "./LongTigerRankList.vue";
 import LhbHotMoneyDaily from "./LhbHotMoneyDaily.vue";
 import IndustryResearchReportList from "./IndustryResearchReportList.vue";
 import HotStockList from "./HotStockList.vue";
+import BinanceFuturesList from "./BinanceFuturesList.vue";
+import BitgetFuturesList from "./BitgetFuturesList.vue";
 import HotEvents from "./HotEvents.vue";
 import HotTopics from "./HotTopics.vue";
 import ConceptEventList from "./ConceptEventList.vue";
@@ -47,7 +52,6 @@ import BKFundFlowChart from "./bkFundFlowChart.vue";
 import ConceptFundFlowChart from "./conceptFundFlowChart.vue";
 import RzrqRank from "./RzrqRank.vue";
 import FuturesPositionChart from "./FuturesPositionChart.vue";
-import BitgetFuturesList from "./BitgetFuturesList.vue";
 
 const route = useRoute()
 const icon = ref('https://raw.githubusercontent.com/ArvinLovegood/go-stock/master/build/appicon.png');
@@ -62,7 +66,13 @@ const telegraphList = ref([])
 const sinaNewsList = ref([])
 const foreignNewsList = ref([])
 const gelonghuiList = ref([])
-const newsInterval = ref(null)
+// 轮询统一走 usePolling：窗口隐藏自动暂停、组件卸载自动清理
+const newsInterval = usePolling(() => {
+  ReFlesh("财联社电报")
+  ReFlesh("新浪财经")
+  ReFlesh("外媒")
+  ReFlesh("格隆汇")
+}, 1000 * 10)
 const common = ref([])
 const america = ref([])
 const europe = ref([])
@@ -139,6 +149,18 @@ function polymarketLdJson(m) {
   })
 }
 const aiSummary = ref(``)
+// AI 思考过程（reasoning_content 增量），与正式输出 aiSummary 分离展示，不参与导出/分享/入库
+const aiSummaryThinking = ref("")
+const aiThinkingExpanded = ref(false)
+const aiThinkingScrollRef = ref(null)
+// 思考折叠条实时预览：最新一行（随流式增量实时刷新）
+const aiThinkingPreview = computed(() => {
+  const s = (aiSummaryThinking.value || '').trimEnd()
+  if (!s) return ''
+  const idx = s.lastIndexOf('\n')
+  const line = (idx >= 0 ? s.slice(idx + 1) : s).trim()
+  return line.length > 80 ? line.slice(0, 80) + '…' : line
+})
 const aiSummaryTime = ref("")
 const modelName = ref("")
 const chatId = ref("")
@@ -154,9 +176,26 @@ const promptTemplates = ref([])
 const industryRanks = ref([])
 const sort = ref("0")
 const nowTab = ref("市场快讯")
-const indexInterval = ref(null)
-const indexIndustryRank = ref(null)
-const tradingCheckInterval = ref(null)
+const indexInterval = usePolling(() => {
+  getIndex()
+}, 3000)
+const indexIndustryRank = usePolling(() => {
+  industryRank()
+}, 1000 * 10)
+const tradingCheckInterval = usePolling(async () => {
+  const [cn, hk, us] = await Promise.all([
+    IsTradingTime().catch(() => false),
+    IsHKTradingTime().catch(() => false),
+    IsUSTradingTime().catch(() => false)
+  ])
+  const anyTrading = cn || hk || us
+  if (anyTrading && !tradingTimersRunning.value) {
+    startTradingTimers()
+  } else if (!anyTrading && tradingTimersRunning.value) {
+    stopTradingTimers()
+  }
+}, 60000)
+const tradingTimersRunning = ref(false)
 const mdPreviewRef = ref(null)
 const aiResultScrollRef = ref(null)
 const stockCode= ref('')
@@ -256,34 +295,18 @@ onBeforeUnmount(() => {
   eventCleanups.length = 0
   resetSummaryBuffer()
   stopTradingTimers()
-  if (newsInterval.value) {
-    clearInterval(newsInterval.value)
-    newsInterval.value = null
-  }
-  if (tradingCheckInterval.value) {
-    clearInterval(tradingCheckInterval.value)
-  }
 })
 
 function startTradingTimers() {
-  stopTradingTimers()
-  indexInterval.value = setInterval(() => {
-    getIndex()
-  }, 3000)
-  indexIndustryRank.value = setInterval(() => {
-    industryRank()
-  }, 1000 * 10)
+  indexInterval.start()
+  indexIndustryRank.start()
+  tradingTimersRunning.value = true
 }
 
 function stopTradingTimers() {
-  if (indexInterval.value) {
-    clearInterval(indexInterval.value)
-    indexInterval.value = null
-  }
-  if (indexIndustryRank.value) {
-    clearInterval(indexIndustryRank.value)
-    indexIndustryRank.value = null
-  }
+  indexInterval.stop()
+  indexIndustryRank.stop()
+  tradingTimersRunning.value = false
 }
 
 onUnmounted(() => {
@@ -371,13 +394,29 @@ function industryRank() {
 
 let analysisFailed = false
 
-// [007/41ab84b] 中断状态跟踪：isSummaryStreaming 表示当前有进行中的总结流（控制"中断"按钮显隐）；
+// 中断状态跟踪：isSummaryStreaming 表示当前有进行中的总结流（控制"中断"按钮显隐）；
 // cancelledOldPending 标记"再次总结"刚取代了旧流，下一条 CANCELLED 属于旧流的退出通知，
 // 不应把新请求的界面状态误标为"已中断"。
 const isSummaryStreaming = ref(false)
+// 思考区展开且分析中时自动滚动到底部（必须在 isSummaryStreaming 声明之后：watch 注册时立即求值 getter）
+watch(() => aiSummaryThinking.value, () => {
+  if (!summaryModal.value || !isSummaryStreaming.value || !aiThinkingExpanded.value) return
+  nextTick(() => {
+    const el = aiThinkingScrollRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+})
 let cancelledOldPending = false
 
 const SUMMARY_EVENT = "summaryStockNews"
+
+// 合约行情相关页签（永续合约/美股永续/美股合约）仅在定制版本编译（wails build -tags custom）下显示
+const isCustomBuild = ref(false)
+GetVersionInfo().then(result => {
+  isCustomBuild.value = result.customBuild === true
+}).catch(err => {
+  console.error("GetVersionInfo error:", err)
+})
 
 function abortSummary() {
   if (!isSummaryStreaming.value) return
@@ -388,12 +427,16 @@ function abortSummary() {
 function reAiSummary() {
   resetSummaryBuffer()
   aiSummary.value = ""
+  aiSummaryThinking.value = ""
+  aiThinkingExpanded.value = false
   analysisFailed = false
   summaryModal.value = true
   loading.value = true
   isSummaryStreaming.value = true
   cancelledOldPending = true
   analysisStatus.value = "正在连接AI服务..."
+  isSummaryStreaming.value = true
+  cancelledOldPending = true
   SummaryStockNews(question.value,aiConfigId.value, sysPromptId.value,enableTools.value,thinkingMode.value,SUMMARY_EVENT,"","","")
 }
 
@@ -463,12 +506,13 @@ function resetSummaryBuffer() {
   summaryBuffer = ""
 }
 
-onEvent("summaryStockNews", async (msg) => {
+EventsOn(SUMMARY_EVENT, async (msg) => {
   if (msg === "DONE") {
     // 结束前先落盘缓冲区，保证保存/展示的内容完整
     flushSummaryBuffer()
     loading.value = false
     isSummaryStreaming.value = false
+    cancelledOldPending = false
     message.destroyAll()
     if (analysisFailed) {
       // 分析过程出错（网络/模型服务/超时），不能提示"分析完成"，也不保存错误内容
@@ -529,7 +573,8 @@ onEvent("summaryStockNews", async (msg) => {
       appendSummaryChunk(msg.content)
     }
     if (msg.reasoning_content) {
-      appendSummaryChunk(msg.reasoning_content)
+      // 思考过程与正式输出分离：只进思考区，不进正文（分享/导出/入库仅含正文）
+      aiSummaryThinking.value += msg.reasoning_content
     }
     if (msg.extraContent) {
       appendSummaryChunk(msg.extraContent)
@@ -569,9 +614,37 @@ function saveAsMarkdown() {
   })
 }
 
+// 分享目标下拉：社区网站（提示词广场）或弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+// 分享到聊天室的进行中状态：长文本转图片上传耗时，按钮 loading 防重复点击
+const shareDanmuLoading = ref(false)
+
+async function onShareTargetSelect(key) {
+  if (key === 'danmu') {
+    if (!aiSummary.value?.trim()) {
+      message.warning('暂无可分享的 AI 总结内容')
+      return
+    }
+    if (isShareInFlight()) {
+      message.warning('分享正在处理中，请稍候')
+      return
+    }
+    shareDanmuLoading.value = true
+    try {
+      await shareToDanmuChat(aiSummary.value)
+    } finally {
+      shareDanmuLoading.value = false
+    }
+  } else {
+    share()
+  }
+}
+
 function share() {
-  ShareAnalysis('市场资讯', '市场资讯').then(msg => {
-    //message.info(msg)
+  ShareAnalysis('市场资讯', '市场资讯').then(msg => {    //message.info(msg)
     notify.info({
       avatar: () =>
           h(NAvatar, {
@@ -966,7 +1039,13 @@ function ReFlesh(source) {
           <n-tab-pane name="美股" tab="美股">
             <HotStockList :market-type="'11'"/>
           </n-tab-pane>
-          <n-tab-pane name="美股合约" tab="美股合约">
+          <n-tab-pane v-if="!isCustomBuild" name="永续合约" tab="永续合约">
+            <BinanceFuturesList :dark-theme="darkTheme" market="crypto"/>
+          </n-tab-pane>
+          <n-tab-pane v-if="!isCustomBuild" name="美股永续" tab="美股永续">
+            <BinanceFuturesList :dark-theme="darkTheme" market="tradfi"/>
+          </n-tab-pane>
+          <n-tab-pane v-if="!isCustomBuild" name="美股合约" tab="美股合约">
             <BitgetFuturesList :dark-theme="darkTheme"/>
           </n-tab-pane>
           <n-tab-pane name="热门话题" tab="热门话题">
@@ -1050,9 +1129,21 @@ function ReFlesh(source) {
   </n-card>
   <n-modal transform-origin="center" v-model:show="summaryModal" preset="card" style="width: 800px;max-width: calc(100vw - 32px);"
            :title="'AI市场资讯总结'">
+    <!-- 思考过程：与正式输出分离；默认折叠显示最新一行，展开后小区域自动滚动；不参与导出/分享/入库 -->
+    <div v-if="aiSummaryThinking" class="ai-think" :class="{ 'ai-think--dark': darkTheme }">
+      <div class="ai-think__head" @click="aiThinkingExpanded = !aiThinkingExpanded">
+        <n-flex :size="6" align="center" :wrap="false" style="flex: 1; min-width: 0">
+          <n-spin v-if="isSummaryStreaming" :size="11" />
+          <span style="white-space: nowrap">💭 思考过程{{ isSummaryStreaming ? '（输出中）' : '' }}</span>
+          <span v-if="aiThinkingPreview" class="ai-think__preview">{{ aiThinkingPreview }}</span>
+        </n-flex>
+        <span class="ai-think__toggle">{{ aiThinkingExpanded ? '收起 ▲' : '展开 ▼' }}</span>
+      </div>
+      <div v-show="aiThinkingExpanded" ref="aiThinkingScrollRef" class="ai-think__body">{{ aiSummaryThinking }}</div>
+    </div>
     <n-spin size="small" :show="loading && !aiSummary">
       <div ref="aiResultScrollRef" style="height: 440px;max-height: 60vh;text-align: left;overflow-y: auto;">
-        <MdPreview ref="mdPreviewRef" :modelValue="aiSummary" :theme="theme"/>
+        <AsyncMdPreview ref="mdPreviewRef" :modelValue="aiSummary" :theme="theme"/>
       </div>
     </n-spin>
     <template #footer>
@@ -1109,7 +1200,9 @@ function ReFlesh(source) {
         <n-button v-if="isSummaryStreaming" size="tiny" type="error" @click="abortSummary">中断</n-button>
         <n-button size="tiny" type="success" @click="copyToClipboard">复制到剪切板</n-button>
         <n-button size="tiny" type="primary" @click="saveAsMarkdown">保存为Markdown文件</n-button>
-        <n-button size="tiny" type="error" @click="share">分享到项目社区</n-button>
+        <n-dropdown trigger="click" :options="shareTargetOptions" @select="onShareTargetSelect">
+          <n-button size="tiny" type="error" :loading="shareDanmuLoading">分享</n-button>
+        </n-dropdown>
       </n-flex>
     </template>
   </n-modal>
@@ -1189,5 +1282,60 @@ function ReFlesh(source) {
   height: 100%;
   box-sizing: border-box;
   padding: 4px 0 0 0;
+}
+
+/* AI 思考过程折叠区（与K线AI分析同款）：默认一条实时预览，展开后小区域滚动；不参与导出/分享 */
+.ai-think {
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.ai-think--dark {
+  border-color: #27272a;
+  background: #141414;
+}
+.ai-think__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(148, 163, 184, 0.08);
+  color: #64748b;
+}
+.ai-think--dark .ai-think__head {
+  color: #94a3b8;
+}
+.ai-think__toggle {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+.ai-think__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+.ai-think__body {
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+.ai-think--dark .ai-think__body {
+  color: #94a3b8;
 }
 </style>

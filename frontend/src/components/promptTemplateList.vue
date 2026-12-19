@@ -14,9 +14,8 @@ import {
 import { EventsEmit } from "../../wailsjs/runtime";
 import { scopedKey } from "../utils/auth.js";
 import {NButton, NInput, NTag, NText, NSwitch, useMessage, useNotification,useDialog, NModal, NCard, NForm, NFormItem, NSpace, NPopover, NTable, NTooltip, NStatistic, NGrid, NGridItem, NDivider, NGradientText, NAlert, NSelect} from "naive-ui";
-import * as echarts from 'echarts';
-import { MdEditor, MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/style.css'
+import * as echarts from "../echartsSetup";
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 
 const notify = useNotification()
 const message = useMessage()
@@ -103,7 +102,7 @@ const columnsRef = ref([
         trigger: () => h('span', {
           style: 'display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;'
         }, row.content),
-        default: () => h(MdPreview, {
+        default: () => h(AsyncMdPreview, {
           style:'text-align: left;',
           modelValue: row.content,
           theme: editorTheme.value
@@ -193,7 +192,7 @@ const shareDataRef = reactive({
   loading: false
 })
 
-const promptPlazaApiBase = ref('') // 由后端配置下发，不写死域名（上游 3a92553）；空串时后端按默认地址处理
+const promptPlazaApiBase = ref('') // 由后端配置下发，不写死域名；为空时后端按默认地址处理
 
 function query({ page, pageSize = 10, name = "", type = "", content = "" }) {
   return new Promise((resolve) => {
@@ -551,7 +550,7 @@ function renderBacktestChart(stat) {
 </script>
 
 <template>
-  <div>
+  <div class="full-height-page">
     <!-- 搜索区域 -->
     <n-space vertical style="margin-bottom: 16px">
       <n-space>
@@ -575,7 +574,7 @@ function renderBacktestChart(stat) {
       :row-key="(rowData) => rowData.ID"
       @update:page="handlePageChange"
       flex-height
-      style="height: calc(100vh - 250px)"
+      style="height: 100%"
     />
 
     <!-- 编辑/新增模态框 -->
@@ -588,7 +587,7 @@ function renderBacktestChart(stat) {
           <n-select v-model:value="modalDataRef.formData.type" :options="promptTypeOptions" placeholder="请选择提示词类型"/>
         </n-form-item>
         <n-form-item label="模板内容" required>
-          <MdEditor
+          <AsyncMdEditor
             v-model="modalDataRef.formData.content"
             style="height: 400px"
             :theme="editorTheme"
@@ -625,20 +624,20 @@ function renderBacktestChart(stat) {
         <n-grid :cols="4" :x-gap="12" style="margin-bottom: 12px;">
           <n-grid-item><n-statistic label="综合评分" :value="backtestModalRef.stat.score ?? 0"><template #suffix>/100</template></n-statistic></n-grid-item>
           <n-grid-item><n-statistic label="已回测推荐" :value="backtestModalRef.stat.total" /></n-grid-item>
-          <n-grid-item><n-statistic label="超额胜率" :value="backtestModalRef.stat.excessWinRate ? backtestModalRef.stat.excessWinRate.toFixed(1) : 0" suffix="%" /></n-grid-item>
-          <n-grid-item><n-statistic label="绝对胜率" :value="backtestModalRef.stat.winRate ? backtestModalRef.stat.winRate.toFixed(1) : 0" suffix="%" /></n-grid-item>
+          <n-grid-item><n-statistic label="超额胜率" :value="backtestModalRef.stat.excessWinRate ? backtestModalRef.stat.excessWinRate.toFixed(1) : 0"><template #suffix>%</template></n-statistic></n-grid-item>
+          <n-grid-item><n-statistic label="绝对胜率" :value="backtestModalRef.stat.winRate ? backtestModalRef.stat.winRate.toFixed(1) : 0"><template #suffix>%</template></n-statistic></n-grid-item>
         </n-grid>
         <n-grid :cols="4" :x-gap="12" style="margin-bottom: 12px;">
-          <n-grid-item><n-statistic label="平均收益率" :value="backtestModalRef.stat.avgReturn ?? 0" suffix="%" /></n-grid-item>
-          <n-grid-item><n-statistic label="平均超额收益" :value="backtestModalRef.stat.avgExcess ?? 0" suffix="%" /></n-grid-item>
-          <n-grid-item><n-statistic label="波动率(σ)" :value="backtestModalRef.stat.volatility ?? 0" suffix="%" /></n-grid-item>
+          <n-grid-item><n-statistic label="平均收益率" :value="backtestModalRef.stat.avgReturn ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
+          <n-grid-item><n-statistic label="平均超额收益" :value="backtestModalRef.stat.avgExcess ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
+          <n-grid-item><n-statistic label="波动率(σ)" :value="backtestModalRef.stat.volatility ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
           <n-grid-item><n-statistic label="稳定性CV" :value="fmtCV(backtestModalRef.stat.cv)" /></n-grid-item>
         </n-grid>
         <n-grid :cols="4" :x-gap="12" style="margin-bottom: 12px;">
-          <n-grid-item><n-statistic label="收益中位数" :value="backtestModalRef.stat.medianReturn ?? 0" suffix="%" /></n-grid-item>
+          <n-grid-item><n-statistic label="收益中位数" :value="backtestModalRef.stat.medianReturn ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
           <n-grid-item><n-statistic label="简版夏普" :value="backtestModalRef.stat.sharpe ?? 0" /></n-grid-item>
-          <n-grid-item><n-statistic label="最大回撤" :value="backtestModalRef.stat.maxDrawdown ?? 0" suffix="%" /></n-grid-item>
-          <n-grid-item><n-statistic label="累计收益" :value="backtestModalRef.stat.cumReturn ?? 0" suffix="%" /></n-grid-item>
+          <n-grid-item><n-statistic label="最大回撤" :value="backtestModalRef.stat.maxDrawdown ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
+          <n-grid-item><n-statistic label="累计收益" :value="backtestModalRef.stat.cumReturn ?? 0"><template #suffix>%</template></n-statistic></n-grid-item>
         </n-grid>
         <n-divider title-placement="left"><n-gradient-text type="info">等权组合净值曲线（{{ backtestModalRef.stat.periodDays }}日周期，{{ backtestModalRef.stat.sampleCount }} 个样本，{{ backtestModalRef.stat.firstTime }} ~ {{ backtestModalRef.stat.lastTime }}）</n-gradient-text></n-divider>
         <div id="promptBacktestEquityChart" style="width: 100%; height: 260px;"></div>

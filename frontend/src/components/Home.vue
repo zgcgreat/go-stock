@@ -4,12 +4,14 @@ import {GetConfig, GetTelegraphList, ReFleshTelegraphList} from "../services/wai
 import {EventsOff, EventsOn} from "../services/wails-bridge.js";
 import {format} from 'date-fns';
 import {zhCN} from 'date-fns/locale';
+import {ChevronDownOutline, ChevronForwardOutline} from "@vicons/ionicons5";
 import AnalyzeMartket from "./AnalyzeMartket.vue";
 import ConceptEventList from "./ConceptEventList.vue";
 import RzrqRank from "./RzrqRank.vue";
 import NewsList from "./newsList.vue";
 import BKFundFlowChart from "./bkFundFlowChart.vue";
 import ConceptFundFlowChart from "./conceptFundFlowChart.vue";
+import { usePolling } from '../utils/usePolling'
 
 const darkTheme = ref(false)
 const telegraphList = ref([])
@@ -28,9 +30,7 @@ function toggleFundFlow() {
   localStorage.setItem('fundFlowChartsVisible', fundFlowVisible.value ? '1' : '0')
 }
 
-let timer = null
-// 029：Web 端 EventsOff 是 no-op，保存 EventsOn 的 cleanup 用于真正解绑。
-let newsEventCleanup = null
+const clockTimer = usePolling(updateTime, 1000)
 
 onBeforeMount(() => {
   GetConfig().then(res => {
@@ -41,7 +41,7 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
-  timer = setInterval(updateTime, 1000)
+  clockTimer.start()
   GetTelegraphList("财联社电报").then(res => {
     telegraphList.value = res || []
   }).catch(err => {
@@ -58,9 +58,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (timer) {
-    clearInterval(timer)
-  }
+  clockTimer.stop()
   EventsOff("newTelegraph")
   // 029：Web 端 EventsOff 是 no-op，cleanup 才是真正解绑。
   if (typeof newsEventCleanup === 'function') newsEventCleanup()
@@ -75,7 +73,7 @@ function refreshTelegraph() {
 </script>
 
 <template>
-  <n-card size="small" style="--wails-draggable:no-drag">
+  <n-card class="home-page-card" size="small" style="--wails-draggable:no-drag">
     <template #header>
       <n-flex align="center" :wrap="false">
         <n-text strong>首页</n-text>
@@ -84,7 +82,7 @@ function refreshTelegraph() {
       </n-flex>
     </template>
 
-    <n-flex vertical :size="12">
+    <n-flex class="home-page-body" vertical :size="12">
       <!-- 大盘分析：全球股指跑马灯 + 市场情绪 + 涨跌停/分时/融资融券走势 -->
       <AnalyzeMartket :dark-theme="darkTheme" :chart-height="280"/>
 
@@ -103,14 +101,14 @@ function refreshTelegraph() {
       </n-flex>
 
       <!-- 每日炒作题材 + 融资融券 + 财联社电报 三列等高 -->
-      <n-flex :size="12" :wrap="false" style="align-items: stretch;">
-        <div class="thin-scroll" style="flex: 1; min-width: 0; max-height: 600px; overflow-y: auto;">
+      <n-flex class="home-page-panels" :size="12" :wrap="false" style="align-items: stretch;">
+        <div class="thin-scroll" style="flex: 1; min-width: 0; height: 100%; overflow-y: auto;">
           <ConceptEventList/>
         </div>
-        <div class="thin-scroll" style="flex: 1; min-width: 0; max-height: 600px; overflow-y: auto;">
+        <div class="thin-scroll" style="flex: 1; min-width: 0; height: 100%; overflow-y: auto;">
           <NewsList :newsList="telegraphList" :headerTitle="'财联社电报'" @update:message="refreshTelegraph"/>
         </div>
-        <div class="thin-scroll" style="flex: 1; min-width: 0; max-height: 600px; overflow-y: auto;">
+        <div class="thin-scroll" style="flex: 1; min-width: 0; height: 100%; overflow-y: auto;">
           <RzrqRank :dark-theme="darkTheme"/>
         </div>
       </n-flex>
@@ -119,6 +117,24 @@ function refreshTelegraph() {
 </template>
 
 <style scoped>
+.home-page-card :deep(.n-card-content) {
+  height: 100%;
+  min-height: 0;
+  /* 首页内容（图表 + 面板）超出视口时允许整页滚动 */
+  overflow-y: auto;
+}
+.home-page-body {
+  min-height: 100%;
+}
+.home-page-body {
+  display: flex;
+  flex-direction: column;
+}
+.home-page-panels {
+  flex: 1 1 0;
+  /* 三列面板最小高度：避免被上方图表挤压到只剩两行内容（用户反馈 #6） */
+  min-height: 320px;
+}
 :deep(.thin-scroll) {
   scrollbar-width: none;
 }

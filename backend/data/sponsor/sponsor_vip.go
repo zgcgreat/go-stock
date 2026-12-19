@@ -21,24 +21,23 @@ import (
 	"go-stock/backend/logger"
 )
 
-// DefaultSponsorAESKeyHex 占位密钥，仅用于社区自行编译、未注入正式密钥的场景：
-// 正式密钥必须通过构建期 ldflags（-X main.BuildKey=...）注入，不落在仓库里。
-// 未注入时赞助码解密必然失败，因此启动日志会给出明确告警（见 main.checkDir）。
-// 与 main.checkDir / web/main.go 在 BuildKey 为空时的回退值一致，
-// 供 ai-assistant-web 等独立进程解密本地配置中的赞助码。
+// DefaultSponsorAESKeyHex 兼容旧版赞助码的内置解密密钥，供未注入构建密钥的场景使用。
 const DefaultSponsorAESKeyHex = "cc1e0d684e32f176c56ff1fcf384dcd9"
 
 // DefaultSponsorEd25519PubKeyHex v2 赞助码离线验签公钥（32 字节 hex）。
-// 仅用于验签，即使被反编译也无法伪造赞助码；私钥由服务端独占保管。
 const DefaultSponsorEd25519PubKeyHex = "e6620cd859828f582f8a496cbeedeb0a728e8801dddac5062206ac1d8d540acf"
 
-// SponsorCodeV2Prefix v2 非对称签名赞助码前缀，用于与 v1（纯 hex AES 密文）区分。
+// SponsorCodeV2Prefix v2 赞助码前缀。
 const SponsorCodeV2Prefix = "v2."
 
-// SponsorDecryptKeyHex 由主程序在启动时同步为 ldflags 注入的 BuildKey；为空则使用 DefaultSponsorAESKeyHex。
+// SponsorV1Cutoff V1 赞助码停用线：北京时间 2026-12-01 00:00:00 及以后签发的 V1 码一律拒绝。
+// 12 月起本地只认 v2 签名码；此前签发的旧 V1 码继续可用。与服务端停用线保持一致。
+var SponsorV1Cutoff = time.Date(2026, 12, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+// SponsorDecryptKeyHex 由主程序在启动时注入；为空则使用 DefaultSponsorAESKeyHex。
 var SponsorDecryptKeyHex string
 
-// SponsorVerifyPubKeyHex 可选覆盖默认 Ed25519 公钥（主要用于单元测试）；为空时使用 DefaultSponsorEd25519PubKeyHex。
+// SponsorVerifyPubKeyHex 可选覆盖默认验签公钥（主要用于单元测试）；为空时使用 DefaultSponsorEd25519PubKeyHex。
 var SponsorVerifyPubKeyHex string
 
 // 赞助码校验失败的原因分类，便于上层给出可自行排查的提示：
@@ -47,6 +46,9 @@ var (
 	ErrSponsorCodeEmpty   = errors.New("赞助码为空")
 	ErrSponsorCodeFormat  = errors.New("赞助码格式不正确（含非 hex 字符）")
 	ErrSponsorCodeDecrypt = errors.New("赞助码解密失败（密钥不匹配）")
+	// ErrSponsorCodeV1Banned 停用线后签发的 V1 码一律拒绝；
+	// 提示刻意模糊，不暴露规则细节，避免给试错者提供反馈
+	ErrSponsorCodeV1Banned = errors.New("赞助码无效，请输入正确的赞助码")
 )
 
 // sponsorInvisibleRunes 复制粘贴时容易被带进来、又看不出来的字符：
@@ -154,7 +156,27 @@ func VerifySponsorCodeV2(sponsorCode, pubKeyHex string) ([]byte, error) {
 	return payload, nil
 }
 
+// checkV1SponsorCodeBanned 校验 V1 码签发时间是否已过停用线。
+func checkV1SponsorCodeBanned(raw []byte) error {
+	var info map[string]any
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return nil
+	}
+	issued, ok := parseSponsorTime(info["vipAuthTime"])
+	if !ok {
+		issued, ok = parseSponsorTime(info["vipStartTime"])
+	}
+	if !ok {
+		return nil
+	}
+	if !issued.Before(SponsorV1Cutoff) {
+		return ErrSponsorCodeV1Banned
+	}
+	return nil
+}
+
 // DecodeSponsorCode 统一解析赞助码：v2. 前缀走 Ed25519 验签，其余走 v1 AES-ECB 解密以兼容老版本赞助码。
+// V1 码解密成功后追加停用线校验：2026-12-01 及以后签发的一律拒绝（与go-stock-server 服务端规则一致）。
 func DecodeSponsorCode(sponsorCode, aesKeyHex string) ([]byte, error) {
 	normalized := NormalizeSponsorCode(sponsorCode)
 	if normalized == "" {
@@ -167,7 +189,14 @@ func DecodeSponsorCode(sponsorCode, aesKeyHex string) ([]byte, error) {
 		}
 		return VerifySponsorCodeV2(normalized, pubHex)
 	}
-	return SafeDecryptSponsorCode(normalized, aesKeyHex)
+	raw, err := SafeDecryptSponsorCode(normalized, aesKeyHex)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkV1SponsorCodeBanned(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // SponsorVipStatus 赞助权益的权威判定结果。
@@ -269,6 +298,10 @@ func EffectiveSponsorVipStatus() SponsorVipStatus {
 	if sponsorCode == "" {
 		return SponsorVipStatus{Reason: "未配置赞助码"}
 	}
+	keyHex := strings.TrimSpace(SponsorDecryptKeyHex)
+	if keyHex == "" {
+		keyHex = DefaultSponsorAESKeyHex
+	}
 	raw, err := DecodeSponsorCode(sponsorCode, keyHex)
 	if err != nil || len(raw) == 0 {
 		return SponsorVipStatus{Reason: fmt.Sprintf("赞助码校验失败：%v", err)}
@@ -277,7 +310,12 @@ func EffectiveSponsorVipStatus() SponsorVipStatus {
 	if err := json.Unmarshal(raw, &info); err != nil {
 		return SponsorVipStatus{Reason: fmt.Sprintf("赞助码内容解析失败：%v", err)}
 	}
-	return EvaluateSponsorVipInfo(info)
+	status := EvaluateSponsorVipInfo(info)
+	if !status.Active {
+		// 只记录等级与原因，不记录赞助码本身
+		logger.SugaredLogger.Warnf("赞助码权益未生效: level=%d reason=%s", status.Level, status.Reason)
+	}
+	return status
 }
 
 // EffectiveSponsorVipLevel 根据设置中的 sponsorCode 解析 VIP 等级并判断当前是否有效。

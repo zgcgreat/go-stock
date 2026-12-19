@@ -79,7 +79,9 @@ var toolGroupMap = map[string]ToolGroup{
 
 	"QueryZhishu": GroupMarket,
 
-	"QueryMacro": GroupMarket,
+	"QueryMacro":               GroupMarket,
+	"GetWorldBankIndicator":    GroupMarket,
+	"GetTreasuryExchangeRates": GroupMarket,
 
 	// 037 上游同步：世界银行宏观指标 / 美财政部汇率（公开数据）
 	"GetWorldBankIndicator":    GroupMarket,
@@ -126,7 +128,9 @@ var toolGroupMap = map[string]ToolGroup{
 
 	"QueryInsResearch": GroupNewsResearch,
 
-	"SearchNews": GroupNewsResearch,
+	"SearchNews":             GroupNewsResearch,
+	"SearchYahooStockNews":   GroupNewsResearch,
+	"GetBloombergMarketNews": GroupNewsResearch,
 
 	// 037 上游同步：Yahoo 个股新闻 / 彭博市场新闻（公开数据）
 	"SearchYahooStockNews":   GroupNewsResearch,
@@ -403,8 +407,7 @@ var groupKeywordsList = []groupKeywords{
 		"问财", "同花顺", "行情查询", "行情数据",
 		"热点", "题材", "市场热点", "热点发现", "热点板块",
 		"指数行情", "指数点位", "沪深300", "创业板指", "中证500",
-		"宏观", "GDP", "CPI", "PPI", "PMI", "社融", "M2", "LPR",
-		"世界银行", "汇率", "美元", "通胀", "失业率",
+		"宏观", "GDP", "CPI", "PPI", "PMI", "社融", "M2", "LPR", "世界银行", "汇率", "美元", "通胀", "失业率",
 		"期货", "期权", "波动率", "持仓", "行权",
 		"北向资金", "南向资金", "沪深港通", "沪股通", "深股通", "港股通", "AH溢价",
 		"大盘情绪", "市场情绪", "赚钱效应", "涨跌停分布", "指数分时", "两市成交", "板块异动",
@@ -435,8 +438,7 @@ var groupKeywordsList = []groupKeywords{
 		"成分股", "板块成分", "概念成分",
 	}},
 	{GroupNewsResearch, []string{
-		"新闻", "资讯", "消息", "公告", "研报", "研究报告",
-		"彭博", "Bloomberg",
+		"新闻", "资讯", "消息", "公告", "研报", "研究报告", "彭博", "Bloomberg",
 		"最新动态", "政策动态", "行业趋势",
 		"政策", "部委", "国务院", "政策利好", "政策利空",
 		"券商", "机构观点", "分析师", "评级",
@@ -480,6 +482,15 @@ var groupKeywordsList = []groupKeywords{
 		"生成图片", "转成图片", "转为图片", "导出图片", "保存为图片", "图片形式", "长图", "渲染图片", "markdown转图片",
 		"自定义策略", "策略库", "保存策略", "删除策略",
 		"导出Excel", "导出excel", "导出表格", "存成表格", "Excel文件", "xlsx",
+	}},
+	{GroupCrypto, []string{
+		"币安", "币安合约", "币安永续", "永续", "永续合约", "合约行情",
+		"USDT", "USDC", "加密货币", "数字货币", "加密资产", "加密",
+		"比特币", "以太坊", "狗狗币", "瑞波币", "山寨币", "主流币",
+		"BTC", "ETH", "SOL", "BNB", "DOGE",
+		"美股永续", "美股合约", "资金费率", "未平仓", "多空比", "bn:",
+		"OKX", "欧易", "ok:", "挂单", "撤单", "杠杆", "开多", "开空", "平仓",
+		"币润", "交易所公告",
 	}},
 	{GroupCrypto, []string{
 		"币安", "币安合约", "币安永续", "永续", "永续合约", "合约行情",

@@ -13,9 +13,9 @@
  * 也可用 v-model:show 受控，但推荐用 ref.open() 一行调用。
  */
 import {computed, h, nextTick, onBeforeUnmount, reactive, ref, watch} from 'vue'
-import * as echarts from 'echarts'
+import * as echarts from "../echartsSetup";
 import {NEmpty, NModal, NSpin, NTag, NText, useMessage} from 'naive-ui'
-import {GetTdxUnusualStockProfile} from '../../wailsjs/go/main/App'
+import { GetTdxUnusualStockProfile } from '../../wailsjs/go/main/StockService'
 
 const props = defineProps({
   // 深色主题：父组件传入，用于图表文字/轴线取色

@@ -2,9 +2,127 @@ package data
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/duke-git/lancet/v2/convertor"
+	"github.com/tidwall/gjson"
+
+	toolkit "go-stock/backend/data/toolkit"
 )
+
+// OpenAI 直连模式 AI 工具域（backend/data/tools，package tools）的桥接文件。
+//
+// 工具 Schema（Tools / ToolsForQuestion）、工具处理函数注册表（RegisterToolHandler）及各 tool_*.go 处理函数
+// 已拆至子包 backend/data/tools，依赖方向为 tools → data；data 包不得反向 import tools（会成环）。
+//   - tools 子包无法调用 data 的未导出符号：本文件提供导出转发（模式同 subpackage_bridge.go / tdx_bridge.go）。
+//   - 工具处理函数对 news / eastmoney / fund / kline / signal 子包的调用为直接 import 对应子包；
+//     仅 tdx 域因 tools → tdx 会成环（tdx 依赖 tools 注册工具处理器），仍经 TdxHooks 钩子表调用，
+//     并以「钩子表名 + 未导出方法名首字母大写」命名的导出函数转发，行为与包内调用完全一致（未注册时告警并返回零值，不 panic）。
+
+// ---- 原定义在 tool_agent_extra.go / tool_stock_codes_parallel.go、同时被 data 留存代码使用的通用辅助 ----
+// tdx_bridge.go 的导出包装 SendToolCallLog / ParallelStockToolSections / ParseStockCodesFromToolArgs 依赖这些未导出实现，
+// 故实现保留在 data 包；tools 子包经 tdx_bridge.go 既有的导出包装调用。
+
+// toolStockParallelWorkers 多只股票并行查询时的并发上限，避免对外部接口造成过大压力。
+const toolStockParallelWorkers = 3
+
+func dedupeStockCodesKeepOrder(codes []string) []string {
+	seen := make(map[string]struct{}, len(codes))
+	out := make([]string, 0, len(codes))
+	for _, c := range codes {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if _, ok := seen[c]; ok {
+			continue
+		}
+		seen[c] = struct{}{}
+		out = append(out, c)
+	}
+	return out
+}
+
+// parseStockCodesFromToolArgs 解析工具参数中的股票代码：
+// 优先使用 stockCodes 数组；否则将 singleKey 对应字段按英文逗号拆分为多只。
+// 若两者都有内容，合并后按出现顺序去重。
+func parseStockCodesFromToolArgs(funcArguments string, singleKey string) []string {
+	root := gjson.Parse(funcArguments)
+	var raw []string
+	if arr := root.Get("stockCodes"); arr.IsArray() {
+		for _, item := range arr.Array() {
+			s := strings.TrimSpace(item.String())
+			if s != "" {
+				raw = append(raw, s)
+			}
+		}
+	}
+	single := strings.TrimSpace(root.Get(singleKey).String())
+	if single != "" {
+		for _, p := range strings.Split(single, ",") {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				raw = append(raw, p)
+			}
+		}
+	}
+	return dedupeStockCodesKeepOrder(raw)
+}
+
+// parallelStockToolSections 对多只股票并行执行 fn，按 codes 原始顺序拼接非空结果。
+func parallelStockToolSections(codes []string, fn func(code string) string) string {
+	n := len(codes)
+	if n == 0 {
+		return ""
+	}
+	if n == 1 {
+		return fn(codes[0])
+	}
+	results := make([]string, n)
+	w := toolStockParallelWorkers
+	if w > n {
+		w = n
+	}
+	sem := make(chan struct{}, w)
+	var wg sync.WaitGroup
+	for i := range codes {
+		i, code := i, codes[i]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[i] = fn(code)
+		}()
+	}
+	wg.Wait()
+	var b strings.Builder
+	for _, s := range results {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\r\n\r\n")
+		}
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
+func sendToolCallLog(ctx *toolkit.ToolContext, toolName, args string) {
+	ctx.Ch <- map[string]any{
+		"code":              1,
+		"question":          ctx.Question,
+		"chatId":            ctx.StreamResponseID,
+		"model":             ctx.Model,
+		"reasoning_content": fmt.Sprintf("\r\n```\r\n🔧 调用工具：%s\n参数：%s\r\n```\r\n", toolName, args),
+		"time":              time.Now().Format(time.DateTime),
+	}
+}
 
 // ---- 供 tools 子包使用的包内函数导出包装 ----
 

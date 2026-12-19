@@ -310,14 +310,6 @@ func hkCategoryFromCode(code string) uint8 {
 	return 31 // 香港主板
 }
 
-type TdxCallAuctionData struct {
-	Time      string `json:"time"`
-	Price     string `json:"price"`
-	Matched   string `json:"matched"`
-	Unmatched string `json:"unmatched"`
-	Flag      string `json:"flag"`
-}
-
 func (t *TdxKLineApi) GetCallAuction(stockCode string, start uint32, count uint32) *[]TdxCallAuctionData {
 	result := &[]TdxCallAuctionData{}
 	if err := t.ensureClient(); err != nil {
@@ -463,13 +455,6 @@ func tdxAdjustFromFlag(adjustFlag string, legacyDefault uint16) uint16 {
 }
 
 // adjustFlagFromVariadic 从 variadic 参数中提取第一个复权标识，未提供时返回空串。
-func adjustFlagFromVariadic(adjustFlag ...string) string {
-	if len(adjustFlag) > 0 {
-		return adjustFlag[0]
-	}
-	return ""
-}
-
 func (t *TdxKLineApi) GetKLineData(stockCode string, klt string, limit int, adjustFlag ...string) *[]KLineData {
 	result := &[]KLineData{}
 	if err := t.ensureClient(); err != nil {
@@ -851,39 +836,6 @@ func (t *TdxKLineApi) GetKLineDataBefore(stockCode string, klt string, limit int
 // 同时支持：
 //   - MAC/东财 day 字段：2026-10-27、2026-10-27 14:35（MAC 分钟线到分钟精度）
 //   - 东财 end 参数：20261027（8 位）、20261027143500（14 位）
-func klineCutoffKey(v string) string {
-	s := strings.TrimSpace(v)
-	if s == "" {
-		return ""
-	}
-	// 形态一：已带分隔符的日期/时间
-	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
-		date := s[:10]
-		if len(s) >= 16 && (s[10] == ' ' || s[10] == 'T') {
-			return date + " " + s[11:16]
-		}
-		return date + " 00:00"
-	}
-	// 形态二：紧凑数字
-	digits := make([]byte, 0, 14)
-	for i := 0; i < len(s) && len(digits) < 14; i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			digits = append(digits, s[i])
-		}
-	}
-	switch len(digits) {
-	case 8:
-		return fmt.Sprintf("%s-%s-%s 00:00", digits[0:4], digits[4:6], digits[6:8])
-	case 14:
-		return fmt.Sprintf("%s-%s-%s %s:%s", digits[0:4], digits[4:6], digits[6:8], digits[8:10], digits[10:12])
-	}
-	return ""
-}
-
-// klineKeyLE 判断已归一化键（klineCutoffKey 的输出）key 是否落在 cut（含）之前。
-// dateOnly（8 位日期 end，cut 归一为 00:00）时只比较日期部分：
-// convertTdxKLine 的 Day 含时分（日线为 15:00），精确到分钟比较会把 end 当日的根误排除。
-// key 为空串（无法解析）视为不在 cut 之前。
 func klineKeyLE(key, cut string, dateOnly bool) bool {
 	if key == "" {
 		return false
@@ -1086,63 +1038,6 @@ func convertTdxKLine(list []proto.SecurityBar) []KLineData {
 	return result
 }
 
-type TdxCompanyInfoSection struct {
-	Name    string `json:"name"`
-	Content string `json:"content"`
-}
-
-type TdxFinanceInfo struct {
-	Market              uint8   `json:"market"`
-	Code                string  `json:"code"`
-	FloatShares         float64 `json:"floatShares"`
-	TotalShares         float64 `json:"totalShares"`
-	EPS                 float64 `json:"eps"`
-	TotalAssets         float64 `json:"totalAssets"`
-	CurrentAssets       float64 `json:"currentAssets"`
-	FixedAssets         float64 `json:"fixedAssets"`
-	IntangibleAssets    float64 `json:"intangibleAssets"`
-	ShareholderCount    float64 `json:"shareholderCount"`
-	CurrentLiabilities  float64 `json:"currentLiabilities"`
-	LongTermLiabilities float64 `json:"longTermLiabilities"`
-	CapitalReserve      float64 `json:"capitalReserve"`
-	TotalEquity         float64 `json:"totalEquity"`
-	OperatingRevenue    float64 `json:"operatingRevenue"`
-	OperatingCost       float64 `json:"operatingCost"`
-	AccountsReceivable  float64 `json:"accountsReceivable"`
-	OperatingProfit     float64 `json:"operatingProfit"`
-	InvestmentIncome    float64 `json:"investmentIncome"`
-	NetCashFlow         float64 `json:"netCashFlow"`
-	Inventory           float64 `json:"inventory"`
-	TotalProfit         float64 `json:"totalProfit"`
-	AfterTaxProfit      float64 `json:"afterTaxProfit"`
-	NetProfit           float64 `json:"netProfit"`
-	UndistributedProfit float64 `json:"undistributedProfit"`
-	NetAssetsPerShare   float64 `json:"netAssetsPerShare"`
-	IPODate             string  `json:"ipoDate"`
-	UpdatedDate         string  `json:"updatedDate"`
-}
-
-type TdxXDXRItem struct {
-	Date            string   `json:"date"`
-	Category        uint8    `json:"category"`
-	Name            string   `json:"name"`
-	Fenhong         *float64 `json:"fenhong"`
-	Peigujia        *float64 `json:"peigujia"`
-	Songzhuangu     *float64 `json:"songzhuangu"`
-	Peigu           *float64 `json:"peigu"`
-	Suogu           *float64 `json:"suogu"`
-	PreFloatShares  *float64 `json:"preFloatShares"`
-	PreTotalShares  *float64 `json:"preTotalShares"`
-	PostFloatShares *float64 `json:"postFloatShares"`
-	PostTotalShares *float64 `json:"postTotalShares"`
-}
-
-type TdxCompanyInfoBundle struct {
-	Sections []TdxCompanyInfoSection `json:"sections"`
-	XDXR     []TdxXDXRItem           `json:"xdxr"`
-	Finance  *TdxFinanceInfo         `json:"finance"`
-}
-
 func (t *TdxKLineApi) GetF10Data(stockCode string) *TdxCompanyInfoBundle {
 	result := &TdxCompanyInfoBundle{}
 	if err := t.ensureClient(); err != nil {
@@ -1269,11 +1164,6 @@ func (t *TdxKLineApi) GetF10Data(stockCode string) *TdxCompanyInfoBundle {
 	return result
 }
 
-type TdxCompanyCategory struct {
-	Name     string `json:"name"`
-	Filename string `json:"filename"`
-}
-
 func (t *TdxKLineApi) GetF10CategoryList(stockCode string) *[]TdxCompanyCategory {
 	result := &[]TdxCompanyCategory{}
 	if err := t.ensureClient(); err != nil {
@@ -1396,17 +1286,6 @@ func init() {
 }
 
 // MACBelongBoardItem 股票所属板块信息
-type MACBelongBoardItem struct {
-	BoardType      string  `json:"boardType" md:"板块类型"`
-	BoardCode      string  `json:"boardCode" md:"板块代码"`
-	BoardName      string  `json:"boardName" md:"板块名称"`
-	Price          float64 `json:"price" md:"板块价格/指数"`
-	PreClose       float64 `json:"preClose" md:"板块昨收"`
-	LimitUpCount   float64 `json:"limitUpCount" md:"涨停数"`
-	LimitDownCount float64 `json:"limitDownCount" md:"跌停数"`
-}
-
-// GetMACSymbolBelongBoard 通过 MAC 行情接口获取股票所属板块信息
 func (t *TdxKLineApi) GetMACSymbolBelongBoard(stockCode string) *[]MACBelongBoardItem {
 	result := &[]MACBelongBoardItem{}
 	if err := t.ensureMACClient(); err != nil {
@@ -1451,26 +1330,6 @@ func (t *TdxKLineApi) GetMACSymbolBelongBoard(stockCode string) *[]MACBelongBoar
 }
 
 // MACCapitalFlowData 通达信MAC资金流向数据（个股，单位：元）
-type MACCapitalFlowData struct {
-	StockCode        string  `md:"股票代码"`
-	TodayMainIn      float64 `md:"今日主力流入"`
-	TodayMainOut     float64 `md:"今日主力流出"`
-	TodayMainNetIn   float64 `md:"今日主力净流入"`
-	TodayRetailIn    float64 `md:"今日散户流入"`
-	TodayRetailOut   float64 `md:"今日散户流出"`
-	TodayRetailNetIn float64 `md:"今日散户净流入"`
-	FiveDayMainBuy   float64 `md:"5日主力买入"`
-	FiveDayMainSell  float64 `md:"5日主力卖出"`
-	FiveDayMainNetIn float64 `md:"5日主力净流入"`
-	FiveDaySuperNet  float64 `md:"5日超大单净流入"`
-	FiveDayLargeNet  float64 `md:"5日大单净流入"`
-	FiveDayMediumNet float64 `md:"5日中单净流入"`
-	FiveDaySmallNet  float64 `md:"5日小单净流入"`
-}
-
-// GetMACCapitalFlow 通过通达信MAC接口获取个股资金流向数据，
-// 包括今日主力/散户流入流出及净流入、5日主力买卖净额与超大/大/中/小单净流入。
-// 主要支持 A 股；港美股 MAC 主客户端不一定支持，失败时返回 nil。
 func (t *TdxKLineApi) GetMACCapitalFlow(stockCode string) *MACCapitalFlowData {
 	if err := t.ensureMACClient(); err != nil {
 		logger.SugaredLogger.Errorf("TdxKLine ensureMACClient error: %v", err)
@@ -1520,19 +1379,6 @@ func (t *TdxKLineApi) GetMACCapitalFlow(stockCode string) *MACCapitalFlowData {
 }
 
 // TdxStockBasic 通达信返回的股票基础信息（代码+名称+昨收+小数位+量单位）
-type TdxStockBasic struct {
-	StockCode    string  // 带市场前缀的小写代码，如 sh600519 / sz000001 / bj430047
-	Code         string  // 不带前缀的纯代码，如 600519
-	Name         string  // 证券名称
-	Market       string  // 市场标识：SH/SZ/BJ
-	PreClose     float64 // 昨收价
-	DecimalPoint int8    // 价格小数位数
-	VolUnit      uint16  // 成交量单位
-}
-
-// GetAllStockList 通过通达信标准行情接口拉取沪深京全市场股票代码+名称列表。
-// 即时性高（新股上市当天即可见），不会被封 IP。仅覆盖 A 股，不含港美股。
-// 返回结果按市场顺序：深圳 -> 上海 -> 北京，已用 types.IsStock 过滤掉指数/债券等非股票标的，场内 ETF 由 IsOnExchangeFund 放行。
 func (t *TdxKLineApi) GetAllStockList() *[]TdxStockBasic {
 	result := &[]TdxStockBasic{}
 	if err := t.ensureClient(); err != nil {
@@ -1591,62 +1437,6 @@ func (t *TdxKLineApi) fetchStockListByMarket(market types.Market, result *[]TdxS
 // 供买卖点扫描 / MASS 预警扫描 / 策略回测的标的池过滤：
 // GetAllStockList 里场内基金（ETF/LOF）由 IsOnExchangeFund 放行，
 // 这里按代码前缀统一剔除基金、债券（可转债/国债/公司债）、B 股等非个股标的。
-func isAShareStock(st TdxStockBasic) bool {
-	code := st.Code
-	if len(code) != 6 {
-		return false
-	}
-	switch st.Market {
-	case "SH":
-		switch code[:3] {
-		case "600", "601", "603", "605", "688", "689": // 沪主板 A 股 / 科创板
-			return true
-		}
-	case "SZ":
-		switch code[:3] {
-		case "000", "001", "002", "003", "300", "301", "302": // 深主板 / 创业板
-			return true
-		}
-	case "BJ":
-		switch code[:2] {
-		case "43", "83", "87", "92": // 北交所（含 920 新段）
-			return true
-		}
-	}
-	return false
-}
-
-// boardOf 返回 A 股个股所属板块：main=主板 gem=创业板 star=科创板 bj=北交所。
-// 供买卖点扫描 / MASS 预警扫描 / 策略回测的「板块细分」过滤使用。
-func boardOf(st TdxStockBasic) string {
-	if st.Market == "BJ" {
-		return "bj"
-	}
-	if len(st.Code) != 6 {
-		return ""
-	}
-	switch st.Market {
-	case "SH":
-		switch st.Code[:3] {
-		case "688", "689":
-			return "star" // 科创板
-		case "600", "601", "603", "605":
-			return "main" // 沪主板
-		}
-	case "SZ":
-		switch st.Code[:3] {
-		case "300", "301", "302":
-			return "gem" // 创业板
-		case "000", "001", "002", "003":
-			return "main" // 深主板（含原中小板）
-		}
-	}
-	return ""
-}
-
-// SyncStockBasicToDB 将通达信拉取的沪深京全市场股票列表同步（upsert）到 StockBasic 表。
-// 以 Symbol（纯代码）为去重键：已存在则更新名称/市场，不存在则新增。
-// 即时性高，适合作为 A 股基础信息的主数据源，定期调用以同步新上市/改名/退市。
 func (t *TdxKLineApi) SyncStockBasicToDB() (added, updated int, err error) {
 	list := t.GetAllStockList()
 	if list == nil || len(*list) == 0 {
@@ -1868,38 +1658,6 @@ func (t *TdxKLineApi) SyncHKUSStockBasicToDB() (hkAdded, hkUpdated, usAdded, usU
 // 调度方式与 GetCallAuctionAuto 一致：按 tdxMarketFromStockCode 返回的 market 分流。
 
 // TdxMinuteTimeData 分时图数据点
-type TdxMinuteTimeData struct {
-	Time  string  `json:"time" md:"时间"`  // "HH:MM"（A股按交易时间轴生成）或 "HH:MM:SS"（港美股 MAC）
-	Price float64 `json:"price" md:"价格"` // 当前价
-	Avg   float64 `json:"avg" md:"均价"`   // 均价
-	Vol   int     `json:"vol" md:"成交量"`  // 成交量
-}
-
-// TdxMinuteTimeDataBundle 分时图数据包（含当日行情概览，供前端绘制分时图）
-type TdxMinuteTimeDataBundle struct {
-	StockCode string              `json:"stockCode"`
-	Date      string              `json:"date"`     // "2006-01-02"
-	PreClose  float64             `json:"preClose"` // 昨收
-	Open      float64             `json:"open"`     // 今开
-	High      float64             `json:"high"`
-	Low       float64             `json:"low"`
-	Close     float64             `json:"close"`
-	Vol       uint32              `json:"vol"`    // 总成交量
-	Amount    float64             `json:"amount"` // 总成交额
-	Items     []TdxMinuteTimeData `json:"items"`  // 分时点
-}
-
-// TdxTransactionData 分笔成交明细
-type TdxTransactionData struct {
-	Time      string  `json:"time"`      // "HH:MM"（A股）或 "HH:MM:SS"（港美股）
-	Price     float64 `json:"price"`     // 成交价
-	Vol       int64   `json:"vol"`       // 成交量（股）
-	Num       int     `json:"num"`       // 笔数（A股为委托笔数 Num，港美股为 TradeCount）
-	BuyOrSell int     `json:"buyOrSell"` // 0=买, 1=卖, 2=中性
-	Action    string  `json:"action"`    // "BUY"/"SELL"/"NEUTRAL"
-}
-
-// GetMinuteTimeDataAuto 统一分时图调度：A股走标准协议，港美股走 MAC MACTickCharts。
 func (t *TdxKLineApi) GetMinuteTimeDataAuto(stockCode string) *TdxMinuteTimeDataBundle {
 	market, _ := tdxMarketFromStockCode(stockCode)
 	if market == uint8(types.MarketHK) || market == uint8(types.MarketUSA) {

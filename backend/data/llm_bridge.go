@@ -2,9 +2,12 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 
 	toolkit "go-stock/backend/data/toolkit"
 	"go-stock/backend/logger"
+
+	"github.com/duke-git/lancet/v2/convertor"
 )
 
 // LLM 域反向钩子（依赖倒置桥），模式同 OKXHooks（见 okx_bridge.go）。
@@ -70,4 +73,58 @@ func (h *LlmHookSet) getFinancialReportsByXUEQIU(stockCode string, crawlTimeOut 
 // ctx 为未导出字段，供 llm 子包（NewDeepSeekOpenAi 等）构造 OpenAi 时使用。
 func NewOpenAiWithContext(ctx context.Context) *OpenAi {
 	return &OpenAi{ctx: ctx}
+}
+
+// thsResultToMarkdown 保留在 data 包（tools 子包经 tools_bridge.go 的 ThsResultToMarkdown 转发调用；
+// 原定义于 openai_tools.go，该文件已迁至 llm 子包，而 llm 依赖 tools，不能由 tools 反向引用）。
+// thsResultToMarkdown 将通联/同花顺搜索结果统一转换为 markdown 表格
+func thsResultToMarkdown(res map[string]any, title string) string {
+	if convertor.ToString(res["code"]) != "100" {
+		return "无符合条件的数据"
+	}
+
+	resData, ok := res["data"].(map[string]any)
+	if !ok {
+		return "无符合条件的数据"
+	}
+	result, ok := resData["result"].(map[string]any)
+	if !ok {
+		return "无符合条件的数据"
+	}
+
+	dataList, ok := result["dataList"].([]any)
+	if !ok {
+		return "无符合条件的数据"
+	}
+	columns, ok := result["columns"].([]any)
+	if !ok {
+		return "无符合条件的数据"
+	}
+
+	headers := map[string]string{}
+	for _, v := range columns {
+		d := v.(map[string]any)
+		colTitle := convertor.ToString(d["title"])
+		if dm := convertor.ToString(d["dateMsg"]); dm != "" {
+			colTitle += "[" + dm + "]"
+		}
+		if u := convertor.ToString(d["unit"]); u != "" {
+			colTitle += "(" + u + ")"
+		}
+		headers[d["key"].(string)] = colTitle
+	}
+
+	table := &[]map[string]any{}
+	for _, v := range dataList {
+		d := v.(map[string]any)
+		row := map[string]any{}
+		for key, colTitle := range headers {
+			row[colTitle] = convertor.ToString(d[key])
+		}
+		*table = append(*table, row)
+	}
+
+	jsonData, _ := json.Marshal(*table)
+	markdownTable, _ := JSONToMarkdownTable(jsonData)
+	return "\r\n### " + title + "：\r\n" + markdownTable + "\r\n"
 }

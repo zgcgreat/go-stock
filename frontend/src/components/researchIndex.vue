@@ -1,5 +1,6 @@
 <script setup>
-import {computed, h, onBeforeUnmount, onMounted, onUnmounted, ref, reactive, watch} from 'vue'
+import {computed, h, defineAsyncComponent, onBeforeMount, onBeforeUnmount, onMounted,onUnmounted, ref,reactive, watch} from 'vue'
+import { GetAIResponseResultList } from '../../wailsjs/go/main/AgentService';
 import {NButton, NEllipsis, NText} from "naive-ui";
 import ResearchReport from "./researchReport.vue";
 import AiRecommendStocksList from "./aiRecommendStocksList.vue";
@@ -9,9 +10,11 @@ import AllStockInfoList from "./allStockInfoList.vue";
 import CronTaskManager from "./cron-task-manager.vue";
 import TradingRecordManager from "./TradingRecordManager.vue";
 import StockChangesMonitor from "./stockChangesMonitor.vue";
-import TdxUnusualStatsPanel from "./TdxUnusualStatsPanel.vue"; // 041：通达信异动统计看板
+import TdxUnusualStatsPanel from "./TdxUnusualStatsPanel.vue";
 import MCPServiceManager from "./mcp-server-manager.vue";
-import SkillManagerPage from "./SkillManagerPage.vue";
+// skill-manager 内部静态导入 vue-codemirror/@codemirror（约 1.7MB），
+// 转为异步组件：首次渲染该页签时才加载，避免拖慢 research 页首屏
+const SkillManager = defineAsyncComponent(() => import("./skill-manager.vue"));
 import UplimitLadder from "./uplimitLadder.vue";
 import PromptPlaza from "./promptPlaza.vue";
 import PromptQa from "./promptQa.vue";
@@ -65,7 +68,7 @@ onUnmounted(() => {
 
 <template>
   <n-card>
-    <n-tabs type="line" animated @update-value="updateTab" :value="nowTab" style="--wails-draggable:no-drag">
+    <n-tabs class="research-tabs" type="line" animated @update-value="updateTab" :value="nowTab" style="--wails-draggable:no-drag">
       <n-tab-pane name="AI分析报告">
         <ResearchReport/>
       </n-tab-pane>
@@ -118,16 +121,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-@media (max-width: 768px) {
-  /* 移动端去掉 Tab 导航两侧 scroll-padding 空白 */
-  :deep(.n-tabs-scroll-padding) {
-    display: none !important;
-    width: 0 !important;
-  }
-  /* 移动端去掉阴影遮罩，避免遮挡触摸点击 */
-  :deep(.n-tabs-nav-scroll-wrapper::before),
-  :deep(.n-tabs-nav-scroll-wrapper::after) {
-    display: none !important;
-  }
+.research-tabs {
+  height: 100%;
+  min-height: 0;
+}
+.research-tabs :deep(.n-tabs-pane-wrapper),
+.research-tabs :deep(.n-tab-pane) {
+  height: 100%;
+  min-height: 0;
+}
+.research-tabs :deep(.n-tab-pane) {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 </style>

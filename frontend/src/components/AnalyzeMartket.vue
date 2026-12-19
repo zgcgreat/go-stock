@@ -1,31 +1,12 @@
 <script setup>
 
-import {
-  AnalyzeSentimentWithFreqWeight,
-  GlobalStockIndexes,
-  GetTodayMarketStatistic,
-  GetRecentDaysMarketStatistic,
-  GetDailyChangeStats,
-  GetChangeTypeDailyStats,
-  GetChangeRank,
-  GetDailyDimensionStats,
-  GetTypeStatsByDate,
-  IsTradingTime
-} from "../services/wails-bridge.js";
-import * as echarts from "echarts";
-import {onMounted,onUnmounted, ref, watch, nextTick} from "vue";
-import _ from "lodash";
-// [增量叠加] 上游新版市场概览（股指跑马灯/情绪条/指数分时/融资融券/韩国三卡），与下方 Web 异动分析套件并存
-import MarketOverview from "./MarketOverview.vue";
-const { name,darkTheme,kDays ,chartHeight} = defineProps({
-  name: {
-    type: String,
-    default: ''
-  },
-  kDays: {
-    type: Number,
-    default: 14
-  },
+import { GetTodayMarketStatistic, GetMarketStatisticByDate, GetIndexTline, GetSectorAnchors, GetMarketEmotion, GetIndexQuotes, GlobalStockIndexes, GetGlobalIndexTrend, GetKoreaDayKLine } from '../../wailsjs/go/main/MarketService'
+import { RzrqTrend } from '../../wailsjs/go/main/MarketService';
+import * as echarts from "../echartsSetup";
+import {onMounted, onUnmounted, ref, computed, nextTick, watch} from "vue";
+import {usePolling} from '../utils/usePolling'
+import {ChevronDownOutline, ChevronForwardOutline, ExpandOutline, CloseOutline} from "@vicons/ionicons5";
+const {darkTheme, chartHeight} = defineProps({
   chartHeight: {
     type: Number,
     default: 500
@@ -45,41 +26,97 @@ const other = ref([])
 const globalStockIndexes = ref(null)
 const chartRef = ref(null);
 const limitChartRef = ref(null);
-const treemapRef = ref(null);
-const dailyUpDownChartRef = ref(null);
-const dailyLimitChartRef = ref(null);
-const changeStatsChartRef = ref(null);
-const changeTypeChartRef = ref(null);
-const changeRankStockRef = ref(null);
-const changeRankIndustryRef = ref(null);
-const changeRankConceptRef = ref(null);
-const showTreemap = ref(false);
-const showDailyChart = ref(false);
-const showChangeStats = ref(false);
-const showChangeRank = ref(false);
-const changeRankDays = ref(1);
-const showBullBearRank = ref(false);
-const bullBearDays = ref(1);
-const bullBearStockUpRef = ref(null);
-const bullBearStockDownRef = ref(null);
-const bullBearIndustryUpRef = ref(null);
-const bullBearIndustryDownRef = ref(null);
-const bullBearConceptUpRef = ref(null);
-const bullBearConceptDownRef = ref(null);
-const showDimensionModal = ref(false);
-const dimensionModalTitle = ref('');
-const dimensionDetailChartRef = ref(null);
-const triggerAreas=ref(["main","extra","arrow"])
-// 复用同一 DOM 上已有的 ECharts 实例：
-// echarts.init 对已初始化 dom 会返回 undefined → 后续 setOption 抛错被 catch 吞掉，
-// 导致定时刷新（handleChart 60s / handleChangeRank 10s / handleTreemap 10s）中断，图表不再更新。
-// 容器不可见（0 宽高）时返回 null，避免初始化出永远空白的图表；等容器可见后由调用方重新渲染。
-function getOrInitChart(el) {
-  if (!el) return null
-  if (!el.clientWidth || !el.clientHeight) return null
-  const exist = echarts.getInstanceByDom(el)
-  if (exist) return exist
-  return echarts.init(el)
+const tlineChartRef = ref(null);
+const rzrqChartRef = ref(null);
+const kospiChartRef = ref(null);
+const hynixChartRef = ref(null);
+const samsungChartRef = ref(null);
+// usePolling：每分钟刷新市场数据；窗口隐藏时自动暂停，卸载自动清理
+const {start: startPolling, stop: stopPolling} = usePolling(function () {
+  handleGlobalIndexes()
+  handleIndexQuotes()
+  handleEmotion()
+  // 韩国KOSPI指数与SK海力士分时始终为当日实时数据（KST交易时段与A股不同，不受日期筛选影响）
+  handleKoreaCharts()
+  // 仅查看当日时自动刷新涨跌停和分时
+  if (viewingToday.value) {
+    handleChart()
+    handleTlineChart()
+  }
+}, 1000 * 60)
+// 图表全屏查看：fullscreenType 取 'tline'（指数分时）/ 'limit'（涨跌停家数比）/ 'rzrq'（融资融券走势）
+const fullscreenChartRef = ref(null)
+const showFullscreen = ref(false)
+const fullscreenType = ref('')
+// 缓存各图表最近一次的数据，供全屏弹窗复用，避免重复请求
+let tlineCache = null
+let limitCache = null
+let rzrqCache = null
+
+function openFullscreen(type) {
+  fullscreenType.value = type
+  showFullscreen.value = true
+  nextTick(() => renderFullscreenChart())
+}
+
+function renderFullscreenChart() {
+  const el = fullscreenChartRef.value
+  if (!el) return
+  const type = fullscreenType.value
+  if (type === 'tline' && tlineCache) {
+    renderTlineChart(tlineCache.items, tlineCache.anchors, el)
+  } else if (type === 'limit' && limitCache) {
+    renderLimitChart(limitCache, el)
+  } else if (type === 'rzrq' && rzrqCache) {
+    renderRzrqChart(rzrqCache.items, rzrqCache.rzyeUnit, rzrqCache.rzjlrUnit, rzrqCache.updateTime, el)
+  }
+}
+
+// 弹窗关闭后销毁实例，避免重复 init 告警与内存泄漏
+watch(showFullscreen, (show) => {
+  if (!show && fullscreenChartRef.value) {
+    const inst = echarts.getInstanceByDom(fullscreenChartRef.value)
+    if (inst) inst.dispose()
+  }
+})
+
+// 韩国市场图表（KOSPI + SK海力士 + 三星电子）：显示/隐藏 + 分时/日K切换 + 数据与错误状态
+// 默认隐藏，用户点击展开后记住选择（存 '1' 才显示）
+const koreaChartsVisible = ref(localStorage.getItem('koreaChartsVisible') === '1')
+const kospiResult = ref(null)
+const hynixResult = ref(null)
+const samsungResult = ref(null)
+const kospiError = ref('')
+const hynixError = ref('')
+const samsungError = ref('')
+// 日K模式状态（数据源 Naver：分时主源东财失败时后端自动切 Naver 兜底；日K仅 Naver，腾讯韩股历史K线仅返回1根不可用）
+const kospiMode = ref('trend')
+const hynixMode = ref('trend')
+const samsungMode = ref('trend')
+const kospiDayK = ref(null)
+const hynixDayK = ref(null)
+const samsungDayK = ref(null)
+const kospiDayError = ref('')
+const hynixDayError = ref('')
+const samsungDayError = ref('')
+
+// 三张图的统一配置（代码/名称/单位/各状态 ref），驱动通用取数与渲染逻辑
+const koreaCards = {
+  kospi: {
+    code: '100.KS11', name: '韩国KOSPI', unit: '点位',
+    chartRef: kospiChartRef, result: kospiResult, error: kospiError,
+    mode: kospiMode, dayK: kospiDayK, dayError: kospiDayError,
+  },
+  hynix: {
+    code: '177.000660', name: 'SK海力士', unit: '韩元',
+    chartRef: hynixChartRef, result: hynixResult, error: hynixError,
+    mode: hynixMode, dayK: hynixDayK, dayError: hynixDayError,
+  },
+  samsung: {
+    code: '177.005930', name: '三星电子', unit: '韩元',
+    chartRef: samsungChartRef, result: samsungResult, error: samsungError,
+    mode: samsungMode, dayK: samsungDayK, dayError: samsungDayError,
+  },
 }
 
 let handleChartInterval=null
@@ -88,23 +125,18 @@ let treemapchart =null;
 
 onMounted(() => {
   handleChart()
-  handleTreemap()
-  handleDailyChart()
-  handleChangeRank()
-  getIndex()
-  handleChartInterval=setInterval(function () {
-    handleChart()
-  }, 1000 * 60)
-
-  handleIndexInterval=setInterval(function () {
-    getIndex()
-    handleTreemap()
-  }, 1000 * 10)
+  handleTlineChart()
+  handleKoreaCharts()
+  handleRzrqChart()
+  handleGlobalIndexes()
+  handleIndexQuotes()
+  handleEmotion()
+  // 每分钟刷新行情；窗口隐藏（最小化/托盘）时 usePolling 自动暂停
+  startPolling()
 })
 
-onUnmounted(()=>{
-  clearInterval(handleChartInterval)
-  clearInterval(handleIndexInterval)
+onUnmounted(() => {
+  stopPolling()
 })
 
 watch(showTreemap, (newVal) => {
@@ -201,7 +233,7 @@ async function handleChart(){
   try {
     const data = await GetTodayMarketStatistic()
     if (data && data.length > 0) {
-      renderUpDownChart(data)
+      limitCache = data
       renderLimitChart(data)
     }
   } catch (error) {
@@ -209,209 +241,327 @@ async function handleChart(){
   }
 }
 
-function renderUpDownChart(data) {
-  if (!chartRef.value || !data || data.length === 0) return
-  
-  const chart = getOrInitChart(chartRef.value)
-    if (!chart) return
-  
-  const times = data.map(d => d.dataTime)
-  const upCounts = data.map(d => d.upCount)
-  const downCounts = data.map(d => d.downCount)
-  const ratios = data.map(d => d.upRatio.toFixed(2))
-  const upDownRatios = data.map(d => d.upDownRatio.toFixed(2))
-  
+// 指数分时图 + 板块异动标记
+async function handleTlineChart() {
+  try {
+    const [tlineResult, anchors] = await Promise.all([
+      GetIndexTline(selectedDateStr.value),
+      GetSectorAnchors(selectedDateStr.value)
+    ])
+    console.log('[AnalyzeMartket] date:', selectedDateStr.value, 'tline:', tlineResult?.items?.length, 'items, anchors:', (anchors || []).length)
+    if (tlineResult && tlineResult.items && tlineResult.items.length > 0) {
+      tlineCache = {items: tlineResult.items, anchors: anchors || []}
+      renderTlineChart(tlineResult.items, anchors || [])
+    }
+  } catch (error) {
+    console.error('获取指数分时数据失败:', error)
+  }
+}
+
+// 韩国市场图表：KOSPI + SK海力士 + 三星电子
+// 分时：主源东财（后端内置 3 次重试 + Naver 兜底，KOSPI 指数 Naver 不支持分时仅东财）
+// 日K：Naver（KOSPI 指数与个股全支持，250 根）
+// 错误直接展示在图表区域（不吞掉），便于定位（如后端未重启导致绑定缺失、接口失败等）
+async function handleKoreaCharts() {
+  await Promise.allSettled(Object.keys(koreaCards).map(key => fetchKoreaCard(key)))
+}
+
+// 按当前模式拉取单张卡片数据（分时 or 日K）
+async function fetchKoreaCard(key) {
+  const c = koreaCards[key]
+  const isDay = c.mode.value === 'day'
+  try {
+    if (isDay) {
+      const kl = await GetKoreaDayKLine(c.code, 250)
+      if (kl && kl.length > 0) {
+        c.dayK.value = kl
+        c.dayError.value = ''
+      } else {
+        c.dayK.value = null
+        c.dayError.value = '暂无日K数据'
+      }
+    } else {
+      const v = await GetGlobalIndexTrend(c.code)
+      if (v && v.items && v.items.length > 0) {
+        c.result.value = v
+        c.error.value = ''
+      } else {
+        c.result.value = null
+        c.error.value = '暂无分时数据'
+      }
+    }
+  } catch (e) {
+    const msg = '获取失败: ' + (e && e.message ? e.message : String(e))
+    if (isDay) {
+      c.dayK.value = null
+      c.dayError.value = msg
+    } else {
+      c.result.value = null
+      c.error.value = msg
+    }
+    console.error('获取' + c.name + (isDay ? '日K' : '分时') + '数据失败:', e)
+  }
+  renderKoreaCard(key)
+}
+
+// 仅在可见时渲染（隐藏状态下 echarts 初始化会得到 0 尺寸导致空白）
+function renderKoreaCharts() {
+  if (!koreaChartsVisible.value) return
+  Object.keys(koreaCards).forEach(key => renderKoreaCard(key))
+}
+
+// 按当前模式渲染单张卡片
+function renderKoreaCard(key) {
+  if (!koreaChartsVisible.value) return
+  const c = koreaCards[key]
+  if (c.mode.value === 'day') {
+    if (c.dayK.value) {
+      renderKoreaDayChart(c.chartRef, c.dayK.value, c.name)
+    }
+  } else {
+    if (c.result.value) {
+      renderKoreaTrendChart(c.chartRef, c.result.value, c.name, c.unit)
+    }
+  }
+}
+
+function renderKoreaTrendChart(chartRef, result, defaultName, yUnit) {
+  if (!chartRef.value || !result || !result.items || result.items.length === 0) return
+  const chart = echarts.init(chartRef.value)
+
+  const times = result.items.map(d => (d.time || '').split(' ')[1])
+  const prices = result.items.map(d => d.price)
+  const avgPrices = result.items.map(d => d.avgPrice)
+  const preClose = result.preClose || 0
+  const last = prices[prices.length - 1] || 0
+  const changeVal = preClose > 0 ? last - preClose : 0
+  const changePct = preClose > 0 ? changeVal / preClose * 100 : 0
+  const upColor = '#ef4444'
+  const downColor = '#22c55e'
+  const priceColor = changePct >= 0 ? upColor : downColor
+
+  const textColor = darkTheme ? '#ccc' : '#333'
+  const subTextColor = darkTheme ? '#999' : '#666'
+  const lineColor = darkTheme ? '#444' : '#ccc'
+
   const option = {
     darkMode: darkTheme,
     title: {
-      text: '涨跌家数比',
+      text: (result.name || defaultName) + ' 分时',
       left: 'center',
-      textStyle: {
-        color: darkTheme ? '#ccc' : '#333',
-        fontSize: 14
-      }
+      textStyle: {color: textColor, fontSize: 14},
+      subtext: last.toFixed(2) + '  ' + (changeVal >= 0 ? '+' : '') + changeVal.toFixed(2)
+        + '  ' + (changePct >= 0 ? '+' : '') + changePct.toFixed(2) + '%'
+        + (result.date ? '（' + result.date + '）' : ''),
+      subtextStyle: {color: priceColor, fontSize: 12}
     },
     tooltip: {
       trigger: 'axis',
-      axisPointer: {
-        type: 'cross'
-      },
-      formatter: function(params) {
-        let result = params[0].axisValue + '<br/>'
-        params.forEach(param => {
-          result += param.marker + ' ' + param.seriesName + ': ' + param.value + '<br/>'
-        })
+      axisPointer: {type: 'cross'},
+      formatter: function (params) {
+        let html = '<b>' + params[0].axisValue + '</b><br/>'
         const idx = params[0].dataIndex
-        if (idx < data.length) {
-          const d = data[idx]
-          result += `<span style="color:#666">红盘率: ${d.upRatio.toFixed(1)}%</span><br/>`
-          result += `<span style="color:#666">情绪指标: ${d.upDownRatio.toFixed(2)} (${d.sentimentDesc || ''})</span>`
+        params.forEach(function (p) {
+          if (p.value == null) return
+          html += p.marker + ' ' + p.seriesName + ': <b>' + p.value.toFixed(2) + '</b><br/>'
+        })
+        const price = prices[idx]
+        if (preClose > 0 && price != null) {
+          const pct = (price - preClose) / preClose * 100
+          const color = pct >= 0 ? upColor : downColor
+          html += '<span style="color:' + color + '">涨跌幅: ' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%</span>'
         }
-        return result
+        return html
       }
     },
     legend: {
-      data: ['上涨家数', '下跌家数', '红盘率(%)', '情绪指标'],
-      top: 25,
-      textStyle: {
-        color: darkTheme ? '#ccc' : '#333'
-      }
-    },
-    grid: {
-      left: '3%',
-      right: '4%',
-      bottom: '3%',
+      data: [yUnit, '均价'],
       top: 60,
-      containLabel: true
+      textStyle: {color: textColor, fontSize: 11}
     },
+    grid: {left: '3%', right: '4%', bottom: '3%', top: 82, containLabel: true},
     xAxis: {
       type: 'category',
       data: times,
-      axisLabel: {
-        color: darkTheme ? '#999' : '#666',
-        rotate: 45
-      },
-      axisLine: {
-        lineStyle: {
-          color: darkTheme ? '#444' : '#ccc'
-        }
-      }
+      boundaryGap: false,
+      axisLabel: {color: subTextColor},
+      axisLine: {lineStyle: {color: lineColor}}
     },
-    yAxis: [
-      {
-        type: 'value',
-        name: '家数',
-        position: 'left',
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          lineStyle: {
-            color: darkTheme ? '#333' : '#eee'
-          }
-        }
-      },
-      {
-        type: 'value',
-        name: '红盘率(%)',
-        position: 'right',
-        min: 0,
-        max: 100,
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666',
-          formatter: '{value}%'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          show: false
-        }
-      },
-      {
-        type: 'value',
-        name: '情绪指标',
-        position: 'right',
-        offset: 60,
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          show: false
-        }
-      }
-    ],
+    yAxis: {
+      type: 'value', name: yUnit, scale: true,
+      axisLabel: {color: subTextColor},
+      axisLine: {lineStyle: {color: lineColor}},
+      splitLine: {lineStyle: {color: darkTheme ? '#333' : '#eee'}}
+    },
     series: [
       {
-        name: '上涨家数',
-        type: 'bar',
-        stack: 'total',
-        data: upCounts,
-        itemStyle: {
-          color: '#ef4444'
-        }
-      },
-      {
-        name: '下跌家数',
-        type: 'bar',
-        stack: 'total',
-        data: downCounts,
-        itemStyle: {
-          color: '#22c55e'
-        }
-      },
-      {
-        name: '红盘率(%)',
+        name: yUnit,
         type: 'line',
-        yAxisIndex: 1,
-        data: ratios,
-        smooth: true,
-        lineStyle: {
-          color: '#f59e0b',
-          width: 2
-        },
-        itemStyle: {
-          color: '#f59e0b'
-        },
+        data: prices,
+        smooth: false,
+        symbol: 'none',
+        lineStyle: {color: priceColor, width: 1.5},
+        itemStyle: {color: priceColor},
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(245, 158, 11, 0.3)' },
-            { offset: 1, color: 'rgba(245, 158, 11, 0.05)' }
+            {offset: 0, color: changePct >= 0 ? 'rgba(239, 68, 68, 0.15)' : 'rgba(34, 197, 94, 0.15)'},
+            {offset: 1, color: 'rgba(59, 130, 246, 0.01)'}
           ])
         },
         markLine: {
           silent: true,
-          data: [
-            { yAxis: 50, name: '平衡线', lineStyle: { color: '#888', type: 'dashed' } }
-          ]
+          symbol: 'none',
+          label: {
+            formatter: '昨收 ' + preClose.toFixed(2),
+            position: 'insideEndTop',
+            color: subTextColor,
+            fontSize: 10
+          },
+          lineStyle: {color: '#888', type: 'dashed', width: 1},
+          data: preClose > 0 ? [{yAxis: preClose}] : []
         }
       },
       {
-        name: '情绪指标',
+        name: '均价',
         type: 'line',
-        yAxisIndex: 2,
-        data: upDownRatios,
-        smooth: true,
-        lineStyle: {
-          color: '#8b5cf6',
-          width: 2
-        },
-        itemStyle: {
-          color: '#8b5cf6'
-        },
-        markLine: {
-          silent: true,
-          data: [
-            { yAxis: 1, name: '平衡线', lineStyle: { color: '#8b5cf6', type: 'dashed' } },
-            { yAxis: 2, name: '极强线', lineStyle: { color: '#ef4444', type: 'dotted' } },
-            { yAxis: 0.5, name: '冰点线', lineStyle: { color: '#22c55e', type: 'dotted' } }
-          ]
-        }
+        data: avgPrices,
+        smooth: false,
+        symbol: 'none',
+        lineStyle: {color: '#f59e0b', width: 1},
+        itemStyle: {color: '#f59e0b'}
       }
     ]
   }
-  
-  chart.setOption(option, true)
+
+  chart.setOption(option)
+  chart.resize()
 }
 
-function renderLimitChart(data) {
-  if (!limitChartRef.value || !data || data.length === 0) return
-  
-  const chart = getOrInitChart(limitChartRef.value)
-    if (!chart) return
-  
+// 韩股日K：蜡烛图 + MA5/10/20 + 成交量（数据源 Naver，KLineData 字段为字符串）
+function renderKoreaDayChart(chartRef, klines, name) {
+  if (!chartRef.value || !klines || klines.length === 0) return
+  const chart = echarts.init(chartRef.value)
+
+  const dates = klines.map(k => k.day)
+  const opens = klines.map(k => parseFloat(k.open))
+  const closes = klines.map(k => parseFloat(k.close))
+  // ECharts candlestick 数据格式：[开, 收, 低, 高]
+  const ohlc = klines.map(k => [parseFloat(k.open), parseFloat(k.close), parseFloat(k.low), parseFloat(k.high)])
+  const volumes = klines.map((k, i) => ({
+    value: parseFloat(k.volume),
+    itemStyle: {color: closes[i] >= opens[i] ? 'rgba(239,68,68,0.7)' : 'rgba(34,197,94,0.7)'}
+  }))
+  const calcMA = n => closes.map((_, i) => {
+    if (i < n - 1) return null
+    let s = 0
+    for (let j = i - n + 1; j <= i; j++) s += closes[j]
+    return +(s / n).toFixed(2)
+  })
+
+  const last = closes[closes.length - 1]
+  const prev = closes.length > 1 ? closes[closes.length - 2] : last
+  const changeVal = last - prev
+  const changePct = prev > 0 ? changeVal / prev * 100 : 0
+  const upColor = '#ef4444'
+  const downColor = '#22c55e'
+  const priceColor = changeVal >= 0 ? upColor : downColor
+  // 韩股个股价格量级大（如三星 248250 韩元）不显示小数；KOSPI 指数保留两位
+  const fmt = v => v >= 10000 ? v.toFixed(0) : v.toFixed(2)
+
+  const textColor = darkTheme ? '#ccc' : '#333'
+  const subTextColor = darkTheme ? '#999' : '#666'
+  const lineColor = darkTheme ? '#444' : '#ccc'
+
+  const option = {
+    darkMode: darkTheme,
+    title: {
+      text: name + ' 日K',
+      left: 'center',
+      textStyle: {color: textColor, fontSize: 14},
+      subtext: fmt(last) + '  ' + (changeVal >= 0 ? '+' : '') + fmt(changeVal)
+        + '  ' + (changePct >= 0 ? '+' : '') + changePct.toFixed(2) + '%'
+        + '（' + dates[0] + ' ~ ' + dates[dates.length - 1] + '）',
+      subtextStyle: {color: priceColor, fontSize: 12}
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross'},
+      formatter: function (params) {
+        const idx = params[0].dataIndex
+        let html = '<b>' + dates[idx] + '</b><br/>'
+        const k = klines[idx]
+        if (k) {
+          html += '开: ' + k.open + ' 高: ' + k.high + '<br/>低: ' + k.low + ' 收: <b>' + k.close + '</b><br/>量: ' + k.volume
+        }
+        return html
+      }
+    },
+    legend: {
+      data: ['MA5', 'MA10', 'MA20'],
+      top: 60,
+      textStyle: {color: textColor, fontSize: 11}
+    },
+    grid: [
+      {left: '3%', right: '3%', top: 82, height: '46%'},
+      {left: '3%', right: '3%', top: '82%', height: '12%'}
+    ],
+    xAxis: [
+      {
+        type: 'category', data: dates, gridIndex: 0,
+        axisLabel: {color: subTextColor},
+        axisLine: {lineStyle: {color: lineColor}}
+      },
+      {
+        type: 'category', data: dates, gridIndex: 1,
+        axisLabel: {show: false}, axisTick: {show: false},
+        axisLine: {lineStyle: {color: lineColor}}
+      }
+    ],
+    yAxis: [
+      {
+        type: 'value', gridIndex: 0, scale: true,
+        axisLabel: {color: subTextColor},
+        axisLine: {lineStyle: {color: lineColor}},
+        splitLine: {lineStyle: {color: darkTheme ? '#333' : '#eee'}}
+      },
+      {
+        type: 'value', gridIndex: 1, scale: true,
+        axisLabel: {show: false}, splitLine: {show: false}
+      }
+    ],
+    // 内部缩放默认显示最近 30%（约75根），可滚轮/拖动查看更多
+    dataZoom: [{type: 'inside', xAxisIndex: [0, 1], start: 70, end: 100}],
+    series: [
+      {
+        name: 'K线',
+        type: 'candlestick',
+        data: ohlc,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        itemStyle: {color: upColor, color0: downColor, borderColor: upColor, borderColor0: downColor}
+      },
+      {name: 'MA5', type: 'line', data: calcMA(5), symbol: 'none', smooth: false, lineStyle: {width: 1}, xAxisIndex: 0, yAxisIndex: 0},
+      {name: 'MA10', type: 'line', data: calcMA(10), symbol: 'none', smooth: false, lineStyle: {width: 1}, xAxisIndex: 0, yAxisIndex: 0},
+      {name: 'MA20', type: 'line', data: calcMA(20), symbol: 'none', smooth: false, lineStyle: {width: 1}, xAxisIndex: 0, yAxisIndex: 0},
+      {
+        name: '成交量',
+        type: 'bar',
+        data: volumes,
+        xAxisIndex: 1,
+        yAxisIndex: 1
+      }
+    ]
+  }
+
+  chart.setOption(option)
+  chart.resize()
+}
+function renderLimitChart(data, el) {
+  const target = el || limitChartRef.value
+  if (!target || !data || data.length === 0) return
+
+  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+
   const times = data.map(d => d.dataTime)
   const limitUps = data.map(d => d.limitUp)
   const limitDowns = data.map(d => d.limitDown)
@@ -447,17 +597,8 @@ function renderLimitChart(data) {
     },
     legend: {
       data: ['涨停家数', '跌停家数', '涨跌停比'],
-      top: 25,
-      textStyle: {
-        color: darkTheme ? '#ccc' : '#333'
-      }
-    },
-    grid: {
-      left: '3%',
-      right: '4%',
-      bottom: '3%',
-      top: 60,
-      containLabel: true
+      top: 36,
+      textStyle: {color: darkTheme ? '#ccc' : '#333'}
     },
     xAxis: {
       type: 'category',
@@ -559,13 +700,51 @@ function renderLimitChart(data) {
   chart.setOption(option, true)
 }
 
-function aggregateByDate(data) {
-  if (!data || data.length === 0) return []
-  const grouped = {}
-  data.forEach(d => {
-    const date = d.dataDate
-    if (!grouped[date] || d.dataTime >= grouped[date].dataTime) {
-      grouped[date] = d
+function renderTlineChart(items, anchors, el) {
+  const target = el || tlineChartRef.value
+  if (!target || !items || items.length === 0) return
+
+  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+
+  const times = items.map(d => minuteToTime(d.minute))
+  const prices = items.map(d => d.last_px)
+  const balances = items.map(d => d.business_balance)
+
+  // 按分钟分组板块异动
+  const anchorMap = {}
+  anchors.forEach(a => {
+    const minute = parseMinuteFromTime(a.c_time)
+    if (!anchorMap[minute]) anchorMap[minute] = []
+    anchorMap[minute].push(a)
+  })
+
+  // 构建异动标记 scatter 数据（使用数值索引作为 x 值，匹配 category 轴）
+  const scatterData = []
+  Object.keys(anchorMap).forEach(minuteStr => {
+    const minute = parseInt(minuteStr)
+    const idx = items.findIndex(d => d.minute === minute)
+    if (idx >= 0) {
+      const group = anchorMap[minute]
+      const hasUp = group.some(a => a.float === 'up')
+      const hasDown = group.some(a => a.float === 'down')
+      const color = hasUp && hasDown ? '#f59e0b' : (hasUp ? '#ef4444' : '#22c55e')
+      scatterData.push({
+        value: [idx, prices[idx]],
+        itemStyle: {
+          color: color,
+          borderColor: '#fff',
+          borderWidth: 1.5,
+          shadowBlur: 4,
+          shadowColor: color
+        },
+        sectors: group.map(g => ({
+          name: g.symbol_name,
+          direction: g.float,
+          time: g.c_time
+        }))
+      })
+    } else {
+      console.warn('[AnalyzeMartket] anchor minute', minute, 'not found in tline')
     }
   })
   return Object.keys(grouped).sort().map(date => grouped[date])
@@ -626,18 +805,160 @@ function renderDailyUpDownChart(data) {
       }
     },
     legend: {
-      data: ['上涨家数', '下跌家数', '红盘率(%)', '情绪指标'],
-      top: 25,
-      textStyle: {
-        color: darkTheme ? '#ccc' : '#333'
+      data: ['指数点位', '板块异动'],
+      top: 36,
+      textStyle: {color: textColor}
+    },
+    grid: {left: '3%', right: '4%', bottom: '3%', top: 60, containLabel: true},
+    xAxis: {
+      type: 'category',
+      data: times,
+      boundaryGap: false,
+      axisLabel: {color: subTextColor},
+      axisLine: {lineStyle: {color: lineColor}}
+    },
+    yAxis: [
+      {
+        type: 'value', name: '点位', position: 'left', scale: true,
+        axisLabel: {color: subTextColor},
+        axisLine: {lineStyle: {color: lineColor}},
+        splitLine: {lineStyle: {color: darkTheme ? '#333' : '#eee'}}
+      },
+      {
+        type: 'value', name: '成交额', position: 'right',
+        axisLabel: {
+          color: subTextColor,
+          formatter: function (val) {
+            if (val >= 1e8) return (val / 1e8).toFixed(0) + '亿'
+            if (val >= 1e4) return (val / 1e4).toFixed(0) + '万'
+            return val
+          }
+        },
+        axisLine: {lineStyle: {color: lineColor}},
+        splitLine: {show: false}
+      }
+    ],
+    series: [
+      {
+        name: '指数点位',
+        type: 'line',
+        data: prices,
+        smooth: false,
+        symbol: 'none',
+        lineStyle: {color: '#3b82f6', width: 1.5},
+        itemStyle: {color: '#3b82f6'},
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            {offset: 0, color: 'rgba(59, 130, 246, 0.2)'},
+            {offset: 1, color: 'rgba(59, 130, 246, 0.01)'}
+          ])
+        }
+      },
+      {
+        name: '成交额',
+        type: 'bar',
+        yAxisIndex: 1,
+        data: balances,
+        itemStyle: {
+          color: darkTheme ? 'rgba(120,120,140,0.3)' : 'rgba(180,180,200,0.4)'
+        },
+        barWidth: '60%'
+      },
+      {
+        name: '板块异动',
+        type: 'scatter',
+        data: scatterData,
+        symbol: 'circle',
+        symbolSize: 12,
+        z: 10,
+        label: {
+          show: true,
+          position: 'top',
+          distance: 8,
+          formatter: function (param) {
+            if (param.data && param.data.sectors) {
+              return param.data.sectors.map(s => s.name).join('/')
+            }
+            return ''
+          },
+          fontSize: 11,
+          fontWeight: 'bold',
+          color: textColor,
+          backgroundColor: darkTheme ? 'rgba(50,50,55,0.9)' : 'rgba(255,255,255,0.9)',
+          padding: [2, 5],
+          borderRadius: 3,
+          borderColor: darkTheme ? '#666' : '#ddd',
+          borderWidth: 0.5
+        },
+        emphasis: {
+          focus: 'series',
+          itemStyle: {borderWidth: 2},
+          label: {
+            show: true,
+            fontSize: 12
+          }
+        }
+      }
+    ]
+  }
+
+  chart.setOption(option)
+}
+
+// 融资融券走势图
+async function handleRzrqChart() {
+  try {
+    const res = await RzrqTrend('', '')
+    if (res && res.items && res.items.length > 0) {
+      rzrqCache = {
+        items: res.items,
+        rzyeUnit: res.rzyeUnit || '亿',
+        rzjlrUnit: res.rzjlrUnit || '亿',
+        updateTime: res.updateTime || ''
+      }
+      renderRzrqChart(res.items, res.rzyeUnit || '亿', res.rzjlrUnit || '亿', res.updateTime || '')
+    }
+  } catch (error) {
+    console.error('获取融资融券走势数据失败:', error)
+  }
+}
+
+function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
+  const target = el || rzrqChartRef.value
+  if (!target || !items || items.length === 0) return
+  const chart = echarts.getInstanceByDom(target) || echarts.init(target)
+  const dates = items.map(i => i.date)
+  const rzyeVals = items.map(i => parseFloat(i.rzye) || 0)
+  const rzjlrVals = items.map(i => parseFloat(i.rzjlr) || 0)
+  const textColor = darkTheme ? '#aaa' : '#666'
+  const axisColor = darkTheme ? '#444' : '#ccc'
+  const splitColor = darkTheme ? '#333' : '#eee'
+  const option = {
+    darkMode: darkTheme,
+    title: {
+      text: '融资融券走势' + (updateTime ? '（' + updateTime + '）' : ''),
+      left: 'center',
+      textStyle: {color: darkTheme ? '#ccc' : '#333', fontSize: 14}
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross'},
+      formatter: function (params) {
+        let html = '<b>' + params[0].axisValue + '</b><br/>'
+        params.forEach(function (p) {
+          const val = typeof p.value === 'object' ? p.value.value : p.value
+          if (val == null) return
+          const unit = p.seriesName === '融资余额' ? rzyeUnit : rzjlrUnit
+          const sign = val > 0 ? '+' : ''
+          html += p.marker + ' ' + p.seriesName + ': <b>' + sign + val.toFixed(2) + unit + '</b><br/>'
+        })
+        return html
       }
     },
-    grid: {
-      left: '3%',
-      right: '4%',
-      bottom: '3%',
-      top: 60,
-      containLabel: true
+    legend: {
+      data: ['融资余额', '融资净买入'],
+      top: 36,
+      textStyle: {color: textColor, fontSize: 11}
     },
     xAxis: {
       type: 'category',
@@ -2086,11 +2407,138 @@ function handleTreemap() {
     </template>
   </MarketOverview>
 
-  <n-modal v-model:show="showDimensionModal" preset="card" :title="dimensionModalTitle" style="width: 800px;max-width: calc(100vw - 32px);" :mask-closable="true">
-    <div ref="dimensionDetailChartRef" style="width: 100%;height: 450px;--wails-draggable:no-drag"></div>
-  </n-modal>
+    <!-- 指数分时图 + 涨跌停图 + 融资融券走势 三图一行（右上角可全屏查看） -->
+    <div style="display:flex;gap:8px;align-items:stretch;--wails-draggable:no-drag">
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div ref="tlineChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
+                  @click="openFullscreen('tline')">
+          <template #icon>
+            <n-icon :component="ExpandOutline"/>
+          </template>
+        </n-button>
+      </div>
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div ref="limitChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
+                  @click="openFullscreen('limit')">
+          <template #icon>
+            <n-icon :component="ExpandOutline"/>
+          </template>
+        </n-button>
+      </div>
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div ref="rzrqChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <n-button class="chart-expand-btn" size="tiny" quaternary title="全屏查看"
+                  @click="openFullscreen('rzrq')">
+          <template #icon>
+            <n-icon :component="ExpandOutline"/>
+          </template>
+        </n-button>
+      </div>
+    </div>
+
+    <!-- 图表全屏查看弹窗：铺满窗口，Esc 或点击遮罩关闭 -->
+    <n-modal v-model:show="showFullscreen" :mask-closable="true" :close-on-esc="true" :z-index="9999"
+             :auto-focus="false">
+      <div :style="{
+             width:'96vw',
+             height:'92vh',
+             boxSizing:'border-box',
+             padding:'12px',
+             position:'relative',
+             borderRadius:'12px',
+             background: darkTheme ? '#1e1e1e' : '#fff',
+             boxShadow:'0 8px 32px rgba(0,0,0,0.3)'
+           }">
+        <div ref="fullscreenChartRef" style="width:100%;height:100%"></div>
+        <n-button class="chart-fullscreen-close" size="small" circle quaternary title="关闭"
+                  @click="showFullscreen=false">
+          <template #icon>
+            <n-icon :component="CloseOutline"/>
+          </template>
+        </n-button>
+      </div>
+    </n-modal>
+
+    <!-- 韩国市场：KOSPI指数 + SK海力士 + 三星电子 分时/日K（点击标题栏折叠/展开，卡片右上角切换分时/日K） -->
+    <div @click="toggleKoreaCharts"
+         style="display:flex;align-items:center;gap:4px;margin-top:8px;cursor:pointer;user-select:none;--wails-draggable:no-drag">
+      <n-icon size="14" :depth="3" :component="koreaChartsVisible ? ChevronDownOutline : ChevronForwardOutline"/>
+      <n-text depth="3" style="font-size:12px">韩国市场 · KOSPI / SK海力士 / 三星电子 分时 / 日K</n-text>
+    </div>
+    <div v-show="koreaChartsVisible"
+         style="display:flex;gap:8px;align-items:stretch;margin-top:4px;--wails-draggable:no-drag">
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div style="position:absolute;top:2px;right:4px;z-index:5;--wails-draggable:no-drag">
+          <n-button-group size="tiny">
+            <n-button size="tiny" :type="kospiMode==='trend' ? 'primary' : 'default'"
+                      @click="setKoreaMode('kospi','trend')">分时</n-button>
+            <n-button size="tiny" :type="kospiMode==='day' ? 'primary' : 'default'"
+                      @click="setKoreaMode('kospi','day')">日K</n-button>
+          </n-button-group>
+        </div>
+        <div v-show="!koreaCardError('kospi')" ref="kospiChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <div v-if="koreaCardError('kospi')"
+             style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center">
+          <n-text type="error" style="font-size:12px">韩国KOSPI {{ koreaCardError('kospi') }}</n-text>
+        </div>
+      </div>
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div style="position:absolute;top:2px;right:4px;z-index:5;--wails-draggable:no-drag">
+          <n-button-group size="tiny">
+            <n-button size="tiny" :type="hynixMode==='trend' ? 'primary' : 'default'"
+                      @click="setKoreaMode('hynix','trend')">分时</n-button>
+            <n-button size="tiny" :type="hynixMode==='day' ? 'primary' : 'default'"
+                      @click="setKoreaMode('hynix','day')">日K</n-button>
+          </n-button-group>
+        </div>
+        <div v-show="!koreaCardError('hynix')" ref="hynixChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <div v-if="koreaCardError('hynix')"
+             style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center">
+          <n-text type="error" style="font-size:12px">SK海力士 {{ koreaCardError('hynix') }}</n-text>
+        </div>
+      </div>
+      <div style="flex:1;min-width:0;position:relative;--wails-draggable:no-drag" :style="{height:chartHeight+'px'}">
+        <div style="position:absolute;top:2px;right:4px;z-index:5;--wails-draggable:no-drag">
+          <n-button-group size="tiny">
+            <n-button size="tiny" :type="samsungMode==='trend' ? 'primary' : 'default'"
+                      @click="setKoreaMode('samsung','trend')">分时</n-button>
+            <n-button size="tiny" :type="samsungMode==='day' ? 'primary' : 'default'"
+                      @click="setKoreaMode('samsung','day')">日K</n-button>
+          </n-button-group>
+        </div>
+        <div v-show="!koreaCardError('samsung')" ref="samsungChartRef" style="width:100%;height:100%;--wails-draggable:no-drag"></div>
+        <div v-if="koreaCardError('samsung')"
+             style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center">
+          <n-text type="error" style="font-size:12px">三星电子 {{ koreaCardError('samsung') }}</n-text>
+        </div>
+      </div>
+    </div>
 </template>
 
 <style scoped>
+/* 图表右上角全屏查看按钮：默认半透明，悬停/聚焦时高亮 */
+.chart-expand-btn {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 5;
+  opacity: 0.55;
+  transition: opacity 0.2s;
+  --wails-draggable: no-drag;
+}
 
+.chart-expand-btn:hover,
+.chart-expand-btn:focus {
+  opacity: 1;
+}
+
+/* 全屏弹窗右上角关闭按钮 */
+.chart-fullscreen-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 10;
+}
 </style>

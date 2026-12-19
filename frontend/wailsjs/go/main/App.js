@@ -6,8 +6,24 @@ export function AbortChatWithAgent() {
   return window['go']['main']['App']['AbortChatWithAgent']();
 }
 
+export function AbortChatWithAgentBySession(arg1) {
+  return window['go']['main']['App']['AbortChatWithAgentBySession'](arg1);
+}
+
+export function AbortKlineAI(arg1) {
+  return window['go']['main']['App']['AbortKlineAI'](arg1);
+}
+
+export function AbortNewsAI() {
+  return window['go']['main']['App']['AbortNewsAI']();
+}
+
 export function AbortSummaryStockNews() {
   return window['go']['main']['App']['AbortSummaryStockNews']();
+}
+
+export function AbortSummaryStockNewsByEvent(arg1) {
+  return window['go']['main']['App']['AbortSummaryStockNewsByEvent'](arg1);
 }
 
 export function AddAllStockInfo(arg1) {
@@ -56,6 +72,14 @@ export function AnalyzeSentiment(arg1) {
 
 export function AnalyzeSentimentWithFreqWeight(arg1) {
   return window['go']['main']['App']['AnalyzeSentimentWithFreqWeight'](arg1);
+}
+
+export function AskAIAnalysisStream(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['AskAIAnalysisStream'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function BackfillTemplateAttribution() {
+  return window['go']['main']['App']['BackfillTemplateAttribution']();
 }
 
 export function BatchDeleteAIResponseResult(arg1) {
@@ -110,12 +134,28 @@ export function ClearAgentFeedback() {
   return window['go']['main']['App']['ClearAgentFeedback']();
 }
 
-export function ClearSignalRecords() {
-  return window['go']['main']['App']['ClearSignalRecords']();
+export function ClearSignalRecords(arg1) {
+  return window['go']['main']['App']['ClearSignalRecords'](arg1);
+}
+
+export function ClearSignalTradeRecords(arg1, arg2) {
+  return window['go']['main']['App']['ClearSignalTradeRecords'](arg1, arg2);
 }
 
 export function ClearUserProfile() {
   return window['go']['main']['App']['ClearUserProfile']();
+}
+
+export function CloseBinancePositionEnv(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['CloseBinancePositionEnv'](arg1, arg2, arg3, arg4);
+}
+
+export function CloseOKXPosition(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloseOKXPosition'](arg1, arg2, arg3);
+}
+
+export function CloseOKXPositionEnv(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['CloseOKXPositionEnv'](arg1, arg2, arg3, arg4);
 }
 
 export function ClsCalendar() {
@@ -172,6 +212,10 @@ export function DeleteAIResponseResult(arg1) {
 
 export function DeleteAgentFeedback(arg1) {
   return window['go']['main']['App']['DeleteAgentFeedback'](arg1);
+}
+
+export function DeleteAiAssistantSession(arg1) {
+  return window['go']['main']['App']['DeleteAiAssistantSession'](arg1);
 }
 
 export function DeleteAiRecommendStocks(arg1) {
@@ -250,6 +294,10 @@ export function DisableFilesystemSkill(arg1) {
   return window['go']['main']['App']['DisableFilesystemSkill'](arg1);
 }
 
+export function DownloadImageAsBase64(arg1) {
+  return window['go']['main']['App']['DownloadImageAsBase64'](arg1);
+}
+
 export function EMDictCode(arg1) {
   return window['go']['main']['App']['EMDictCode'](arg1);
 }
@@ -278,6 +326,10 @@ export function ExportConfig() {
   return window['go']['main']['App']['ExportConfig']();
 }
 
+export function ExportSessionMarkdown(arg1, arg2) {
+  return window['go']['main']['App']['ExportSessionMarkdown'](arg1, arg2);
+}
+
 export function ExportTableToXLSX(arg1, arg2) {
   return window['go']['main']['App']['ExportTableToXLSX'](arg1, arg2);
 }
@@ -296,6 +348,10 @@ export function FetchAiModels(arg1, arg2, arg3) {
 
 export function FetchAndSaveMarketStatistic() {
   return window['go']['main']['App']['FetchAndSaveMarketStatistic']();
+}
+
+export function FetchDogeStickers(arg1) {
+  return window['go']['main']['App']['FetchDogeStickers'](arg1);
 }
 
 export function FindConceptCodeByName(arg1) {
@@ -442,6 +498,90 @@ export function GetBKFundFlowTopListByDate(arg1, arg2) {
   return window['go']['main']['App']['GetBKFundFlowTopListByDate'](arg1, arg2);
 }
 
+export function GetBinanceAccountConfigVMEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceAccountConfigVMEnv'](arg1);
+}
+
+export function GetBinanceCandleListEnv(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetBinanceCandleListEnv'](arg1, arg2, arg3, arg4);
+}
+
+export function GetBinanceFillsHistoryEnv(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetBinanceFillsHistoryEnv'](arg1, arg2, arg3);
+}
+
+export function GetBinanceFundingRateHistory(arg1, arg2) {
+  return window['go']['main']['App']['GetBinanceFundingRateHistory'](arg1, arg2);
+}
+
+export function GetBinanceFuturesDerivatives(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetBinanceFuturesDerivatives'](arg1, arg2, arg3);
+}
+
+export function GetBinanceFuturesPremium() {
+  return window['go']['main']['App']['GetBinanceFuturesPremium']();
+}
+
+export function GetBinanceFuturesSymbols() {
+  return window['go']['main']['App']['GetBinanceFuturesSymbols']();
+}
+
+export function GetBinanceFuturesTicker(arg1) {
+  return window['go']['main']['App']['GetBinanceFuturesTicker'](arg1);
+}
+
+export function GetBinanceHistoryOrdersEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceHistoryOrdersEnv'](arg1);
+}
+
+export function GetBinanceLeverageMapEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceLeverageMapEnv'](arg1);
+}
+
+export function GetBinanceLongShortRatio(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetBinanceLongShortRatio'](arg1, arg2, arg3, arg4);
+}
+
+export function GetBinanceOpenInterestHist(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetBinanceOpenInterestHist'](arg1, arg2, arg3);
+}
+
+export function GetBinanceOpenOrdersEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceOpenOrdersEnv'](arg1);
+}
+
+export function GetBinancePositionListEnv(arg1, arg2) {
+  return window['go']['main']['App']['GetBinancePositionListEnv'](arg1, arg2);
+}
+
+export function GetBinanceTradingOverviewEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceTradingOverviewEnv'](arg1);
+}
+
+export function GetBinanceWalletEnv(arg1) {
+  return window['go']['main']['App']['GetBinanceWalletEnv'](arg1);
+}
+
+export function GetBitgetFundingRateHistory(arg1, arg2) {
+  return window['go']['main']['App']['GetBitgetFundingRateHistory'](arg1, arg2);
+}
+
+export function GetBitgetFuturesDerivatives(arg1) {
+  return window['go']['main']['App']['GetBitgetFuturesDerivatives'](arg1);
+}
+
+export function GetBitgetFuturesSymbols() {
+  return window['go']['main']['App']['GetBitgetFuturesSymbols']();
+}
+
+export function GetBitgetFuturesTicker(arg1) {
+  return window['go']['main']['App']['GetBitgetFuturesTicker'](arg1);
+}
+
+export function GetBloombergMarketNews() {
+  return window['go']['main']['App']['GetBloombergMarketNews']();
+}
+
 export function GetChangeRank(arg1, arg2) {
   return window['go']['main']['App']['GetChangeRank'](arg1, arg2);
 }
@@ -522,12 +662,20 @@ export function GetEffectiveSponsorVip() {
   return window['go']['main']['App']['GetEffectiveSponsorVip']();
 }
 
+export function GetExchangeAnnouncements(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetExchangeAnnouncements'](arg1, arg2, arg3);
+}
+
 export function GetFeishuBotStatus() {
   return window['go']['main']['App']['GetFeishuBotStatus']();
 }
 
 export function GetFollowList(arg1) {
   return window['go']['main']['App']['GetFollowList'](arg1);
+}
+
+export function GetFollowStockInfos(arg1) {
+  return window['go']['main']['App']['GetFollowStockInfos'](arg1);
 }
 
 export function GetFollowedFund() {
@@ -658,12 +806,20 @@ export function GetLhbSeatDetail(arg1, arg2) {
   return window['go']['main']['App']['GetLhbSeatDetail'](arg1, arg2);
 }
 
+export function GetLocalAPIStatus() {
+  return window['go']['main']['App']['GetLocalAPIStatus']();
+}
+
 export function GetLongTermMemoryAiConfigId() {
   return window['go']['main']['App']['GetLongTermMemoryAiConfigId']();
 }
 
 export function GetLongTermMemoryInfo() {
   return window['go']['main']['App']['GetLongTermMemoryInfo']();
+}
+
+export function GetLongTermMemoryRetentionSetting() {
+  return window['go']['main']['App']['GetLongTermMemoryRetentionSetting']();
 }
 
 export function GetMCPServerByID(arg1) {
@@ -686,8 +842,20 @@ export function GetMarketEmotion() {
   return window['go']['main']['App']['GetMarketEmotion']();
 }
 
+export function GetMarketSignalScanStatus() {
+  return window['go']['main']['App']['GetMarketSignalScanStatus']();
+}
+
 export function GetMarketStatisticByDate(arg1) {
   return window['go']['main']['App']['GetMarketStatisticByDate'](arg1);
+}
+
+export function GetMassBacktestStatus() {
+  return window['go']['main']['App']['GetMassBacktestStatus']();
+}
+
+export function GetMassZoneScanStatus() {
+  return window['go']['main']['App']['GetMassZoneScanStatus']();
 }
 
 export function GetMoneyRankSina(arg1) {
@@ -700,6 +868,90 @@ export function GetMorningStrategyByDate(arg1) {
 
 export function GetMorningStrategyList(arg1, arg2) {
   return window['go']['main']['App']['GetMorningStrategyList'](arg1, arg2);
+}
+
+export function GetNewsAIHistory(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetNewsAIHistory'](arg1, arg2, arg3, arg4);
+}
+
+export function GetOKXAccountConfigVM() {
+  return window['go']['main']['App']['GetOKXAccountConfigVM']();
+}
+
+export function GetOKXAccountConfigVMEnv(arg1) {
+  return window['go']['main']['App']['GetOKXAccountConfigVMEnv'](arg1);
+}
+
+export function GetOKXCandleList(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetOKXCandleList'](arg1, arg2, arg3);
+}
+
+export function GetOKXFillsHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetOKXFillsHistory'](arg1, arg2, arg3);
+}
+
+export function GetOKXFillsHistoryEnv(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetOKXFillsHistoryEnv'](arg1, arg2, arg3, arg4);
+}
+
+export function GetOKXHistoryOrders() {
+  return window['go']['main']['App']['GetOKXHistoryOrders']();
+}
+
+export function GetOKXHistoryOrdersEnv(arg1) {
+  return window['go']['main']['App']['GetOKXHistoryOrdersEnv'](arg1);
+}
+
+export function GetOKXInstTicker(arg1) {
+  return window['go']['main']['App']['GetOKXInstTicker'](arg1);
+}
+
+export function GetOKXInstTickers(arg1) {
+  return window['go']['main']['App']['GetOKXInstTickers'](arg1);
+}
+
+export function GetOKXOpenOrders() {
+  return window['go']['main']['App']['GetOKXOpenOrders']();
+}
+
+export function GetOKXOpenOrdersEnv(arg1) {
+  return window['go']['main']['App']['GetOKXOpenOrdersEnv'](arg1);
+}
+
+export function GetOKXPositionList(arg1) {
+  return window['go']['main']['App']['GetOKXPositionList'](arg1);
+}
+
+export function GetOKXPositionListEnv(arg1, arg2) {
+  return window['go']['main']['App']['GetOKXPositionListEnv'](arg1, arg2);
+}
+
+export function GetOKXPositionTPSLEnv(arg1) {
+  return window['go']['main']['App']['GetOKXPositionTPSLEnv'](arg1);
+}
+
+export function GetOKXRankings(arg1, arg2) {
+  return window['go']['main']['App']['GetOKXRankings'](arg1, arg2);
+}
+
+export function GetOKXTradingOverview() {
+  return window['go']['main']['App']['GetOKXTradingOverview']();
+}
+
+export function GetOKXTradingOverviewEnv(arg1) {
+  return window['go']['main']['App']['GetOKXTradingOverviewEnv'](arg1);
+}
+
+export function GetOKXWallet() {
+  return window['go']['main']['App']['GetOKXWallet']();
+}
+
+export function GetOKXWalletEnv(arg1) {
+  return window['go']['main']['App']['GetOKXWalletEnv'](arg1);
+}
+
+export function GetOkxInstruments() {
+  return window['go']['main']['App']['GetOkxInstruments']();
 }
 
 export function GetPolicyNews(arg1, arg2) {
@@ -754,8 +1006,16 @@ export function GetSignalRecordPage(arg1) {
   return window['go']['main']['App']['GetSignalRecordPage'](arg1);
 }
 
+export function GetSignalScanInterval() {
+  return window['go']['main']['App']['GetSignalScanInterval']();
+}
+
 export function GetSignalStats(arg1) {
   return window['go']['main']['App']['GetSignalStats'](arg1);
+}
+
+export function GetSignalTradePage(arg1) {
+  return window['go']['main']['App']['GetSignalTradePage'](arg1);
 }
 
 export function GetSkillByID(arg1) {
@@ -768,6 +1028,10 @@ export function GetSkillList(arg1) {
 
 export function GetSponsorInfo() {
   return window['go']['main']['App']['GetSponsorInfo']();
+}
+
+export function GetStockBoardInfoList() {
+  return window['go']['main']['App']['GetStockBoardInfoList']();
 }
 
 export function GetStockChangeHistory(arg1) {
@@ -794,6 +1058,10 @@ export function GetStockEastMoneyKLinePage(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['GetStockEastMoneyKLinePage'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function GetStockHolderNumData(arg1) {
+  return window['go']['main']['App']['GetStockHolderNumData'](arg1);
+}
+
 export function GetStockKLine(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetStockKLine'](arg1, arg2, arg3);
 }
@@ -818,8 +1086,20 @@ export function GetStockMoneyTrendByDay(arg1, arg2) {
   return window['go']['main']['App']['GetStockMoneyTrendByDay'](arg1, arg2);
 }
 
+export function GetStockOrderFlow(arg1, arg2) {
+  return window['go']['main']['App']['GetStockOrderFlow'](arg1, arg2);
+}
+
+export function GetStockOrderFlowPriceDist(arg1, arg2) {
+  return window['go']['main']['App']['GetStockOrderFlowPriceDist'](arg1, arg2);
+}
+
 export function GetStockRealTimePrice(arg1) {
   return window['go']['main']['App']['GetStockRealTimePrice'](arg1);
+}
+
+export function GetStocksRealtimeQuotes(arg1) {
+  return window['go']['main']['App']['GetStocksRealtimeQuotes'](arg1);
 }
 
 export function GetStoredPolicyNews(arg1, arg2, arg3, arg4) {
@@ -856,6 +1136,26 @@ export function GetTdxSymbolBelongBoard(arg1) {
 
 export function GetTdxTransactionData(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetTdxTransactionData'](arg1, arg2, arg3);
+}
+
+export function GetTdxUnusualDashboard(arg1, arg2) {
+  return window['go']['main']['App']['GetTdxUnusualDashboard'](arg1, arg2);
+}
+
+export function GetTdxUnusualEventList(arg1) {
+  return window['go']['main']['App']['GetTdxUnusualEventList'](arg1);
+}
+
+export function GetTdxUnusualStockProfile(arg1, arg2) {
+  return window['go']['main']['App']['GetTdxUnusualStockProfile'](arg1, arg2);
+}
+
+export function GetTdxUnusualTypeLeaders(arg1, arg2) {
+  return window['go']['main']['App']['GetTdxUnusualTypeLeaders'](arg1, arg2);
+}
+
+export function GetTdxUnusualTypeOptions() {
+  return window['go']['main']['App']['GetTdxUnusualTypeOptions']();
 }
 
 export function GetTdxXDXRInfo(arg1) {
@@ -986,6 +1286,14 @@ export function InitializeGroupSort() {
   return window['go']['main']['App']['InitializeGroupSort']();
 }
 
+export function InterpretNewsFollowUpStream(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['InterpretNewsFollowUpStream'](arg1, arg2, arg3, arg4);
+}
+
+export function InterpretNewsStream(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['InterpretNewsStream'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function InvestCalendarTimeLine(arg1) {
   return window['go']['main']['App']['InvestCalendarTimeLine'](arg1);
 }
@@ -1012,6 +1320,10 @@ export function ListAIServicesForKB() {
 
 export function ListAgentFeedback(arg1, arg2) {
   return window['go']['main']['App']['ListAgentFeedback'](arg1, arg2);
+}
+
+export function ListAiAssistantSessions(arg1, arg2) {
+  return window['go']['main']['App']['ListAiAssistantSessions'](arg1, arg2);
 }
 
 export function ListFilesystemSkills() {
@@ -1074,6 +1386,10 @@ export function PackSkillToBase64(arg1) {
   return window['go']['main']['App']['PackSkillToBase64'](arg1);
 }
 
+export function PickImageFileAsDataUrl() {
+  return window['go']['main']['App']['PickImageFileAsDataUrl']();
+}
+
 export function PickKBFilePath() {
   return window['go']['main']['App']['PickKBFilePath']();
 }
@@ -1110,6 +1426,10 @@ export function RefreshHotMoneySeats(arg1) {
   return window['go']['main']['App']['RefreshHotMoneySeats'](arg1);
 }
 
+export function RegenerateLocalAPIToken() {
+  return window['go']['main']['App']['RegenerateLocalAPIToken']();
+}
+
 export function RelearnUserProfile() {
   return window['go']['main']['App']['RelearnUserProfile']();
 }
@@ -1130,12 +1450,32 @@ export function RemoveStockGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveStockGroup'](arg1, arg2, arg3);
 }
 
+export function RenameAiAssistantSession(arg1, arg2) {
+  return window['go']['main']['App']['RenameAiAssistantSession'](arg1, arg2);
+}
+
 export function ResetHotMoneySeats() {
   return window['go']['main']['App']['ResetHotMoneySeats']();
 }
 
+export function RestartApp() {
+  return window['go']['main']['App']['RestartApp']();
+}
+
 export function RestartAsAdmin() {
   return window['go']['main']['App']['RestartAsAdmin']();
+}
+
+export function RevokeBinanceOrderEnv(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RevokeBinanceOrderEnv'](arg1, arg2, arg3);
+}
+
+export function RevokeOKXOrder(arg1, arg2) {
+  return window['go']['main']['App']['RevokeOKXOrder'](arg1, arg2);
+}
+
+export function RevokeOKXOrderEnv(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RevokeOKXOrderEnv'](arg1, arg2, arg3);
 }
 
 export function RunRecommendBacktest(arg1) {
@@ -1182,6 +1522,10 @@ export function SaveKeyDepartments(arg1) {
   return window['go']['main']['App']['SaveKeyDepartments'](arg1);
 }
 
+export function SaveNewsAIMarkdown(arg1, arg2) {
+  return window['go']['main']['App']['SaveNewsAIMarkdown'](arg1, arg2);
+}
+
 export function SaveSignalRecords(arg1) {
   return window['go']['main']['App']['SaveSignalRecords'](arg1);
 }
@@ -1206,6 +1550,10 @@ export function SearchCronTasks(arg1) {
   return window['go']['main']['App']['SearchCronTasks'](arg1);
 }
 
+export function SearchDogeStickers(arg1, arg2) {
+  return window['go']['main']['App']['SearchDogeStickers'](arg1, arg2);
+}
+
 export function SearchFundCodes(arg1) {
   return window['go']['main']['App']['SearchFundCodes'](arg1);
 }
@@ -1220,6 +1568,10 @@ export function SearchLongTermMemory(arg1, arg2) {
 
 export function SearchStock(arg1) {
   return window['go']['main']['App']['SearchStock'](arg1);
+}
+
+export function SendDesktopNotification(arg1, arg2) {
+  return window['go']['main']['App']['SendDesktopNotification'](arg1, arg2);
 }
 
 export function SendDingDingMessage(arg1, arg2) {
@@ -1238,20 +1590,52 @@ export function SendFeishuMessageByType(arg1, arg2, arg3) {
   return window['go']['main']['App']['SendFeishuMessageByType'](arg1, arg2, arg3);
 }
 
+export function SetAiAssistantSessionPinned(arg1, arg2) {
+  return window['go']['main']['App']['SetAiAssistantSessionPinned'](arg1, arg2);
+}
+
 export function SetAlarmChangePercent(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetAlarmChangePercent'](arg1, arg2, arg3);
+}
+
+export function SetBinanceLeverageEnv(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetBinanceLeverageEnv'](arg1, arg2, arg3);
 }
 
 export function SetCostPriceAndVolume(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetCostPriceAndVolume'](arg1, arg2, arg3);
 }
 
+export function SetLocalAPIDomains(arg1) {
+  return window['go']['main']['App']['SetLocalAPIDomains'](arg1);
+}
+
+export function SetLocalAPIEnabled(arg1) {
+  return window['go']['main']['App']['SetLocalAPIEnabled'](arg1);
+}
+
+export function SetLocalAPIWriteEnabled(arg1) {
+  return window['go']['main']['App']['SetLocalAPIWriteEnabled'](arg1);
+}
+
 export function SetLongTermMemoryAiConfigId(arg1) {
   return window['go']['main']['App']['SetLongTermMemoryAiConfigId'](arg1);
 }
 
+export function SetLongTermMemoryRetentionSetting(arg1, arg2) {
+  return window['go']['main']['App']['SetLongTermMemoryRetentionSetting'](arg1, arg2);
+}
+
+export function SetOKXLeverageEnv(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetOKXLeverageEnv'](arg1, arg2, arg3);
+}
+
 export function SetProfileLearnAiConfigId(arg1) {
   return window['go']['main']['App']['SetProfileLearnAiConfigId'](arg1);
+}
+
+export function SetSignalScanInterval(arg1) {
+  return window['go']['main']['App']['SetSignalScanInterval'](arg1);
 }
 
 export function SetStockAICron(arg1, arg2) {
@@ -1290,6 +1674,18 @@ export function StartMCPOAuth(arg1) {
   return window['go']['main']['App']['StartMCPOAuth'](arg1);
 }
 
+export function StartMarketSignalScan(arg1) {
+  return window['go']['main']['App']['StartMarketSignalScan'](arg1);
+}
+
+export function StartMassBacktest(arg1) {
+  return window['go']['main']['App']['StartMassBacktest'](arg1);
+}
+
+export function StartMassZoneScan(arg1) {
+  return window['go']['main']['App']['StartMassZoneScan'](arg1);
+}
+
 export function StockNotice(arg1) {
   return window['go']['main']['App']['StockNotice'](arg1);
 }
@@ -1302,8 +1698,32 @@ export function StopFeishuBot() {
   return window['go']['main']['App']['StopFeishuBot']();
 }
 
+export function StopMarketSignalScan() {
+  return window['go']['main']['App']['StopMarketSignalScan']();
+}
+
+export function StopMassBacktest() {
+  return window['go']['main']['App']['StopMassBacktest']();
+}
+
+export function StopMassZoneScan() {
+  return window['go']['main']['App']['StopMassZoneScan']();
+}
+
 export function SubmitAgentFeedback(arg1) {
   return window['go']['main']['App']['SubmitAgentFeedback'](arg1);
+}
+
+export function SubmitBinanceOrderEnv(arg1, arg2) {
+  return window['go']['main']['App']['SubmitBinanceOrderEnv'](arg1, arg2);
+}
+
+export function SubmitOKXOrder(arg1) {
+  return window['go']['main']['App']['SubmitOKXOrder'](arg1);
+}
+
+export function SubmitOKXOrderEnv(arg1, arg2) {
+  return window['go']['main']['App']['SubmitOKXOrderEnv'](arg1, arg2);
 }
 
 export function SummaryStockNews(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {

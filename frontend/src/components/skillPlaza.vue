@@ -847,7 +847,7 @@ function timeAgo(timeStr) {
           <n-text v-if="detailModal.data.description" depth="3" style="font-size: 13px">{{ detailModal.data.description }}</n-text>
           <n-divider style="margin: 4px 0">SKILL.md</n-divider>
           <div style="max-height: 520px; overflow-y: auto; position: relative">
-            <MdPreview
+            <AsyncMdPreview
               :model-value="stripFrontmatter(detailModal.data.summary)"
               :theme="editorTheme"
               style="text-align: left"

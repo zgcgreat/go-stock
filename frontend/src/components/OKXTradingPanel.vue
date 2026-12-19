@@ -10,24 +10,9 @@ import { NButton, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
 import { createChart, CandlestickSeries, HistogramSeries, LineSeries, ColorType, createSeriesMarkers, LineStyle } from 'lightweight-charts'
 import { emaFinite, trixValues, emaLeadingNull } from './kline/calc'
 import { priceDecimalsFor } from './kline/format'
-import {
-  GetOKXTradingOverviewEnv,
-  GetOKXCandleList,
-  GetSignalRecordPage,
-  GetOKXInstTicker,
-  GetOKXWalletEnv,
-  GetOKXAccountConfigVMEnv,
-  GetOKXPositionListEnv,
-  GetOKXPositionTPSLEnv,
-  GetOKXOpenOrdersEnv,
-  GetOKXFillsHistoryEnv,
-  GetOKXHistoryOrdersEnv,
-  SubmitOKXOrderEnv,
-  RevokeOKXOrderEnv,
-  CloseOKXPositionEnv,
-  SetOKXLeverageEnv,
-  GetConfig,
-} from '../../wailsjs/go/main/App'
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetOKXTradingOverviewEnv, GetOKXCandleList, GetOKXInstTicker, GetOKXWalletEnv, GetOKXAccountConfigVMEnv, GetOKXPositionListEnv, GetOKXPositionTPSLEnv, GetOKXOpenOrdersEnv, GetOKXFillsHistoryEnv, GetOKXHistoryOrdersEnv, SubmitOKXOrderEnv, RevokeOKXOrderEnv, CloseOKXPositionEnv, SetOKXLeverageEnv } from '../../wailsjs/go/main/TradeService'
+import { GetSignalRecordPage } from '../../wailsjs/go/main/MonitorService'
 import { BUY_SELL_SCORE_OPTIONS } from './kline/constants'
 import { AUTO_TREND_INTERVAL_OPTIONS, canUseSignalMonitor, okxMonitor, okxLiveMonitor, SIGNAL_INTERVAL_OPTIONS, SIGNAL_POOL_LIMIT } from './kline/signalMonitor'
 import { runOkxTrendScan, TREND_SCAN_MIN_SCORES } from './kline/okxTrendScanner'
@@ -109,7 +94,7 @@ async function applyLeverage(instId: string, lever: string, silent = false) {
 
 async function onLeverChange(v: string) {
   try {
-    localStorage.setItem(sk(LEVER_KEY_PREFIX + LEVER_ENV), v)
+    localStorage.setItem(LEVER_KEY_PREFIX + LEVER_ENV, v)
   } catch {}
   if (!v || !selectedInst.value) return
   try {
@@ -726,27 +711,16 @@ async function cancelOrder(row: any) {
   }
 }
 
-// ===== 右区高度：JS 实测视口剩余高度，K线占 70%、订单页签占 30% =====
-const panelRef = ref<HTMLElement | null>(null)
-const rightH = ref(640)
 const narrow = ref(false)
-let panelRO: any = null
-
-function measureHeight() {
-  const el = panelRef.value
-  if (!el) return
+function updateNarrowLayout() {
   narrow.value = window.innerWidth < 900
-  const rect = el.getBoundingClientRect()
-  if (rect.height < 50 || rect.top < 0) return // 面板隐藏（页签未激活）时不测量
-  const h = Math.max(Math.floor(window.innerHeight - rect.top - 16), 560)
-  rightH.value = h
 }
 
 // ===== K 线区与订单区高度分割：手柄拖动调节（25%~80%），按面板环境持久化 =====
 const rightAreaRef = ref<HTMLElement | null>(null)
 const SPLIT_KEY_PREFIX = 'okxPanelSplitPct:'
 const splitEnv = computed(() => (props.simulated ? 'sim' : 'live'))
-const splitPct = ref(clampSplitPct(Number(localStorage.getItem(sk(SPLIT_KEY_PREFIX + splitEnv.value))) || 70))
+const splitPct = ref(clampSplitPct(Number(localStorage.getItem(SPLIT_KEY_PREFIX + splitEnv.value)) || 70))
 let splitDragging = false
 
 function clampSplitPct(v: number): number {
@@ -768,7 +742,7 @@ function onSplitDown(e: MouseEvent) {
   const up = () => {
     splitDragging = false
     document.body.style.userSelect = ''
-    try { localStorage.setItem(sk(SPLIT_KEY_PREFIX + splitEnv.value), String(splitPct.value)) } catch {}
+    try { localStorage.setItem(SPLIT_KEY_PREFIX + splitEnv.value, String(splitPct.value)) } catch {}
     window.removeEventListener('mousemove', move)
     window.removeEventListener('mouseup', up)
   }
@@ -1123,7 +1097,7 @@ watch(posTpslMap, drawTpslLines)
 // 全局记忆（localStorage），模拟盘/实盘两个面板实例通过 window 事件同步切换。
 const COLOR_STORAGE_KEY = 'okx-up-color'
 const COLORChangeEvent = 'okx-up-color-change'
-const upColorMode = ref(localStorage.getItem(sk(COLOR_STORAGE_KEY)) !== 'intl') // true=红涨绿跌（A股）
+const upColorMode = ref(localStorage.getItem(COLOR_STORAGE_KEY) !== 'intl') // true=红涨绿跌（A股）
 const upColor = computed(() => (upColorMode.value ? '#d03050' : '#18a058'))
 const downColor = computed(() => (upColorMode.value ? '#18a058' : '#d03050'))
 const upVolColor = computed(() => (upColorMode.value ? 'rgba(208,48,80,0.45)' : 'rgba(24,160,88,0.45)'))
@@ -1150,13 +1124,13 @@ function applyColorMode() {
 
 function toggleColorMode() {
   upColorMode.value = !upColorMode.value
-  localStorage.setItem(sk(COLOR_STORAGE_KEY), upColorMode.value ? 'cn' : 'intl')
+  localStorage.setItem(COLOR_STORAGE_KEY, upColorMode.value ? 'cn' : 'intl')
   applyColorMode()
   window.dispatchEvent(new CustomEvent(COLORChangeEvent))
 }
 
 function syncColorMode() {
-  const v = localStorage.getItem(sk(COLOR_STORAGE_KEY)) !== 'intl'
+  const v = localStorage.getItem(COLOR_STORAGE_KEY) !== 'intl'
   if (v !== upColorMode.value) {
     upColorMode.value = v
     applyColorMode()
@@ -1451,13 +1425,13 @@ function onBarChange(b: string) {
 const REFRESH_BASE_OPTIONS = [3, 5, 10, 15, 30, 60].map((s) => ({ label: `${s}秒`, value: s }))
 const refreshBase = ref(5)
 try {
-  const saved = Number(localStorage.getItem(sk(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`)))
+  const saved = Number(localStorage.getItem(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`))
   if (REFRESH_BASE_OPTIONS.some((o) => o.value === saved)) refreshBase.value = saved
 } catch { /* 脏数据忽略 */ }
 function onRefreshBaseChange(v: number) {
   refreshBase.value = v
   try {
-    localStorage.setItem(sk(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`), String(v))
+    localStorage.setItem(`okx-panel-refresh-base-${props.simulated ? 'sim' : 'live'}`, String(v))
   } catch { /* 存储失败忽略 */ }
   // 重启定时器让新间隔立即生效；页签非激活时本来就没有定时器在跑
   stopTimers()
@@ -1499,10 +1473,8 @@ onMounted(() => {
   if (props.active) startTimers()
   nextTick(() => {
     initChart()
-    measureHeight()
-    panelRO = new ResizeObserver(() => measureHeight())
-    if (panelRef.value) panelRO.observe(panelRef.value)
-    window.addEventListener('resize', measureHeight)
+    updateNarrowLayout()
+    window.addEventListener('resize', updateNarrowLayout)
   })
 })
 
@@ -1511,11 +1483,7 @@ onBeforeUnmount(() => {
   if (tickerTimer) clearInterval(tickerTimer)
   if (dataTimer) clearInterval(dataTimer)
   if (chartTimer) clearInterval(chartTimer)
-  if (panelRO) {
-    panelRO.disconnect()
-    panelRO = null
-  }
-  window.removeEventListener('resize', measureHeight)
+  window.removeEventListener('resize', updateNarrowLayout)
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -1537,7 +1505,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="panelRef" class="okx-trade-panel" :class="{ dark: props.darkTheme, 'color-intl': !upColorMode }">
+  <div class="okx-trade-panel" :class="{ dark: props.darkTheme, 'color-intl': !upColorMode }">
     <n-spin :show="overviewLoading">
       <div class="trade-layout">
         <!-- 左侧下单区 -->
@@ -1758,7 +1726,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 右侧行情与持仓 -->
-        <div class="right-area" ref="rightAreaRef" :style="narrow ? {} : { height: rightH + 'px' }">
+        <div class="right-area" ref="rightAreaRef">
           <div class="account-bar">
             <span>账户总权益 <b>${{ fmtNum(totalEq, 2) }}</b></span>
             <span>可用 USDT <b>{{ fmtNum(availUSDT, 2) }}</b></span>
@@ -1941,7 +1909,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .okx-trade-panel {
   height: 100%;
-  overflow: auto;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 4px 2px;
   /* 涨跌语义色：默认红涨绿跌（A股习惯）；.color-intl 反转为绿涨红跌（跟随账户栏颜色习惯开关） */
   --up-c: #d03050;
@@ -1954,17 +1924,35 @@ onBeforeUnmount(() => {
 }
 
 .trade-layout {
+  height: 100%;
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.okx-trade-panel :deep(.n-spin-container),
+.okx-trade-panel :deep(.n-spin-content) {
+  height: 100%;
+  min-height: 0;
 }
 
 .order-card {
   width: 300px;
+  height: 100%;
+  min-height: 0;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 2px;
+  box-sizing: border-box;
+  scrollbar-width: none;
+}
+.order-card::-webkit-scrollbar {
+  display: none;
 }
 
 .row {
@@ -2296,6 +2284,7 @@ onBeforeUnmount(() => {
 
 .right-area {
   flex: 1;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -2497,12 +2486,23 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
+  .okx-trade-panel {
+    overflow-y: auto;
+  }
+
   .trade-layout {
+    height: auto;
     flex-direction: column;
   }
 
   .order-card {
     width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  .right-area {
+    height: auto;
   }
 
   .kline-block {

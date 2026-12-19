@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	stockdata "go-stock/backend/data"
+	"go-stock/backend/data/assistant"
 	newsapi "go-stock/backend/data/news"
 	"go-stock/backend/logger"
 )
@@ -489,7 +489,7 @@ func getCachedPromptTemplateWithTokens(userID uint, id int) (string, int) {
 	promptTemplateCacheMu.Lock()
 	promptTemplateCache[key] = promptTemplateEntry{
 		content:  content,
-		version:  tmpl.Version,
+		version:  version,
 		tokens:   tokens,
 		loadedAt: time.Now(),
 	}

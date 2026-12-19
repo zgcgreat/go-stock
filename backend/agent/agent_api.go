@@ -2,27 +2,18 @@ package agent
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"go-stock/backend/agent/tools"
 	"go-stock/backend/data"
 	"go-stock/backend/data/assistant"
 	httpclient "go-stock/backend/data/httpclient"
 	"go-stock/backend/logger"
-	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/flow/agent"
-	"github.com/cloudwego/eino/flow/agent/react"
 	"github.com/cloudwego/eino/schema"
 	"github.com/samber/lo"
 )

@@ -4,25 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
-
-	"go-stock/backend/data"
-	"go-stock/backend/db"
-	"go-stock/backend/logger"
-	"go-stock/backend/models"
-	"go-stock/backend/util"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/duke-git/lancet/v2/convertor"
-	"github.com/duke-git/lancet/v2/random"
-	fakeUserAgent "github.com/lib4u/fake-useragent"
 	"github.com/tidwall/gjson"
+	toolsapi "go-stock/backend/data/tools"
+	"go-stock/backend/logger"
+	"go-stock/backend/models"
 )
 
 // MaybeVectorizeStockBasicInfoFn 由 agent 包注入，用于在调用 GetStockOrgBasicInfo 工具后
@@ -68,8 +60,9 @@ type AgentMeta struct {
 	ConfigName   string // 用户自定义 AI 配置名（如"四维共振策略"），与真实模型名分开统计
 	SystemPrompt string
 	UserPrompt   string
-	UserPromptId int // 044: 用户提示词模板 ID（0=自定义）
 	SysPromptId  int // 系统提示词模板 ID（0=内置默认提示词），供推荐记录快照回测分组
+	// UserPromptId 用户提示词模板 ID（0=自定义提问），按提问内容与用户模板前缀匹配推断
+	UserPromptId int
 	// SysPromptVersion 系统提示词模板版本号（0=内置/无模板）
 	SysPromptVersion int
 	// SysPromptHash 策略提示词（模板内容/override/默认人格）的稳定哈希，供提示词维度归因
@@ -182,9 +175,12 @@ func (t *DataToolWrapper) Info(ctx context.Context) (*schema.ToolInfo, error) {
 
 func (t *DataToolWrapper) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
 	logger.SugaredLogger.Infof("Tool %s called with args: %s", t.name, argumentsInJSON)
-	// 037 上游同步：宏观/新闻类工具取当前实时数据，不支持历史时点查询，提示词回测场景直接拒绝。
-	if t.name == "GetWorldBankIndicator" || t.name == "GetTreasuryExchangeRates" ||
-		t.name == "SearchYahooStockNews" || t.name == "GetBloombergMarketNews" {
+	if t.name == "GetWorldBankIndicator" || t.name == "GetTreasuryExchangeRates" {
+		if meta, ok := AgentMetaFromCtx(ctx); ok && meta.IsPromptBacktest {
+			return "", fmt.Errorf("%s 不支持历史时点查询，不能用于提示词回测", t.name)
+		}
+	}
+	if t.name == "SearchYahooStockNews" || t.name == "GetBloombergMarketNews" {
 		if meta, ok := AgentMetaFromCtx(ctx); ok && meta.IsPromptBacktest {
 			return "", fmt.Errorf("%s 不支持历史时点查询，不能用于提示词回测", t.name)
 		}
@@ -238,6 +234,7 @@ func injectRecommendMeta(toolName, argsJSON string, meta AgentMeta) string {
 		rec.SystemPrompt = meta.SystemPrompt
 		rec.UserPrompt = meta.UserPrompt
 		rec.SysPromptId = meta.SysPromptId
+		rec.UserPromptId = meta.UserPromptId
 		rec.PromptHash = meta.SysPromptHash
 		rec.SysPromptVersion = meta.SysPromptVersion
 		rec.SkillId = meta.SkillId
@@ -605,61 +602,16 @@ func GetAllDataTools() []tool.BaseTool {
 				pageSize = 20
 			}
 
-			indicators := models.TechnicalIndicators{
-				MACDGOLDENFORK:     gjson.Get(args, "macdGoldenFork").Bool(),
-				KDJGOLDENFORK:      gjson.Get(args, "kdjGoldenFork").Bool(),
-				BREAKTHROUGH:       gjson.Get(args, "breakThrough").Bool(),
-				LOWFUNDSINFLOW:     gjson.Get(args, "lowFundsInflow").Bool(),
-				HIGHFUNDSOUTFLOW:   gjson.Get(args, "highFundsOutflow").Bool(),
-				BREAKUPMA5DAYS:     gjson.Get(args, "breakUpMa5Days").Bool(),
-				LONGAVGARRAY:       gjson.Get(args, "longAvgArray").Bool(),
-				SHORTAVGARRAY:      gjson.Get(args, "shortAvgArray").Bool(),
-				UPPERLARGEVOLUME:   gjson.Get(args, "upperLargeVolume").Bool(),
-				DOWNNARROWVOLUME:   gjson.Get(args, "downNarrowVolume").Bool(),
-				ONEDAYANGLINE:      gjson.Get(args, "oneDayangLine").Bool(),
-				TWODAYANGLINES:     gjson.Get(args, "twoDayangLines").Bool(),
-				RISESUN:            gjson.Get(args, "riseSun").Bool(),
-				POWERFULGUN:        gjson.Get(args, "powerFulgun").Bool(),
-				RESTOREJUSTICE:     gjson.Get(args, "restoreJustice").Bool(),
-				DOWN7DAYS:          gjson.Get(args, "down7Days").Bool(),
-				UPPER8DAYS:         gjson.Get(args, "upper8Days").Bool(),
-				UPPER9DAYS:         gjson.Get(args, "upper9Days").Bool(),
-				UPPER4DAYS:         gjson.Get(args, "upper4Days").Bool(),
-				HEAVENRULE:         gjson.Get(args, "heavenRule").Bool(),
-				UPSIDEVOLUME:       gjson.Get(args, "upsideVolume").Bool(),
-				BEARISHENGULFING:   gjson.Get(args, "bearishEngulfing").Bool(),
-				REVERSINGHAMMER:    gjson.Get(args, "reversingHammer").Bool(),
-				SHOOTINGSTAR:       gjson.Get(args, "shootingStar").Bool(),
-				EVENINGSTAR:        gjson.Get(args, "eveningStar").Bool(),
-				FIRSTDAWN:          gjson.Get(args, "firstDawn").Bool(),
-				PREGNANT:           gjson.Get(args, "pregnant").Bool(),
-				BLACKCLOUDTOPS:     gjson.Get(args, "blackCloudTops").Bool(),
-				MORNINGSTAR:        gjson.Get(args, "morningStar").Bool(),
-				NARROWFINISH:       gjson.Get(args, "narrowFinish").Bool(),
-				UPP_DAYS:           int(gjson.Get(args, "uppDays").Int()),
-				CONCERN_RANK_7DAYS: int(gjson.Get(args, "concernRank7Days").Int()),
-				UPNDAY:             int(gjson.Get(args, "upNday").Int()),
-				DOWNNDAY:           int(gjson.Get(args, "downNday").Int()),
-			}
+	// 币润（bi.run）快讯：免密钥公开资讯接口，标准版与定制版均可用（资讯类，不属于合约交易功能）
+	tools = append(tools, GetBiRunTools()...)
 
-			result := data.NewStockDataApi().GetAllStocks(page, pageSize, keyword, indicators)
-			if result == nil || len(result.Result.Data) == 0 {
-				return "未找到符合条件的股票", nil
-			}
+	// 定制版本（-tags custom）不包含 OKX/合约相关功能：跳过币安/Bitget 合约与 OKX 交易工具注册
+	if !CustomBuild {
+		// 币安 USDT-M 永续合约（加密资产）：与 OpenAI 直连同名工具复用 data 层纯函数
+		tools = append(tools, GetBinanceFuturesTools()...)
 
-			type stockRow struct {
-				SECUCODE         string  `md:"股票代码"`
-				SECURITYNAMEABBR string  `md:"股票名称"`
-				NEWPRICE         float64 `md:"最新价"`
-				CHANGERATE       float64 `md:"涨跌幅(%)"`
-				HIGHPRICE        float64 `md:"最高价"`
-				LOWPRICE         float64 `md:"最低价"`
-				VOLUME           string  `md:"成交量"`
-				DEALAMOUNT       float64 `md:"成交额"`
-				TURNOVERRATE     float64 `md:"换手率(%)"`
-				VOLUMERATIO      float64 `md:"量比"`
-				INDUSTRY         string  `md:"所属行业"`
-			}
+		// OKX（欧易）交易：账户/持仓/订单 + 下单/撤单，需在设置页配置凭证
+		tools = append(tools, GetOKXTools()...)
 
 			var rows []stockRow
 			for _, s := range result.Result.Data {
@@ -8007,7 +7959,7 @@ func GetAllDataTools() []tool.BaseTool {
 	filtered := make([]tool.BaseTool, 0, len(tools))
 	for _, t := range tools {
 		if wrapper, ok := t.(*DataToolWrapper); ok {
-			if !data.IsToolKeyConfigured(wrapper.name) {
+			if !toolsapi.IsToolKeyConfigured(wrapper.name) {
 				continue
 			}
 		}

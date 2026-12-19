@@ -72,6 +72,7 @@ func (t *AgentTurnTrace) AccumulateUsage(usage *schema.TokenUsage) {
 	t.InputTokens += usage.PromptTokens
 	t.OutputTokens += usage.CompletionTokens
 	t.CachedTokens += usage.PromptTokenDetails.CachedTokens
+	t.CacheWriteTokens += usage.PromptTokenDetails.CacheWriteTokens
 }
 
 func AgentTurnTraceFromContext(ctx context.Context) *AgentTurnTrace {
@@ -175,7 +176,7 @@ func (t *AgentTurnTrace) LogSummary(mode string) {
 	inTokens := t.InputTokens
 	outTokens := t.OutputTokens
 	cachedTokens := t.CachedTokens
-	_ = t.CacheWriteTokens
+	cacheWriteTokens := t.CacheWriteTokens
 	lastFinish := ""
 	if n := len(t.FinishReasons); n > 0 {
 		lastFinish = t.FinishReasons[n-1]
@@ -199,6 +200,7 @@ func (t *AgentTurnTrace) LogSummary(mode string) {
 		inTokens,
 		outTokens,
 		cachedTokens,
+		cacheWriteTokens,
 		inTokens+outTokens,
 		cachedPct(inTokens, cachedTokens),
 		lastFinish,

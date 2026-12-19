@@ -47,14 +47,6 @@ const massBtMaxHold = 40
 const massBtKlt = "101"
 
 // MassBacktestRequest 回测请求
-type MassBacktestRequest struct {
-	Markets      []string `json:"markets"`      // 市场范围：SH/SZ/BJ 任意组合；空=全部
-	Boards       []string `json:"boards"`       // 板块细分：main/gem/star/bj 任意组合；空=全部
-	LookbackBars int      `json:"lookbackBars"` // 日K回看根数（300~800，默认 500）
-	SampleLimit  int      `json:"sampleLimit"`  // 只回测前 N 只（0=全部），用于快速抽样
-}
-
-// MassBacktestEvent 单次入场事件（同一凸起只入场一次），含各卖出策略的模拟结果
 type MassBacktestEvent struct {
 	StockCode  string             `json:"stockCode"`  // 带市场前缀（TDX 格式）
 	Code       string             `json:"code"`       // 纯代码
@@ -99,18 +91,6 @@ type MassBacktestResult struct {
 }
 
 // MassBacktestProgress 回测进度快照
-type MassBacktestProgress struct {
-	Running    bool   `json:"running"`
-	Total      int    `json:"total"`
-	Scanned    int    `json:"scanned"`
-	Events     int    `json:"events"` // 已产生入场事件数
-	Current    string `json:"current"`
-	StartedAt  int64  `json:"startedAt"`
-	FinishedAt int64  `json:"finishedAt"`
-	Error      string `json:"error"`
-}
-
-// MassBacktestCallbacks 回测事件回调（由上层注入，桥接 EventsEmit）
 type MassBacktestCallbacks struct {
 	OnProgress func(MassBacktestProgress)
 	OnEvent    func(MassBacktestEvent)

@@ -403,20 +403,11 @@ func createDeepAgent(ctx context.Context, chatModel model.ToolCallingChatModel, 
 	rootDir := deepAgentRootDir()
 	fsBackend := tools.NewLocalFilesystemBackend(rootDir)
 	streamingShell := tools.NewLocalStreamingShell(rootDir, 60*time.Second)
-	// Shell 只读模式判定（043 Wave4）：禁止重定向写入与变更命令。
-	// - Web 运行时（多用户）默认只读，防止 Agent shell 写文件造成跨用户越权/污染；
-	//   可用 GO_STOCK_SHELL_READONLY=0/false 显式关闭（逃生阀，需明确知情）。
-	// - 桌面端维持原行为：仅 GO_STOCK_SHELL_READONLY=1/true 才开启（构建/测试需写文件）。
-	readonlyEnv := strings.TrimSpace(os.Getenv("GO_STOCK_SHELL_READONLY"))
-	readonly := false
-	if data.IsWebRuntime() {
-		readonly = readonlyEnv == "" || (readonlyEnv != "0" && !strings.EqualFold(readonlyEnv, "false"))
-	} else {
-		readonly = readonlyEnv == "1" || strings.EqualFold(readonlyEnv, "true")
-	}
-	if readonly {
+	// GO_STOCK_SHELL_READONLY=1/true 开启只读模式：禁止重定向写入与变更命令，
+	// 适合仅需代码/数据分析的纯查询场景；构建、测试等需写文件的场景不要开启。
+	if v := strings.TrimSpace(os.Getenv("GO_STOCK_SHELL_READONLY")); v == "1" || strings.EqualFold(v, "true") {
 		streamingShell = streamingShell.WithReadOnly()
-		logger.SugaredLogger.Infof("DeepAgents Shell 只读模式已启用（web=%v, GO_STOCK_SHELL_READONLY=%s）", data.IsWebRuntime(), readonlyEnv)
+		logger.SugaredLogger.Infof("DeepAgents Shell 只读模式已启用（GO_STOCK_SHELL_READONLY=%s）", v)
 	}
 
 	logger.SugaredLogger.Infof("DeepAgents 启用文件系统与 Shell: fs_root=%s, %s",
@@ -724,6 +715,27 @@ func UserRootDir(userID uint) string {
 	}
 	return filepath.Join(root, "users", strconv.FormatUint(uint64(userID), 10))
 }
+
+// hasAgentData 判断目录下是否已存在智能体数据，作为「老用户位置」的标记。
+func hasAgentData(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, name := range []string{"skills", "memory", learningsDirName, soulFileName, memoryFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func deepAgentRootDir() string {
+	return RootDir()
+}
+
+// toolResultTokenLimit 单次工具结果回灌模型的 token 上限。
+// 无损压缩后仍超出才做保结构的有损压缩（序列聚合/抽样），避免直接砍掉中间数据。
+const toolResultTokenLimit = 4000
 
 func errorRecoveryMiddleware() compose.ToolMiddleware {
 	return compose.ToolMiddleware{

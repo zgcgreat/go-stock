@@ -1,7 +1,11 @@
 <script setup>
 import {onBeforeMount, ref} from 'vue'
-import {GetStockList, IndustryResearchReport, EMDictCode, BrowserOpenURL} from "../services/wails-bridge.js";
-import {useMessage} from 'naive-ui';
+import { GetStockList } from '../../wailsjs/go/main/StockService'
+import { IndustryResearchReport, EMDictCode } from '../../wailsjs/go/main/MarketService';
+import {ArrowDownOutline, CaretDown, CaretUp, PulseOutline, Refresh, RefreshCircleSharp,} from "@vicons/ionicons5";
+
+import {useMessage} from "naive-ui";
+import {BrowserOpenURL} from "../../wailsjs/runtime";
 
 const message=useMessage()
 const list  = ref([])

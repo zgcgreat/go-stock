@@ -1,7 +1,8 @@
 <script setup>
 import {h, onMounted, onUnmounted, reactive, ref, nextTick, watch} from 'vue'
 import {useRoute} from 'vue-router'
-import * as echarts from 'echarts'
+import {usePolling} from '../utils/usePolling'
+import * as echarts from "../echartsSetup";
 import {
   NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NDatePicker,
   NDescriptions, NDescriptionsItem, NDivider, NForm, NFormItem, NGrid, NGi, NInput,
@@ -10,11 +11,10 @@ import {
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue"
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit"
 import sparkLine from "./stockSparkLine.vue"
-import {
-  GetDailyOperationPlanList, SaveDailyOperationPlan, DeleteDailyOperationPlan,
-  UpdateDailyOperationPlanStatus, UpdateDailyOperationPlanAlert, GetStockRealTimePrice,
-  GetTdxMinuteTimeData, GetAllTdxTransactionData, GetConfig
-} from "../../wailsjs/go/main/App"
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetTdxMinuteTimeData, GetAllTdxTransactionData } from '../../wailsjs/go/main/StockService'
+import { GetStockRealTimePrice } from '../../wailsjs/go/main/StockService'
+import { GetDailyOperationPlanList, SaveDailyOperationPlan, DeleteDailyOperationPlan, UpdateDailyOperationPlanStatus, UpdateDailyOperationPlanAlert } from '../../wailsjs/go/main/StrategyService'
 
 const message = useMessage()
 const route = useRoute()
@@ -808,7 +808,12 @@ const columnsRef = ref([
   }
 ])
 
-let refreshTimer = null
+// usePolling：交易时间内每10秒刷新；窗口隐藏时自动暂停，卸载自动清理
+const {start: startPolling, stop: stopPolling} = usePolling(() => {
+  if (isTradingHours() && dataRef.value.length > 0) {
+    fetchPlanPrices(dataRef.value)
+  }
+}, 10000)
 
 // 判断是否在交易时间内（A股 9:25-11:30 / 13:00-15:00）
 function isTradingHours() {
@@ -834,20 +839,17 @@ onMounted(() => {
       darkTheme.value = !!result.darkTheme
     }
   }).catch(() => {})
-  // 交易时间内每10秒刷新价格（sparkLine 组件 watchEffect 监听 lastPrice 自动刷新分时图）
-  refreshTimer = setInterval(() => {
-    if (isTradingHours() && dataRef.value.length > 0) {
-      fetchPlanPrices(dataRef.value)
-    }
-  }, 10000)
+  // 交易时间内每10秒刷新价格（sparkLine 组件 watchEffect 监听 lastPrice 自动刷新分时图）；窗口隐藏时 usePolling 自动暂停
+  startPolling()
 })
 
 onUnmounted(() => {
-  if (refreshTimer) clearInterval(refreshTimer)
+  stopPolling()
 })
 </script>
 
 <template>
+  <div class="full-height-page">
   <!-- 筛选栏 -->
   <n-space vertical style="margin-bottom: 12px">
     <n-space>
@@ -876,7 +878,7 @@ onUnmounted(() => {
     size="small"
     striped
     flex-height
-    style="height: calc(100vh - 210px); margin-top: 10px"
+    style="height: 100%; margin-top: 10px"
   />
 
     <!-- 新增/编辑 弹窗 -->
@@ -1200,6 +1202,7 @@ onUnmounted(() => {
       />
     </div>
   </n-modal>
+  </div>
 </template>
 
 <style scoped>

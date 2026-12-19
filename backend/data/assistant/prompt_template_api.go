@@ -1,3 +1,4 @@
+// 本包提供提示词模板 / 技能 / AI 助手会话 / AI 响应结果 CRUD，仅依赖 db/models，不依赖 data 包，供 tools、llm、agent、app 层直接引用。
 package assistant
 
 import (
@@ -337,6 +338,13 @@ func (t PromptTemplateApi) GetPromptTemplateRecord(id int) *models.PromptTemplat
 	return &prompt
 }
 
+// SavePromptTemplate 新建或更新模板，返回落库后的完整记录。
+//
+//   - ID 为 0：新建，Version 从 1 开始，Name 必填；
+//   - ID > 0：更新，只有 Content 变化才让 Version 自增；Name/Type 传空表示保持不变。
+//
+// 与 AddPrompt 的差异只在于返回结构化结果（含新 ID 与版本），供本地 API 使用；
+// AddPrompt 的中文返回串语义保持不变。
 func (t PromptTemplateApi) SavePromptTemplate(template models.PromptTemplate) (*models.PromptTemplate, error) {
 	name := strings.TrimSpace(template.Name)
 
@@ -392,11 +400,31 @@ func (t PromptTemplateApi) SavePromptTemplate(template models.PromptTemplate) (*
 	return &out, nil
 }
 
-// OnPromptTemplateChanged / notifyPromptTemplateChanged：上游 local API 模板变更通知钩子
-var OnPromptTemplateChanged func(id int)
+func (t PromptTemplateApi) GetPromptTemplateByID(id int) string {
+	prompt := &models.PromptTemplate{}
+	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
+	logger.SugaredLogger.Infof("GetPromptTemplateByID:%d %s", id, prompt.Content)
+	return prompt.Content
+}
 
-func notifyPromptTemplateChanged(id int) {
-	if OnPromptTemplateChanged != nil && id > 0 {
-		OnPromptTemplateChanged(id)
+// GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
+func (t PromptTemplateApi) GetPromptTemplateByIDWithVersion(id int) (string, int) {
+	prompt := &models.PromptTemplate{}
+	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
+	return prompt.Content, prompt.Version
+}
+
+// ShortPromptHash 计算策略提示词的稳定短哈希（SHA-256 前 16 位十六进制）。
+// 计算前对空白做归一化，避免无关空白差异把同一提示词判为不同版本；空串返回空。
+func ShortPromptHash(s string) string {
+	norm := strings.Join(strings.Fields(s), " ")
+	if norm == "" {
+		return ""
 	}
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:8])
+}
+
+func NewPromptTemplateApi() *PromptTemplateApi {
+	return &PromptTemplateApi{}
 }

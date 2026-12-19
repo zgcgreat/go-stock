@@ -91,21 +91,6 @@ function sanitizeAiConfigsForSave(list) {
   })
 }
 
-// HelpTip 表单项 label 的问号图标 + 悬停提示（lines 支持字符串或多行数组，每行一个 div）（上游 2872d65）
-const HelpTip = defineComponent({
-  props: { lines: { type: [String, Array], required: true } },
-  setup(props) {
-    return () => h(NTooltip, { trigger: 'hover', placement: 'top-start' }, {
-      trigger: () => h(NIcon, {
-        size: 14,
-        color: '#8a8a8a',
-        style: 'cursor:help;vertical-align:-2px;margin-left:3px;'
-      }, () => h(HelpCircleFilledIcon)),
-      default: () => h('div', { style: 'max-width:380px;text-align:left;line-height:1.7;font-size:12px;' },
-        (Array.isArray(props.lines) ? props.lines : [props.lines]).map(l => h('div', l)))
-    })
-  }
-})
 
 // 合约代理（币安 USDT-M / Bitget 美股永续共用一项）：
 // 与爬虫 httpProxy 完全独立，且是「服务端出网配置」而非用户偏好——
@@ -127,7 +112,37 @@ function onBinanceProxyInput(v) {
 }
 
 
-// ===== 账号（与「提示词广场」共用同一套账号与 token）=====（044 上游同步补齐脚本块）
+
+
+
+
+
+// HelpTip 表单项 label 的问号图标 + 悬停提示（lines 支持字符串或多行数组，每行一个 div）
+const HelpTip = defineComponent({
+  props: { lines: { type: [String, Array], required: true } },
+  setup(props) {
+    return () => h(NTooltip, { trigger: 'hover', placement: 'top-start' }, {
+      trigger: () => h(NIcon, {
+        size: 14,
+        color: '#8a8a8a',
+        style: 'cursor:help;vertical-align:-2px;margin-left:3px;'
+      }, () => h(HelpCircleFilledIcon)),
+      default: () => h('div', { style: 'max-width:380px;text-align:left;line-height:1.7;font-size:12px;' },
+        (Array.isArray(props.lines) ? props.lines : [props.lines]).map(l => h('div', l)))
+    })
+  }
+})
+
+// 合约行情相关配置（启用合约行情开关、合约代理）在 custom 编译中隐藏；
+// 普通编译（build-prod / build-dev 等）正常显示
+const isCustomBuild = ref(false)
+GetVersionInfo().then(result => {
+  isCustomBuild.value = result.customBuild === true
+}).catch(err => {
+  console.error("GetVersionInfo error:", err)
+})
+
+// ===== 账号（与「提示词广场」共用同一套账号与 token） =====
 const plazaToken = ref(localStorage.getItem('promptPlazaToken') || '')
 const plazaUser = ref(null)
 const plazaUserLoading = ref(false)
@@ -229,6 +244,7 @@ const formValue = ref({
     kDays: 30,
     httpProxy:"",
     httpProxyEnabled:false,
+    httpProxyMode:"overseas",
   },
   enableDanmu: false,
   browserPath: '',
@@ -237,9 +253,8 @@ const formValue = ref({
   enableFund: false,
   enableContracts: true,
   enablePushNews: true,
-  // 037 上游同步：通达信异动通知（Web 端仅设置落库，异动推送调度见 037 文档欠账登记）
   tdxUnusualNotify: false,
-  enableOnlyPushRedNews: true,
+  enableOnlyPushRedNews: false,
   sponsorCode: "",
   finCalApiKey: "",
   httpProxy:"",
@@ -310,6 +325,11 @@ const formValue = ref({
   okxSignalTradeInstType:"SWAP",
   okxSignalTradeLever:"",
   okxSignalTradeKlts:"",
+  okxSignalTradeMinScore:"",
+  okxSignalReverseMinScore:"",
+  okxSignalTradeCooldownMin:"",
+  okxSignalMinTpPct:"",
+  okxSignalMaxTpPct:"",
   okxSignalTradeDirMode:"both",
   okxSignalTradeRegime:false,
   okxSignalTradeMassGate:false,
@@ -389,6 +409,11 @@ const binanceSignalTradeKltsSel = computed({
     formValue.value.binanceSignalTradeKlts = Array.from(new Set(arr)).join(',')
   },
 })
+
+
+
+
+
 
 function applyBinanceSignalForm(src) {
   const f = formValue.value
@@ -638,15 +663,15 @@ onMounted(() => {
     }
 
 
-    formValue.value.enableDanmu = res.enableDanmu
+    // 弹幕聊天室默认关闭：仅显式开启过（true）才启用，未配置/关闭均视为关闭并禁止发言
+    formValue.value.enableDanmu = res.enableDanmu === true
     formValue.value.browserPath = res.browserPath
     formValue.value.enableNews = res.enableNews
     formValue.value.darkTheme = res.darkTheme
     formValue.value.enableFund = res.enableFund
-    if (typeof res.enableContracts === 'boolean') {
-      formValue.value.enableContracts = res.enableContracts
-    }
+    formValue.value.enableContracts = res.enableContracts !== false
     formValue.value.enablePushNews = res.enablePushNews
+    formValue.value.tdxUnusualNotify = res.tdxUnusualNotify === true
     formValue.value.enableOnlyPushRedNews = res.enableOnlyPushRedNews
     formValue.value.sponsorCode = res.sponsorCode
     formValue.value.finCalApiKey = res.finCalApiKey || ""
@@ -900,7 +925,7 @@ function regenerateLocalApiToken() {
 }
 
 /**
- * 信号自动交易参数模板。（上游 02a3691/2872d65）
+ * 信号自动交易参数模板。
  * 每个模板是一组「交易周期 / 信号分数门槛 / 开仓方向 / 顺大势门控 / 单日开仓上限 / 冷却 / 止盈止损」的预设，
  * 按自己的交易风格选一组，点「应用模板」填入后仍可对单个参数微调。
  */
@@ -974,10 +999,9 @@ function applySignalPreset(key) {
   message.success(`已填入「${p.label}」，点击保存生效`)
 }
 
-function saveConfig() {
-  console.log('开始保存设置', formValue.value);
-  // 构建配置时，包含aiConfigs列表
-  let config = {
+async function saveConfig() {
+  // AI 模型服务配置已迁移到独立页面，此处不传 aiConfigs（后端收到 nil 保留现有配置，避免覆盖）
+  let config = new data.SettingConfig({
     ID: formValue.value.ID,
     dingPushEnable: formValue.value.dingPush.enable,
     dingRobot: secretValue(formValue.value.dingPush.dingRobot),
@@ -1003,12 +1027,10 @@ function saveConfig() {
     updateBasicInfoOnStart: formValue.value.updateBasicInfoOnStart,
     refreshInterval: formValue.value.refreshInterval,
     openAiEnable: formValue.value.openAI.enable,
-    aiConfigs: sanitizeAiConfigsForSave(formValue.value.openAI.aiConfigs),
-    // 序列化aiConfigs列表以传递给后端
-    tushareToken: secretValue(formValue.value.tushareToken),
-    iwencaiApiKey: secretValue(formValue.value.iwencaiApiKey),
-    emApiKey: secretValue(formValue.value.emApiKey),
-    deepSeekSearchApiKey: secretValue(formValue.value.deepSeekSearchApiKey),
+    tushareToken: formValue.value.tushareToken,
+    iwencaiApiKey: formValue.value.iwencaiApiKey,
+    emApiKey: formValue.value.emApiKey,
+    deepSeekSearchApiKey: formValue.value.deepSeekSearchApiKey,
     prompt: formValue.value.openAI.prompt,
     questionTemplate: formValue.value.openAI.questionTemplate,
     crawlTimeOut: formValue.value.openAI.crawlTimeOut,
@@ -1020,6 +1042,7 @@ function saveConfig() {
     enableFund: formValue.value.enableFund,
     enableContracts: formValue.value.enableContracts,
     enablePushNews: formValue.value.enablePushNews,
+    tdxUnusualNotify: formValue.value.tdxUnusualNotify,
     enableOnlyPushRedNews: formValue.value.enableOnlyPushRedNews,
     sponsorCode: formValue.value.sponsorCode,
     finCalApiKey: formValue.value.finCalApiKey,
@@ -1085,7 +1108,7 @@ function saveConfig() {
     updateChannel: formValue.value.updateChannel,
     // 广场服务地址：提交当前选中值，后端 UpdateConfig 会按白名单校验、非法值回退默认
     promptPlazaApiBase: formValue.value.promptPlazaApiBase,
-  }
+  })
 
   if (!isWebMode.value && config.sponsorCode) {
     CheckSponsorCode(config.sponsorCode).then(res => {
@@ -1094,16 +1117,32 @@ function saveConfig() {
       }
     })
   }
+  message.success(res)
+  EventsEmit("updateSettings", config)
 
-  UpdateConfig(config).then(res => {
-    // 桌面端返回 "保存成功！"，Web端返回 "配置更新成功"
-    if (res === '保存成功！' || res === '配置更新成功') {
-      message.success('保存成功！')
-    } else {
-      message.error(res)
+  if (!config.sponsorCode?.trim()) return
+  try {
+    const checked = await CheckSponsorCode(config.sponsorCode)
+    if (!checked.code) message.warning(checked.msg || '赞助码验证失败')
+
+    const savedConfig = await GetConfig()
+    const result = await syncSponsorCode({
+      sponsorCode: savedConfig.sponsorCode,
+      apiBase: savedConfig.promptPlazaApiBase,
+      token: localStorage.getItem('promptPlazaToken') || '',
+      getVipStatus: GetEffectiveSponsorVip,
+      getMachineId: GetMachineId,
+      request: PromptPlazaRequest
+    })
+    if (result.status === 'not-logged-in') {
+      message.warning('设置已保存，请登录账号以同步赞助码')
+    } else if (result.status === 'synced' && plazaUser.value && result.data) {
+      plazaUser.value.vipLevel = result.data.vipLevel
+      plazaUser.value.vipExpireAt = result.data.vipExpireAt
     }
-    EventsEmit("updateSettings", config);
-  })
+  } catch (e) {
+    message.warning('设置已保存，但赞助码同步失败：' + (e?.message || String(e)))
+  }
 }
 
 
@@ -1323,15 +1362,14 @@ function importConfig() {
         crawlTimeOut: config.crawlTimeOut,
         kDays: config.kDays
       }
-      formValue.value.enableDanmu = config.enableDanmu
+      formValue.value.enableDanmu = config.enableDanmu === true
       formValue.value.browserPath = config.browserPath
       formValue.value.enableNews = config.enableNews
       formValue.value.darkTheme = config.darkTheme
       formValue.value.enableFund = config.enableFund
-      if (typeof config.enableContracts === 'boolean') {
-        formValue.value.enableContracts = config.enableContracts
-      }
+      formValue.value.enableContracts = config.enableContracts !== false
       formValue.value.enablePushNews = config.enablePushNews
+      formValue.value.tdxUnusualNotify = config.tdxUnusualNotify === true
       formValue.value.enableOnlyPushRedNews = config.enableOnlyPushRedNews
       formValue.value.sponsorCode = config.sponsorCode
       formValue.value.finCalApiKey = config.finCalApiKey || ""
@@ -2555,7 +2593,7 @@ function deletePrompt(ID) {
     </n-card>
   </n-modal>
 
-  <!-- 登录/注册/忘记密码：与「提示词广场」共用同一组件与账号（044 上游同步补齐） -->
+  <!-- 登录/注册/忘记密码：与「提示词广场」共用同一组件与账号 -->
   <PlazaAuthModal
     v-model:show="plazaAuth.show"
     v-model:tab="plazaAuth.tab"

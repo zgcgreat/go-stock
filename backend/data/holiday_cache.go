@@ -73,14 +73,6 @@ func getHolidayYearTable(year int) (map[string]holidayYearEntry, error) {
 }
 
 // HolidayDayInfo 单日节假日信息（节假日名称/类型/工资倍数/连休天数）。
-type HolidayDayInfo struct {
-	IsHoliday bool   // true=法定假（休市），false=调休补班（上班）
-	Name      string // 节假日/补班名称
-	Wage      int    // 工资倍数：2=法定假（3倍工资），3=调休假（2倍工资），1=普通
-	Rest      int    // 连休天数
-}
-
-// fetchHolidayDayFallback 年表不可用时的降级路径：单日 info 接口（1 次请求，与旧实现持平）。
 func fetchHolidayDayFallback(date string) (*HolidayDayInfo, error) {
 	var resp struct {
 		Code    int `json:"code"`

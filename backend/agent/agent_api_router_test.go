@@ -2,8 +2,7 @@ package agent
 
 // reactTurnRouter 单元测试：验证快速模式（React）流式输出的思考/回答分离路由。
 // 场景覆盖：工具轮评论→思考区、终轮回答→回答区、<think> 内嵌思考剥离（含跨分片）、
-// 长回答乐观直通（流式体验，rune 阈值）、时间维度乐观直通（慢速流短回答）、
-// 无 finish_reason 的 EOF 兜底、超长评论的记录在案泄漏。
+// 长回答乐观直通（流式体验）、无 finish_reason 的 EOF 兜底、超长评论的记录在案泄漏。
 //
 // 运行方式：go test ./backend/agent -run 'TestReactTurnRouter' -v
 

@@ -131,20 +131,10 @@ import {
   NEmpty, NGradientText, NModal, NPagination, NSelect, NSpace, NTag, NTable, NText,
   useDialog, useMessage
 } from 'naive-ui'
-import {
-  CreatePromptBacktestTask, DeletePromptBacktestTask, GetAiConfigs, GetPromptBacktestPicks,
-  GetPromptBacktestTaskDetail, GetPromptBacktestTaskList, GetPromptTemplates
-} from '../../wailsjs/go/main/App'
+import { GetAiConfigs, GetPromptTemplates } from '../../wailsjs/go/main/AgentService'
+import { CreatePromptBacktestTask, DeletePromptBacktestTask, GetPromptBacktestPicks, GetPromptBacktestTaskDetail, GetPromptBacktestTaskList } from '../../wailsjs/go/main/StrategyService'
 import {EventsOn, EventsOff} from '../../wailsjs/runtime'
-import * as echarts from 'echarts'
-// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
-// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
-// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
-const eventCleanups = []
-function onEvent(name, callback) {
-  const cleanup = EventsOn(name, callback)
-  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
-}
+import * as echarts from "../echartsSetup";
 
 const message = useMessage()
 const dialog = useDialog()

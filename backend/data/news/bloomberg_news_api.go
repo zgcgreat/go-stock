@@ -67,18 +67,15 @@ func (a *BloombergNewsAPI) GetMarketNews() ([]stockdata.BloombergNewsItem, error
 		if err != nil || link.Scheme != "https" ||
 			(link.Hostname() != "bloomberg.com" && !strings.HasSuffix(link.Hostname(), ".bloomberg.com")) ||
 			link.User != nil {
-			logger.SugaredLogger.Warnf("彭博 RSS 跳过无效原文链接条目: %s", strings.TrimSpace(entry.Link))
-			continue
+			return nil, fmt.Errorf("彭博 RSS 包含无效原文链接")
 		}
 		date, err := mail.ParseDate(strings.TrimSpace(entry.PubDate))
 		if err != nil {
-			logger.SugaredLogger.Warnf("彭博 RSS 跳过发布时间无效条目: %s err=%v", strings.TrimSpace(entry.PubDate), err)
-			continue
+			return nil, fmt.Errorf("彭博 RSS 发布时间无效: %w", err)
 		}
 		title := strings.TrimSpace(entry.Title)
 		if title == "" {
-			logger.SugaredLogger.Warnf("彭博 RSS 跳过空标题条目: %s", link.String())
-			continue
+			return nil, fmt.Errorf("彭博 RSS 包含空标题")
 		}
 		doc, err := goquery.NewDocumentFromReader(strings.NewReader(entry.Description))
 		if err != nil {

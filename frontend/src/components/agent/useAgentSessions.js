@@ -319,7 +319,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
   async function setActiveSession(sid) {
     if (!sid) return
     activeSessionId.value = sid
-    localStorage.setItem(sk(STORAGE_KEY_ACTIVE_SESSION), sid)
+    localStorage.setItem(STORAGE_KEY_ACTIVE_SESSION, sid)
     ensureSessionState(sid)
     await loadSessionMessages(sid)
     nextTick(() => {
@@ -361,7 +361,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
   async function loadHistory() {
     await refreshSessionList()
     if (!activeSessionId.value) {
-      const remembered = localStorage.getItem(sk(STORAGE_KEY_ACTIVE_SESSION))
+      const remembered = localStorage.getItem(STORAGE_KEY_ACTIVE_SESSION)
       if (remembered) {
         // 上次会话若不在「最近 10 条」内，也仍需恢复它，并临时挂到列表顶部以便可见
         if (!sessionOrder.value.some(s => s.sessionId === remembered)) {
@@ -379,7 +379,7 @@ export function useAgentSessions({ scrollToBottom, hooks = {} }) {
     }
     const sid = activeSessionId.value
     const st = ensureSessionState(sid)
-    localStorage.setItem(sk(STORAGE_KEY_ACTIVE_SESSION), sid)
+    localStorage.setItem(STORAGE_KEY_ACTIVE_SESSION, sid)
     await loadSessionMessages(sid)
     // 无历史内容时给当前会话补欢迎语
     if (st.messages.length === 0) {

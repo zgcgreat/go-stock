@@ -1,10 +1,13 @@
 <script setup>
-import { MdPreview } from 'md-editor-v3';
-import 'md-editor-v3/lib/preview.css';
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import {h, computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
-import {CheckUpdate, GetConfig, GetVersionInfo, GetSponsorInfo, GetUserManual, OpenURL, RestartAsAdmin, EventsOff, EventsOn, Environment} from "../services/wails-bridge.js";
+import { CheckUpdate, GetConfig, GetVersionInfo, GetEffectiveSponsorVip, GetUserManual, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { PromptPlazaRequest } from '../../wailsjs/go/main/AgentService'
+import { RestartAsAdmin } from '../../wailsjs/go/main/SystemService';
+import {EventsOff, EventsOn,Environment} from "../../wailsjs/runtime";
 import {NAvatar, NButton, NTree, useNotification,NText} from "naive-ui";
-import { addMonths, format ,parse} from 'date-fns';
+import {renderMarkdown} from '../markdown';
+import { getEffectiveVip } from '../utils/vipStatus';
 import { zhCN } from 'date-fns/locale';
 // 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
 // 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
@@ -21,10 +24,13 @@ const alipay =ref('https://github.com/ArvinLovegood/go-stock/raw/master/build/sc
 const wxpay =ref('https://github.com/ArvinLovegood/go-stock/raw/master/build/screenshot/wxpay.jpg')
 const wxgzh =ref('https://github.com/ArvinLovegood/go-stock/raw/dev/build/screenshot/%E6%89%AB%E7%A0%81_%E6%90%9C%E7%B4%A2%E8%81%94%E5%90%88%E4%BC%A0%E6%92%AD%E6%A0%B7%E5%BC%8F-%E7%99%BD%E8%89%B2%E7%89%88.png')
 const notify = useNotification()
-const vipLevel=ref("");
+// VIP 展示与功能门控共用后端 GetEffectiveSponsorVip 的权威判定结果：
+// 只展示「当前是否生效」，避免关于页显示 VIP2 但 K线分析/AI助手提示权限不足。
+const vipLevel=ref(0);
+const vipActive=ref(false);
+const vipReason=ref("");
 const vipStartTime=ref("");
 const vipEndTime=ref("");
-const expired=ref(false)
 const showManual = ref(false)
 const manualContent = ref('')
 const manualId = 'manual-preview'
@@ -33,10 +39,20 @@ const theme = computed(() => darkTheme.value ? 'dark' : 'light')
 const manualScrollRef = ref(null)
 const catalogList = ref([])
 const iframeLoading = ref(true)
-// 支付/赞助页地址：与广场服务同站点，由后端下发的广场地址派生，不写死域名（上游 3a92553）
+// 支付/赞助页地址：与广场服务同站点，由后端下发的广场地址派生，不写死域名
 const payUrl = ref('')
 // 广场 API 根地址：问题反馈复用同站点服务端 /api/feedback 接口
 const plazaApiBase = ref('')
+
+
+
+
+
+
+
+
+
+
 
 // ===== 问题建议反馈 =====
 const showFeedback = ref(false)
@@ -237,8 +253,9 @@ const onTreeSelect = (keys) => {
   if (keys.length) scrollToHeading(keys[0])
 }
 
-const slugifyHeading = (text) => {
-  return text
+// md-editor-v3 的 mdHeadingId 回调入参为 { text, level, index } 对象，解构取 text
+const slugifyHeading = ({ text }) => {
+  return String(text ?? '')
     .trim()
     .replace(/[^\w\u4e00-\u9fff]/g, '-')
     .replace(/-+/g, '-')
@@ -417,12 +434,13 @@ onEvent("updateNeedAdmin", (msg) => {
               <n-tag v-if="versionInfo" :bordered="false" type="success" size="small" round>
                 {{versionInfo}}
               </n-tag>
-              <n-tag v-if="vipLevel" :bordered="false" :type="expired ? 'error' : 'warning'" size="small" round>
-                VIP{{vipLevel}}
+              <n-tag v-if="vipLevel > 0" :bordered="false" :type="vipActive ? 'warning' : 'error'" size="small" round>
+                VIP{{vipLevel}}{{ vipActive ? '' : ' 未生效' }}
               </n-tag>
             </div>
-            <n-gradient-text v-if="vipLevel" :type="expired?'error':'warning'" class="vip-expire">
-              {{ expired ? 'VIP 已到期：' : 'VIP 到期时间：' }}{{ vipEndTime }}
+            <n-gradient-text v-if="vipLevel > 0" :type="vipActive ? 'warning' : 'error'" class="vip-expire">
+              <template v-if="vipActive">VIP 到期时间：{{ vipEndTime }}</template>
+              <template v-else>{{ vipReason || 'VIP 未生效' }}<template v-if="!vipActive && vipStartTime">（生效时间：{{ vipStartTime }}）</template></template>
             </n-gradient-text>
             <n-flex justify="center" :size="12" class="hero-actions">
               <n-button size="small" @click="CheckUpdate(1)" type="info" tertiary round>
@@ -559,7 +577,7 @@ onEvent("updateNeedAdmin", (msg) => {
               />
             </div>
             <div ref="manualScrollRef" style="flex: 1; overflow-y: auto; padding: 0 16px;">
-              <MdPreview style="text-align: left;" :id="manualId" v-model="manualContent" :theme="theme" :preview-theme="'github'" :md-heading-id="slugifyHeading" @onHtmlChanged="extractCatalog" />
+              <AsyncMdPreview style="text-align: left;" :id="manualId" v-model="manualContent" :theme="theme" :preview-theme="'github'" :md-heading-id="slugifyHeading" @onHtmlChanged="extractCatalog" />
             </div>
           </div>
         </n-modal>
@@ -569,16 +587,21 @@ onEvent("updateNeedAdmin", (msg) => {
 <style scoped>
 /* 页面整体 */
 .about-page {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
   /* 加大默认宽度：给内嵌赞助页的站点导航留足横向空间 */
   max-width: 1440px;
   margin: 0 auto;
+  overflow: hidden;
 }
 
 /* 顶部信息区 */
 .hero-card {
+  flex: 0 0 auto;
   border-radius: 12px;
 }
 
@@ -621,8 +644,19 @@ onEvent("updateNeedAdmin", (msg) => {
 
 /* 内嵌页 */
 .embed-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border-radius: 12px;
   overflow: hidden;
+}
+.embed-card :deep(.n-card-header) {
+  flex: 0 0 auto;
+}
+.embed-card :deep(.n-card-content) {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .embed-header {
@@ -639,6 +673,8 @@ onEvent("updateNeedAdmin", (msg) => {
 
 .iframe-wrapper {
   position: relative;
+  height: 100%;
+  min-height: 0;
   border-top: 1px solid rgba(128, 128, 128, 0.12);
 }
 
@@ -653,8 +689,8 @@ onEvent("updateNeedAdmin", (msg) => {
 .pay-iframe {
   display: block;
   width: 100%;
-  height: calc(100vh - 320px);
-  min-height: 560px;
+  height: 100%;
+  min-height: 0;
   border: none;
   background: transparent;
   opacity: 0;

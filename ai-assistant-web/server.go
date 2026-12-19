@@ -6,6 +6,12 @@ import (
 	"encoding/json"
 	"go-stock/backend/apppath"
 	"go-stock/backend/data"
+	"go-stock/backend/data/assistant"
+	httpclient "go-stock/backend/data/httpclient"
+	llmapi "go-stock/backend/data/llm"
+	"go-stock/backend/data/sponsor"
+	toolkit "go-stock/backend/data/toolkit"
+	toolsapi "go-stock/backend/data/tools"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -94,7 +100,7 @@ func (a *app) vipStatus(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	level, active := data.EffectiveSponsorVipLevel()
+	level, active := sponsor.EffectiveSponsorVipLevel()
 	ok := active && level >= 2
 	payload := map[string]any{
 		"ok":       ok,
@@ -115,7 +121,7 @@ func vipDeniedMessage(level int, active bool) string {
 }
 
 func requireVip2(w http.ResponseWriter) bool {
-	level, active := data.EffectiveSponsorVipLevel()
+	level, active := sponsor.EffectiveSponsorVipLevel()
 	if active && level >= 2 {
 		return true
 	}
@@ -151,7 +157,7 @@ func (a *app) getPrompts(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	promptType := strings.TrimSpace(r.URL.Query().Get("type"))
-	res := data.NewPromptTemplateApi().GetPromptTemplates(name, promptType)
+	res := assistant.NewPromptTemplateApi().GetPromptTemplates(name, promptType)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -162,7 +168,7 @@ func (a *app) session(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		sessionId := r.URL.Query().Get("sessionId")
-		res, err := data.GetAiAssistantSession(sessionId, 0)
+		res, err := assistant.GetAiAssistantSession(sessionId)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -174,7 +180,7 @@ func (a *app) session(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 			return
 		}
-		if err := data.SaveAiAssistantSession(req.SessionId, 0, req.Messages); err != nil {
+		if err := assistant.SaveAiAssistantSession(req.SessionId, req.Messages); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -232,12 +238,12 @@ func (a *app) summaryChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	history := parseHistory(req.HistoryJSON)
-	tools := make([]data.Tool, 0)
+	tools := make([]toolkit.Tool, 0)
 	if req.EnableTools {
 		// 临时屏蔽响应较慢的工具（见 data.tempDisabledToolNames），避免拖长 AI 总结等待时间
-		tools = data.FilterTempDisabledTools(data.Tools(tools))
+		tools = toolsapi.FilterTempDisabledTools(toolsapi.Tools(tools))
 	}
-	o := data.NewDeepSeekOpenAi(ctx, req.AIConfigID)
+	o := llmapi.NewDeepSeekOpenAi(ctx, req.AIConfigID)
 	var ch <-chan map[string]any
 	if req.EnableTools {
 		ch = o.NewSummaryStockNewsStreamWithTools(req.Question, sysPromptID, tools, req.Thinking, history, nil)
@@ -288,23 +294,36 @@ func (a *app) shareText(w http.ResponseWriter, r *http.Request) {
 		req.Title = "AI助手"
 	}
 	analysisTime := time.Now().Format("2006/01/02")
-	// 上传地址：广场服务地址为固定配置（定制版不可修改）
+	// 上传地址：广场服务地址为固定配置（定制版不可修改），
+	// 主地址网络层不可用（超时/连接失败）时自动回退备用地址，见 data.PromptPlazaApiBases。
 	uploadBase := strings.TrimSpace(data.GetSettingConfig().PromptPlazaApiBase)
-	if uploadBase == "" {
-		uploadBase = data.DefaultPromptPlazaApiBase
+	uploadClient := httpclient.CreateHTTPClientWithTimeout(15 * time.Second)
+	var (
+		uploadResp string
+		uploadErr  error
+	)
+	for _, b := range data.PromptPlazaApiBases(uploadBase) {
+		uploadURL := strings.TrimSuffix(b, "/") + "/upload"
+		resp, err := uploadClient.R().SetHeader("ua-x", "go-stock").SetFormData(map[string]string{
+			"text":         req.Text,
+			"stockCode":    req.Title,
+			"stockName":    req.Title,
+			"analysisTime": analysisTime,
+		}).Post(uploadURL)
+		if err != nil {
+			uploadErr = err
+			logger.SugaredLogger.Warnf("分享上传失败，尝试下一个地址：%s | err=%v", uploadURL, err)
+			continue
+		}
+		uploadResp = resp.String()
+		uploadErr = nil
+		break
 	}
-	uploadURL := strings.TrimSuffix(uploadBase, "/") + "/upload"
-	resp, err := data.SharedHTTPClient.SetHeader("ua-x", "go-stock").R().SetFormData(map[string]string{
-		"text":         req.Text,
-		"stockCode":    req.Title,
-		"stockName":    req.Title,
-		"analysisTime": analysisTime,
-	}).Post(uploadURL)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if uploadErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": uploadErr.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"message": resp.String()})
+	writeJSON(w, http.StatusOK, map[string]any{"message": uploadResp})
 }
 
 func parseHistory(historyJSON string) []map[string]interface{} {

@@ -5,24 +5,131 @@ import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { NAutoComplete, NButton, NFlex, NText, NInputGroup, NModal, NCard } from 'naive-ui'
 import { useMessage } from 'naive-ui'
 import { computed, nextTick, onBeforeMount, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { pinyin } from 'pinyin-pro'
-// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
-// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
-// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
-const eventCleanups = []
-function onEvent(name, callback) {
-  const cleanup = EventsOn(name, callback)
-  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
-}
+import { getEffectiveVip } from '../utils/vipStatus'
 
 const message = useMessage()
 
-// ── 拼音检索索引 ──────────────────────────────────────────────
-// 归一化：全角转半角，并去掉空格、连字符等分隔符，保证「连打」能命中
+
+
+
+
+
+
+
+
+const searchQuery = ref('')
+// [017] 默认标的：优先还原「最近访问」第一条；列表为空/代码无法识别/存储异常时回退上证指数。
+// Web 适配：本地已有 scopedKey 命名空间（u:<userId>:），必须用同一前缀读取，避免串用户。
+const defaultSelection = (() => {
+  try {
+    const list = JSON.parse(localStorage.getItem(scopedKey('kline-recent-stocks')) || '[]')
+    const first = Array.isArray(list) && list.length ? list[0] : null
+    if (first) {
+      const emCode = toEastMoneyCode(first.code)
+      if (emCode) return { code: emCode, name: first.name || emCode }
+    }
+  } catch (e) { /* 解析失败走默认值 */ }
+  return { code: '000001.SH', name: '上证指数' }
+})()
+const selectedCode = ref(defaultSelection.code)
+const selectedName = ref(defaultSelection.name)
+/** 图内快捷指数切换的标题覆盖：null 表示未启用/已取消，标题跟随 selected */
+const quickTitle = ref(null)
+const displayTitleName = computed(() => quickTitle.value?.name || selectedName.value)
+const displayTitleCode = computed(() => quickTitle.value?.code || selectedCode.value)
+/** 切换到新标的（搜索/最近访问）时清除快捷指数标题覆盖 */
+watch(selectedCode, () => { quickTitle.value = null })
+/** K 线图内快捷指数切换时同步页面标题；payload 为 null 表示取消切换、回到原标的 */
+function onQuickIndexChange(payload) { quickTitle.value = payload }
+const stockList = ref([])
+const options = ref([])
+const darkTheme = ref(false)
+const pageRef = ref(null)
+const titleBarRef = ref(null)
+const chartHeight = ref(180)
+let pageResizeObserver = null
+const recentStocks = ref([])
+const unsupportedCode = ref(false)
+const vipLevel = ref(0)
+/** 赞助码未生效原因（如"VIP 已到期/尚未生效/字段异常"），用于解释为什么等级显示为 0 */
+const vipReason = ref('')
+const showVipModal = ref(false)
+let vipTimer = null
+let stockChangeHandler = null
+
+
+
+// 合约清单（币安 USDT-M 永续 bn: + Bitget 美股永续 bt: + OKX ok:）：用于搜索联想与展示名解析（上游 2872d65）
+const contractList = ref([])
+const contractNameMap = ref({})
+
+// 合约代码识别：bn:=币安 USDT-M 永续，bt:=Bitget 美股永续，ok:=OKX 永续/现货
+function isContractCode(code) {
+  const l = String(code || '').toLowerCase()
+  return l.startsWith('bn:') || l.startsWith('bt:') || l.startsWith('ok:')
+}
+
+// 由合约代码解析展示名（如 bt:AAPLUSDT → 苹果(AAPL)/USDT 美股永续、ok:BTC-USDT-SWAP → BTC/USDT 永续）
+function resolveContractName(emCode) {
+  const sym = String(emCode || '').toUpperCase().replace(/^(BN|BT|OK):/, '')
+  return contractNameMap.value[sym] || ''
+}
+
+function toEastMoneyCode(code) {
+  if (!code) return ''
+  const c = String(code).trim()
+  const lower = c.toLowerCase()
+  // 合约直通：非东财体系，不做交易所后缀转换（交由行情组件按 bn:/bt:/ok: 前缀识别）
+  if (lower.startsWith('bn:')) return 'bn:' + c.slice(3).toUpperCase()
+  if (lower.startsWith('bt:')) return 'bt:' + c.slice(3).toUpperCase()
+  if (lower.startsWith('ok:')) return 'ok:' + c.slice(3).toUpperCase()
+  if (/\.(SH|SZ|BJ|HK|US|SS)$/i.test(c)) return c.toUpperCase()
+  if (lower.startsWith('sh')) return lower.slice(2) + '.SH'
+  if (lower.startsWith('sz')) return lower.slice(2) + '.SZ'
+  if (lower.startsWith('bj')) return lower.slice(2) + '.BJ'
+  if (lower.startsWith('hk')) return lower.slice(2).toUpperCase() + '.HK'
+  if (lower.startsWith('us')) return lower.slice(2).toUpperCase() + '.US'
+  if (lower.startsWith('gb_')) return lower.slice(3).toUpperCase() + '.US'
+  if (/^\d+$/.test(c)) {
+    const d = c[0]
+    if (d === '6') return c + '.SH'
+    if (d === '0' || d === '3') return c + '.SZ'
+    if (d === '8' || d === '9') return c + '.BJ'
+    return c + '.SZ'
+  }
+  // 纯字母代码视为美股（如 AAPL → AAPL.US）
+  if (/^[a-zA-Z]+$/.test(c)) return c.toUpperCase() + '.US'
+  return ''
+}
+
+async function refreshEffectiveVip() {
+  try {
+    const r = await getEffectiveVip()
+    const active = !!r?.active
+    const lvl = Number(r?.vipLevel ?? 0)
+    vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
+    vipReason.value = active ? '' : String(r?.reason ?? '')
+  } catch (_) {
+    vipLevel.value = 0
+    vipReason.value = ''
+  }
+}
+
+function startVipCheck() {
+  if (vipTimer) clearInterval(vipTimer)
+  if (vipLevel.value < 2) {
+    showVipModal.value = true
+    vipTimer = setInterval(() => {
+      showVipModal.value = true
+    }, 60000)
+  }
+}
+
+// 检索归一化：全角转半角，并去掉空格、连字符等分隔符，保证「连打」能命中
 // 例：五 粮 液 → 五粮液、中巨芯-U → 中巨芯u、万  科Ａ → 万科a
 function normalizeSearchKey(s) {
   return String(s || '')
-    .replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[\uff01-\uff5e]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/[^\p{L}\p{N}]/gu, '')
     .toLowerCase()
 }
@@ -88,106 +195,7 @@ function buildPinyinIndex() {
   step()
 }
 
-const searchQuery = ref('')
-// [017] 默认标的：优先还原「最近访问」第一条；列表为空/代码无法识别/存储异常时回退上证指数。
-// Web 适配：本地已有 scopedKey 命名空间（u:<userId>:），必须用同一前缀读取，避免串用户。
-const defaultSelection = (() => {
-  try {
-    const list = JSON.parse(localStorage.getItem(scopedKey('kline-recent-stocks')) || '[]')
-    const first = Array.isArray(list) && list.length ? list[0] : null
-    if (first) {
-      const emCode = toEastMoneyCode(first.code)
-      if (emCode) return { code: emCode, name: first.name || emCode }
-    }
-  } catch (e) { /* 解析失败走默认值 */ }
-  return { code: '000001.SH', name: '上证指数' }
-})()
-const selectedCode = ref(defaultSelection.code)
-const selectedName = ref(defaultSelection.name)
-// 037 上游同步：图内快捷指数切换的标题覆盖：null 表示未启用/已取消，标题跟随 selected
-const quickTitle = ref(null)
-const displayTitleName = computed(() => quickTitle.value?.name || selectedName.value)
-const displayTitleCode = computed(() => quickTitle.value?.code || selectedCode.value)
-// 切换到新标的（搜索/最近访问）时清除快捷指数标题覆盖
-watch(selectedCode, () => { quickTitle.value = null })
-/** K线图内快捷指数切换时同步页面标题；payload 为 null 表示取消切换、回到原标的 */
-function onQuickIndexChange(payload) { quickTitle.value = payload }
-const stockList = ref([])
-const options = ref([])
-const darkTheme = ref(false)
-const chartHeight = ref(window.innerHeight - 230)
-const recentStocks = ref([])
-const unsupportedCode = ref(false)
-const vipLevel = ref(0)
-const showVipModal = ref(false)
-let vipTimer = null
-let stockChangeHandler = null
-
-// 合约清单（币安 USDT-M 永续 bn: + Bitget 美股永续 bt: + OKX ok:）：用于搜索联想与展示名解析（上游 2872d65）
-const contractList = ref([])
-const contractNameMap = ref({})
-
-// 合约代码识别：bn:=币安 USDT-M 永续，bt:=Bitget 美股永续，ok:=OKX 永续/现货
-function isContractCode(code) {
-  const l = String(code || '').toLowerCase()
-  return l.startsWith('bn:') || l.startsWith('bt:') || l.startsWith('ok:')
-}
-
-// 由合约代码解析展示名（如 bt:AAPLUSDT → 苹果(AAPL)/USDT 美股永续、ok:BTC-USDT-SWAP → BTC/USDT 永续）
-function resolveContractName(emCode) {
-  const sym = String(emCode || '').toUpperCase().replace(/^(BN|BT|OK):/, '')
-  return contractNameMap.value[sym] || ''
-}
-
-function toEastMoneyCode(code) {
-  if (!code) return ''
-  const c = String(code).trim()
-  const lower = c.toLowerCase()
-  // 合约直通：非东财体系，不做交易所后缀转换（交由行情组件按 bn:/bt:/ok: 前缀识别）
-  if (lower.startsWith('bn:')) return 'bn:' + c.slice(3).toUpperCase()
-  if (lower.startsWith('bt:')) return 'bt:' + c.slice(3).toUpperCase()
-  if (lower.startsWith('ok:')) return 'ok:' + c.slice(3).toUpperCase()
-  if (/\.(SH|SZ|BJ|HK|US|SS)$/i.test(c)) return c.toUpperCase()
-  if (lower.startsWith('sh')) return lower.slice(2) + '.SH'
-  if (lower.startsWith('sz')) return lower.slice(2) + '.SZ'
-  if (lower.startsWith('bj')) return lower.slice(2) + '.BJ'
-  if (lower.startsWith('hk')) return lower.slice(2).toUpperCase() + '.HK'
-  if (lower.startsWith('us')) return lower.slice(2).toUpperCase() + '.US'
-  if (lower.startsWith('gb_')) return lower.slice(3).toUpperCase() + '.US'
-  if (/^\d+$/.test(c)) {
-    const d = c[0]
-    if (d === '6') return c + '.SH'
-    if (d === '0' || d === '3') return c + '.SZ'
-    if (d === '8' || d === '9') return c + '.BJ'
-    return c + '.SZ'
-  }
-  // 纯字母代码视为美股（如 AAPL → AAPL.US）
-  if (/^[a-zA-Z]+$/.test(c)) return c.toUpperCase() + '.US'
-  return ''
-}
-
-async function refreshEffectiveVip() {
-  try {
-    const r = await getEffectiveVip()
-    const active = !!r?.active
-    const lvl = Number(r?.vipLevel ?? 0)
-    vipLevel.value = active && !Number.isNaN(lvl) ? lvl : 0
-  } catch (_) {
-    vipLevel.value = 0
-  }
-}
-
-function startVipCheck() {
-  if (vipTimer) clearInterval(vipTimer)
-  if (vipLevel.value < 2) {
-    showVipModal.value = true
-    vipTimer = setInterval(() => {
-      showVipModal.value = true
-    }, 60000)
-  }
-}
-
-// 由关键字生成候选，供右上角搜索框与快捷搜索面板复用
+// 由关键字生成候选（股票 + 合约），供右上角搜索框与快捷搜索面板复用
 function buildOptions(val) {
   if (!val || !val.trim()) return []
   // 分片建索引尚未完成时先补齐剩余条目，避免搜索落在这个时间窗口里漏检
@@ -197,12 +205,13 @@ function buildOptions(val) {
   }
   const q = val.trim().toLowerCase()
   const qn = normalizeSearchKey(val)
-  const opts = stockList.value.filter(item =>
+  const filtered = stockList.value.filter(item =>
     item.name.toLowerCase().includes(q) ||
     item.ts_code.toLowerCase().includes(q) ||
     (qn && ((item.nameKey && item.nameKey.includes(qn)) ||
       (item.pyInit && item.pyInit.includes(qn))))
-  ).slice(0, 30).map(item => ({
+  ).slice(0, 30)
+  const opts = filtered.map(item => ({
     label: item.name + ' - ' + item.ts_code,
     value: item.ts_code,
   }))
@@ -235,7 +244,7 @@ function handleSearch(value) {
   }
   unsupportedCode.value = false
   selectedCode.value = emCode
-  // 合约代码（bn:/bt:/ok:）：展示名由合约清单解析，不走股票列表匹配
+  // 合约：直接用合约展示名，跳过股票名称解析
   if (isContractCode(emCode)) {
     selectedName.value = resolveContractName(emCode) || value
     addToRecent(value, selectedName.value)
@@ -256,10 +265,11 @@ function handleSearch(value) {
   addToRecent(value, selectedName.value)
 }
 
+
 function addToRecent(code, name) {
   const list = recentStocks.value.filter(s => s.code !== code)
   list.unshift({ code, name })
-  if (list.length > 10) list.length = 10
+  if (list.length > 5) list.length = 5
   recentStocks.value = list
   try {
     localStorage.setItem(scopedKey('kline-recent-stocks'), JSON.stringify(list))
@@ -271,6 +281,36 @@ function loadRecentStocks() {
     const raw = localStorage.getItem(scopedKey('kline-recent-stocks'))
     if (raw) recentStocks.value = JSON.parse(raw)
   } catch {}
+}
+
+
+
+
+
+
+
+
+
+// 回车/点放大镜：有候选优先取第一条，避免把拼音/名称文本当成美股代码（如 gzmt → GZMT.US）
+function submitSearch() {
+  if (options.value.length) {
+    handleSearch(options.value[0].value)
+    return
+  }
+  handleSearch(searchQuery.value)
+}
+
+
+function selectRecent(code, name) {
+  const emCode = toEastMoneyCode(code)
+  if (!emCode) {
+    unsupportedCode.value = true
+    return
+  }
+  unsupportedCode.value = false
+  selectedCode.value = emCode
+  selectedName.value = isContractCode(emCode) ? (resolveContractName(emCode) || name) : name
+  addToRecent(code, selectedName.value)
 }
 
 // 快捷搜索面板：任意键盘输入直接唤起，↑↓ 选择、Enter 切换、Esc 关闭
@@ -336,15 +376,6 @@ function onQuickKeydown(e) {
   }
 }
 
-// 回车/点放大镜：有候选优先取第一条，避免把拼音/名称文本当成美股代码（如 gzmt → GZMT.US）
-function submitSearch() {
-  if (options.value.length) {
-    handleSearch(options.value[0].value)
-    return
-  }
-  handleSearch(searchQuery.value)
-}
-
 // 全局键盘监听：焦点不在输入框时，敲任意可见字符即唤起快捷搜索
 function onGlobalKeydown(e) {
   if (quickSearchVisible.value || showVipModal.value) return
@@ -357,20 +388,13 @@ function onGlobalKeydown(e) {
   openQuickSearch(k)
 }
 
-function selectRecent(code, name) {
-  const emCode = toEastMoneyCode(code)
-  if (!emCode) {
-    unsupportedCode.value = true
-    return
-  }
-  unsupportedCode.value = false
-  selectedCode.value = emCode
-  selectedName.value = isContractCode(emCode) ? (resolveContractName(emCode) || name) : name
-  addToRecent(code, name)
-}
-
 function updateChartHeight() {
-  chartHeight.value = Math.max(400, window.innerHeight - 230)
+  const page = pageRef.value
+  const titleBar = titleBarRef.value
+  if (!page || !titleBar) return
+  const styles = window.getComputedStyle(page)
+  const verticalPadding = parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom)
+  chartHeight.value = Math.max(120, Math.floor(page.clientHeight - titleBar.offsetHeight - verticalPadding))
 }
 
 onBeforeMount(() => {
@@ -434,7 +458,9 @@ function loadContractList() {
 onMounted(async () => {
   loadRecentStocks()
   updateChartHeight()
-  window.addEventListener('resize', updateChartHeight)
+  pageResizeObserver = new ResizeObserver(updateChartHeight)
+  if (pageRef.value) pageResizeObserver.observe(pageRef.value)
+  if (titleBarRef.value) pageResizeObserver.observe(titleBarRef.value)
   window.addEventListener('keydown', onGlobalKeydown)
 
   await refreshEffectiveVip()
@@ -449,17 +475,18 @@ onMounted(async () => {
       }
       unsupportedCode.value = false
       selectedCode.value = emCode
-      selectedName.value = data.name || ''
-      addToRecent(data.ts_code, data.name || '')
+      selectedName.value = isContractCode(emCode)
+        ? (resolveContractName(emCode) || data.name || '')
+        : (data.name || '')
+      addToRecent(data.ts_code, selectedName.value)
     }
   }
   onEvent('klineSelectStock', stockChangeHandler)
 })
 
 onBeforeUnmount(() => {
-  eventCleanups.forEach(fn => fn())
-  eventCleanups.length = 0
-  window.removeEventListener('resize', updateChartHeight)
+  pageResizeObserver?.disconnect()
+  pageResizeObserver = null
   window.removeEventListener('keydown', onGlobalKeydown)
   if (vipTimer) {
     clearInterval(vipTimer)
@@ -469,10 +496,46 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="kline-analysis-page" :class="{ 'kline-analysis-page--dark': darkTheme }">
-    <div class="kline-title-bar">
-      <NText :depth="darkTheme ? 1 : 3" style="font-size: 15px; font-weight: 700">{{ displayTitleName }}&nbsp;</NText>
-      <NText depth="3" style="font-size: 13px">{{ displayTitleCode }}</NText>
+  <div ref="pageRef" class="kline-analysis-page" :class="{ 'kline-analysis-page--dark': darkTheme }">
+    <div ref="titleBarRef" class="kline-title-bar">
+      <div v-if="recentStocks.length" class="kline-recent-bar">
+        <NText depth="3" class="kline-recent-label">最近:</NText>
+        <n-button
+          v-for="s in recentStocks"
+          :key="s.code"
+          size="tiny"
+          secondary
+          class="kline-recent-tag"
+          :title="s.name ? s.name + ' ' + s.code : s.code"
+          @click="selectRecent(s.code, s.name)"
+        >
+          {{ s.name || s.code }}
+        </n-button>
+      </div>
+      <div class="kline-title-text">
+        <NText :depth="darkTheme ? 1 : 3" style="font-size: 15px; font-weight: 700">{{ displayTitleName }}&nbsp;</NText>
+        <NText depth="3" style="font-size: 13px">{{ displayTitleCode }}</NText>
+      </div>
+      <div class="kline-search-bar">
+        <n-input-group>
+          <n-auto-complete
+            v-model:value="searchQuery"
+            :options="options"
+            placeholder="名称/代码/拼音首字母(如 gzmt)，或合约 bn:btcusdt、bt:aaplusdt、ok:btc-usdt-swap"
+            clearable
+            size="small"
+            :on-select="handleSearch"
+            @update:value="findStockList"
+            @keyup.enter="submitSearch"
+          />
+          <n-button type="primary" size="small" @click="submitSearch">
+            🔍
+          </n-button>
+        </n-input-group>
+        <NFlex v-if="unsupportedCode" align="center" :size="6" style="margin-top: 4px">
+          <NText type="warning" style="font-size: 12px">该代码暂不支持K线图</NText>
+        </NFlex>
+      </div>
     </div>
     <StockLightweightKlineChart
       :key="selectedCode"
@@ -484,35 +547,31 @@ onBeforeUnmount(() => {
       :realtimeIntervalMs="60000"
     />
 
-    <div class="kline-search-bar">
-      <n-input-group>
-        <n-auto-complete
-          v-model:value="searchQuery"
-          :options="options"
-          placeholder="名称/代码/拼音首字母（如 gzmt）..."
-          clearable
-          :on-select="handleSearch"
-          @update:value="findStockList"
-        />
-        <n-button type="primary" @click="submitSearch">
-          🔍
-        </n-button>
-      </n-input-group>
-      <NFlex v-if="unsupportedCode" align="center" :size="6" style="margin-top: 4px">
-        <NText type="warning" style="font-size: 12px">该股票暂不支持K线图</NText>
-      </NFlex>
-      <div v-if="recentStocks.length && !selectedCode" class="recent-stocks">
-        <NText depth="3" style="font-size: 11px; white-space: nowrap">最近:</NText>
-        <n-button
-          v-for="s in recentStocks.slice(0, 6)"
-          :key="s.code"
-          size="tiny"
-          secondary
-          @click="selectRecent(s.code, s.name)"
+    <div v-if="quickSearchVisible" class="quick-search" :class="{ 'quick-search--dark': darkTheme }">
+      <input
+        ref="quickInputRef"
+        class="quick-search-input"
+        type="text"
+        spellcheck="false"
+        placeholder="输入名称/代码/拼音首字母快速切换"
+        :value="quickSearchQuery"
+        @input="onQuickInput"
+        @keydown="onQuickKeydown"
+      />
+      <div class="quick-search-hint">↑↓ 选择 · Enter 切换 · Esc 关闭</div>
+      <div v-if="quickOptions.length" class="quick-search-list">
+        <div
+          v-for="(o, i) in quickOptions"
+          :key="o.value"
+          class="quick-search-item"
+          :class="{ 'quick-search-item--active': i === quickSearchIndex }"
+          @mouseenter="quickSearchIndex = i"
+          @click="pickQuick(o)"
         >
-          {{ s.name }}
-        </n-button>
+          {{ o.label }}
+        </div>
       </div>
+      <div v-else class="quick-search-empty">无匹配结果</div>
     </div>
 
     <div v-if="quickSearchVisible" class="quick-search" :class="{ 'quick-search--dark': darkTheme }">
@@ -551,6 +610,9 @@ onBeforeUnmount(() => {
             K线技术分析为 <NText type="warning" style="font-weight:600">VIP2</NText> 及以上赞助用户专属功能<br/>
             当前等级：<NText type="warning" style="font-weight:600">VIP{{ vipLevel }}</NText>
           </NText>
+          <NText v-if="vipReason" type="error" style="font-size: 13px; text-align: center; line-height: 2">
+            赞助码状态：{{ vipReason }}
+          </NText>
           <NText depth="3" style="font-size: 12px; text-align: center; line-height: 2; color: #888">
             开源不易，您的赞助是对作者最大的鼓励，也是项目持续迭代的动力 ❤️<br/>
             前往「关于」页面了解赞助详情，升级后即可解锁完整功能。
@@ -567,8 +629,15 @@ onBeforeUnmount(() => {
 <style scoped>
 .kline-analysis-page {
   width: 100%;
+  height: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: 4px 8px;
   box-sizing: border-box;
+  overflow: hidden;
   --wails-draggable: no-drag;
   position: relative;
 }
@@ -576,22 +645,125 @@ onBeforeUnmount(() => {
   background: #0a0a0a;
   color: #e2e8f0;
 }
+/* 左中右三栏：左右等宽，名称/代码标题恒定居中（flex 下会被较宽的一侧挤偏） */
 .kline-title-bar {
-  padding: 2px 0 4px 0;
+  flex: 0 0 auto;
+  /* 上/右留白，避免搜索框贴边 */
+  padding: 12px 12px 8px 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
 }
-.kline-search-bar {
-  position: fixed;
-  bottom: 18px;
-  right: 12px;
-  z-index: 10;
-  width: 320px;
-}
-.recent-stocks {
+/* 左上角最近访问：最多 5 个「名称 代码」小标签，过长整体省略 */
+.kline-recent-bar {
+  grid-column: 1;
+  justify-self: start;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 4px;
-  flex-wrap: wrap;
+  overflow: hidden;
+}
+.kline-recent-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.kline-recent-bar .kline-recent-tag {
+  flex: 0 0 auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 名称/代码标题居中，过长省略 */
+.kline-title-text {
+  grid-column: 2;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kline-search-bar {
+  grid-column: 3;
+  justify-self: end;
+  position: relative;
+  z-index: 10;
+  width: 320px;
+}
+/* 快捷搜索面板：任意键盘输入唤起 */
+.quick-search {
+  position: fixed;
+  top: 56px;
+  left: 16px;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  z-index: 3000;
+  overflow: hidden;
+}
+.quick-search--dark {
+  background: #1a1a1a;
+  border-color: #333;
+}
+.quick-search-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px 6px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+}
+.quick-search-input::placeholder {
+  color: #aaa;
+}
+.quick-search--dark .quick-search-input::placeholder {
+  color: #666;
+}
+.quick-search-hint {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  color: #999;
+}
+.quick-search-list {
+  max-height: 300px;
+  overflow-y: auto;
+  border-top: 1px solid #f0f0f0;
+}
+.quick-search--dark .quick-search-list {
+  border-top-color: #333;
+}
+.quick-search-item {
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-search-item--active {
+  background: #e8f2ff;
+}
+.quick-search--dark .quick-search-item--active {
+  background: #14314f;
+}
+.quick-search-empty {
+  padding: 12px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 12px;
+  color: #999;
+  text-align: center;
+}
+.quick-search--dark .quick-search-empty {
+  border-top-color: #333;
 }
 /* 快捷搜索面板：任意键盘输入唤起 */
 .quick-search {

@@ -6,16 +6,23 @@ import (
 	"encoding/json"
 	"fmt"
 	assistantweb "go-stock/ai-assistant-web"
+	"go-stock/backend/agent"
 	"go-stock/backend/apppath"
 	"go-stock/backend/data"
+	"go-stock/backend/data/sponsor"
 	"go-stock/backend/db"
+	"go-stock/backend/localapi"
 	log "go-stock/backend/logger"
 	"go-stock/backend/machineid"
 	"go-stock/backend/models"
 	"os"
+	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/duke-git/lancet/v2/convertor"
@@ -27,6 +34,21 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"go-stock/backend/data/futures"
+
+	// 业务子包向 data 注册钩子与 AI 工具处理器（data.*Hooks），
+	// 须保证被链接进程序，否则 OpenAI 直连模式下对应工具不会被注册。
+	_ "go-stock/backend/data/eastmoney"
+	_ "go-stock/backend/data/fund"
+	_ "go-stock/backend/data/kline"
+	_ "go-stock/backend/data/llm"
+	markdownapi "go-stock/backend/data/markdown"
+	_ "go-stock/backend/data/news"
+	_ "go-stock/backend/data/signal"
+	stockapi "go-stock/backend/data/stock"
+	_ "go-stock/backend/data/tdx"
+	_ "go-stock/backend/data/tools"
 )
 
 //go:embed frontend/dist
@@ -67,35 +89,71 @@ var OFFICIAL_STATEMENT string
 var BuildKey string
 
 func main() {
+	// 尽早把 Go 运行时致命错误（任意 goroutine 的 panic、并发 map 读写、栈溢出等）
+	// 的完整堆栈转储到 logs/crash.log，便于定位进程“静默消失”的根因。
+	setupCrashOutput()
+	// 记录退出信号（仅类 Unix；Windows GUI 程序不接收控制台信号）
+	installSignalLogger()
+
+	// 更新后「立即重启」场景：RestartApp 启动的新进程携带 -wait-parent=<旧进程PID>，
+	// 此处等待旧进程完全退出（释放 Wails 单实例锁）后再继续启动，
+	// 否则新进程会被 SingleInstanceLock 当作第二实例而直接退出，表现为"只关闭不重启"。
+	// 旧进程退出前会做 WAL checkpoint 收尾（最长 20s），等待上限须大于该收尾时长
+	if pid, ok := parentPIDFromArgs(); ok {
+		waitForProcessExit(pid, 60*time.Second)
+	}
+
 	defer func() {
 		if r := recover(); r != nil {
-			log.SugaredLogger.Error("panic: ", r)
-			log.SugaredLogger.Error("stack: ", string(debug.Stack()))
+			log.SugaredLogger.Errorf("main panic: %v\nstack: %s", r, string(debug.Stack()))
+			_ = log.SugaredLogger.Sync()
 		}
+		// wails.Run 返回即代表主流程结束：正常退出会走到这里；
+		// 若进程消失却没有这条日志，则说明是崩溃或被外部结束。
+		log.SugaredLogger.Infof("main 退出 pid=%d", os.Getpid())
+		_ = log.SugaredLogger.Sync()
 	}()
 
 	// 数据目录不再依赖进程工作目录：macOS 双击 .app 启动时 cwd 为只读的 "/"
 	checkDir(apppath.DataDir())
 	machineid.Init(BuildKey)
-	data.SponsorDecryptKeyHex = BuildKey
-	data.SetAppIcon(icon)
+	sponsor.SponsorDecryptKeyHex = BuildKey
+	markdownapi.SetAppIcon(icon)
 	db.Init("")
-	data.InitAnalyzeSentiment()
-	go AutoMigrate()
+	// 本地接口（REST + MCP）：把桌面端 AI 能调用的一整套工具（行情/K线/资金流/
+	// 龙虎榜/选股/研报公告/宏观/AI 分析……）以 REST 与 MCP 两种形式开放给本机程序。
+	// 工具源就是 agent 的静态工具快照，agent 新增工具后这里自动跟上；
+	// 工具构造要读数据库里的 Key 配置，因此必须在 db.Init 之后注入。
+	localapi.SetToolSource(agent.BuiltinToolsForBridge)
+	// 启停与写权限可在「设置 → 本地接口」里管理，配置持久化到 local-api-config.json。
+	// 只监听回环地址，启动失败只记日志，不影响桌面端主流程（设置页可重试开启）。
+	if _, err := localapi.Start(Version); err != nil {
+		log.SugaredLogger.Errorf("本地接口启动失败（不影响主程序，可在设置页重试）: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = localapi.Shutdown(ctx)
+	}()
+	go func() {
+		AutoMigrate()
+		data.InitAnalyzeSentiment()
+	}()
+	// 每笔持仓止盈止损监控守护协程（幂等；未开启开关时空转，10 秒一次仅读配置）
+	// 定制版本（-tags custom）不含 OKX/合约功能，不启动该守护
+	if !CustomBuild {
+		futures.StartOKXTPSLMonitor()
+		futures.StartBinanceTPSLMonitor()
+	}
 
 	//db.Dao.Model(&data.Group{}).Where("id = ?", 0).FirstOrCreate(&data.Group{
 	//	Name: "默认分组",
 	//	Sort: 0,
 	//})
 
-	log.SugaredLogger.Info("starting...")
+	log.SugaredLogger.Infof("starting... pid=%d ppid=%d startTime=%s", os.Getpid(), os.Getppid(), time.Now().Format("2006-01-02 15:04:05"))
 	log.SugaredLogger.Infof("version: %s  commit: %s", Version, VersionCommit)
 	//log.SugaredLogger.Infof("build key: %s", BuildKey)
-
-	// 程序启动时预缓存东财 Cookie
-	//go func() {
-	//	cacheCookies("https://push2his.eastmoney.com/api/qt/stock/kline/get")
-	//}()
 
 	// Create an instance of the app structure
 	app := NewApp()
@@ -142,7 +200,8 @@ func main() {
 		height = 834
 	}
 
-	darkTheme := data.GetSettingConfig().DarkTheme
+	config := data.GetSettingConfig()
+	darkTheme := config.DarkTheme
 	backgroundColour := &options.RGBA{R: 255, G: 255, B: 255, A: 1}
 	if darkTheme {
 		backgroundColour = &options.RGBA{R: 27, G: 38, B: 54, A: 1}
@@ -151,8 +210,6 @@ func main() {
 	//frameless := getFrameless()
 
 	// 计算默认窗口大小：优先使用上次保存的用户尺寸，否则自适应
-	config := data.GetSettingConfig()
-
 	appWidth := config.WindowWidth
 	appHeight := config.WindowHeight
 
@@ -205,6 +262,17 @@ func main() {
 		},
 		Bind: []interface{}{
 			app,
+			// 按业务领域绑定：各域服务生成独立命名空间（wailsjs/go/main/<Service>），
+			// 前端可逐域迁移 import；保留 app 绑定使旧路径 window.go.main.App.* 继续可用。
+			app.SystemService,
+			app.StockService,
+			app.MarketService,
+			app.AgentService,
+			app.TradeService,
+			app.StrategyService,
+			app.NotifyService,
+			app.MonitorService,
+			app.LocalAPIService,
 		},
 		// Windows platform specific options
 		Windows: &windows.Options{
@@ -240,14 +308,16 @@ func main() {
 
 }
 
-func cacheCookies(url string) {
-	log.SugaredLogger.Info("预缓存东财 Cookie...")
-	_, err := data.FetchEastMoneyCookiesViaChromedp("", 3*time.Minute, url)
-	if err != nil {
-		log.SugaredLogger.Warnf("预缓存东财 Cookie 失败：%v", err)
-	} else {
-		log.SugaredLogger.Info("东财 Cookie 预缓存完成")
+// parentPIDFromArgs 解析重启参数 -wait-parent=<pid>（由 RestartApp 在重启时注入）
+func parentPIDFromArgs() (int, bool) {
+	for _, arg := range os.Args[1:] {
+		if pidStr, found := strings.CutPrefix(arg, "-wait-parent="); found {
+			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+				return pid, true
+			}
+		}
 	}
+	return 0, false
 }
 
 // updateMultipleModel 历史迁移：把旧版 settings 里的 OpenAI 配置搬到 ai_config 表。
@@ -290,7 +360,6 @@ func AutoMigrate() {
 	db.Dao.AutoMigrate(&models.StockInfoHK{})
 	db.Dao.AutoMigrate(&models.StockInfoUS{})
 	db.Dao.AutoMigrate(&data.FollowedFund{})
-	db.Dao.AutoMigrate(&data.FollowedStock{})
 	db.Dao.AutoMigrate(&data.FundBasic{})
 	db.Dao.AutoMigrate(&models.PromptTemplate{})
 	db.Dao.AutoMigrate(&data.Group{})
@@ -320,8 +389,10 @@ func AutoMigrate() {
 	db.Dao.AutoMigrate(&models.DailyOperationPlan{})
 	db.Dao.AutoMigrate(&models.DailyReview{})
 	db.Dao.AutoMigrate(&models.MorningStrategy{})
-	db.Dao.AutoMigrate(&models.PromptBacktestTask{})
-	db.Dao.AutoMigrate(&models.PromptBacktestPick{})
+	db.Dao.AutoMigrate(&models.NewsAIInterpretation{})
+	db.Dao.AutoMigrate(&models.NewsAIFollowUp{})
+	// PromptBacktestTask / PromptBacktestPick 已由 db.Init() 内的 db.AutoMigrate() 同步迁移，
+	// 此处不再重复注册。
 	db.Dao.AutoMigrate(&models.SignalRecord{})
 
 	// 004 批2：signal_record 用户隔离迁移（补 user_id 列 + 唯一索引重建，
@@ -447,8 +518,8 @@ func updateBasicInfo() {
 	config := data.GetSettingConfig()
 	if config.UpdateBasicInfoOnStart {
 		//更新基本信息
-		go data.NewStockDataApi().GetStockBaseInfo()
-		go data.NewStockDataApi().GetIndexBasic()
+		go stockapi.NewStockDataApi().GetStockBaseInfo()
+		go stockapi.NewStockDataApi().GetIndexBasic()
 	}
 }
 
@@ -528,8 +599,52 @@ func checkDir(dir string) {
 		log.SugaredLogger.Errorf("create dir %s failed: %v", dir, err)
 	}
 	if BuildKey == "" {
-		BuildKey = "cc1e0d684e32f176c56ff1fcf384dcd9"
+		// 构建密钥缺失时回退内置密钥，此时赞助码校验必然失败。
+		// 这里显式告警，避免发布出一个赞助码不可用的包。
+		BuildKey = sponsor.DefaultSponsorAESKeyHex
+		log.SugaredLogger.Warnf("BuildKey 未注入，已回退到内置密钥，赞助码校验将失败；" +
+			"正式发布请使用 -ldflags \"-X main.BuildKey=...\" 构建")
 	}
+}
+
+// crashOutputFile 持有崩溃转储文件句柄，避免被 GC 回收后关闭（运行时不会重新打开它）。
+var crashOutputFile *os.File
+
+// setupCrashOutput 把 Go 运行时致命错误的完整堆栈转储写入 logs/crash.log。
+// 覆盖场景：任意 goroutine 中未捕获的 panic、并发 map 读写、栈溢出、fatal error 等。
+// 这类错误默认只写 stderr，GUI 程序无控制台时表现为“进程静默消失”。
+func setupCrashOutput() {
+	dir := apppath.LogsDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "crash.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	crashOutputFile = f
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+// installSignalLogger 在收到退出信号时记录一条日志，便于区分“信号终止”与“崩溃”。
+// 仅类 Unix 生效：Windows GUI 程序不接收控制台信号，重发信号的语义也不一致。
+func installSignalLogger() {
+	if goruntime.GOOS == "windows" {
+		return
+	}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		sig := <-ch
+		log.SugaredLogger.Errorf("收到退出信号 %v，进程即将退出 pid=%d", sig, os.Getpid())
+		_ = log.SugaredLogger.Sync()
+		// 恢复默认处理并重新触发，保留原有退出行为
+		signal.Stop(ch)
+		if p, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = p.Signal(sig)
+		}
+		os.Exit(0)
+	}()
 }
 
 // PanicHandler 捕获 panic 的包装函数

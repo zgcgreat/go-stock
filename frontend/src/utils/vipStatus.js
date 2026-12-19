@@ -29,12 +29,11 @@
  * 返回结构与 GetEffectiveSponsorVip() 对齐（额外附 source 字段），各门控点判断逻辑无需改动。
  */
 
-import {
-  GetConfig,
-  GetEffectiveSponsorVip,
-  PromptPlazaRequest,
-  isWailsMode
-} from '../../wailsjs/go/main/App'
+// 045 域绑定迁移：上游改用域服务 import；保留 ours 的 isWailsMode（Web VIP 只认 users 表分支所需）
+import { GetConfig, GetEffectiveSponsorVip, GetSponsorInfo, GetMachineId } from '../services/wails-bridge.js'
+import { PromptPlazaRequest } from '../services/wails-bridge.js'
+import { isWailsMode } from '../services/wails-bridge.js'
+import { detectSponsorCodeVersion, requireV1OnlineConfirm } from './vipCodePolicy.mjs'
 
 /** 单次联网校验的硬超时：绑定调用若挂起，不能让门控点无限等待 */
 const VIP_ONLINE_TIMEOUT_MS = 5000
@@ -77,9 +76,7 @@ function parseExpireAt(value) {
  * 返回 { active, reason }。
  */
 function evaluateServerVip(data) {
-  // 服务端显式给出权威判定（最权威，不受本地时间影响）。
-  // 注意：服务端 /user/me 实际返回的是 isVip（不是 active），两处都要认，
-  // 否则会退化成「只用本地时间比对 vipExpireAt」，改系统时间仍可绕过。
+  // 优先采用服务端显式判定（isVip / active），缺失时按到期时间比对。
   const serverActive = typeof data.isVip === 'boolean'
     ? data.isVip
     : (typeof data.active === 'boolean' ? data.active : null)
@@ -92,14 +89,14 @@ function evaluateServerVip(data) {
   if (!expire) {
     return { active: false, reason: '服务端未返回有效的 VIP 到期时间' }
   }
-  // 服务端给出服务器时间：用服务端时间比对，防改本地时间
+  // 服务端给出服务器时间：用服务端时间比对
   const serverMs = parseExpireAt(data.serverTime)
   if (serverMs) {
     return serverMs < expire
       ? { active: true, reason: '' }
       : { active: false, reason: 'VIP 已到期（服务端时间判定）' }
   }
-  // 兜底：只能用本地时间比对（无法防改系统时间，明确标注）
+  // 兜底：本地时间比对
   return Date.now() < expire
     ? { active: true, reason: '' }
     : { active: false, reason: 'VIP 已到期（本地时间比对）' }
@@ -185,14 +182,46 @@ export async function getEffectiveVip() {
         return { ...local, reason: local.reason || '本地未配置有效赞助码' }
       }
 
-      // 本地赞助码有效后才做联网强校验（防篡改本地时间/状态）。
-      // 硬超时：联网失败不应拖垮门控点；超时后必须清理定时器，避免频繁门控调用累积悬挂 timer
+      // 联网强校验（硬超时：联网失败不应拖垮门控点；超时后必须清理定时器，
+      // 避免频繁门控调用累积悬挂 timer）。失败/超时不抛错，转为 server=null 走下方分支。
       const timer = new Promise((_, reject) => {
         timerHandle = setTimeout(() => reject(new Error('VIP 联网校验超时')), VIP_ONLINE_TIMEOUT_MS)
       })
-      const server = await Promise.race([queryServerVip(), timer])
+      let server = null
+      try {
+        server = await Promise.race([queryServerVip(), timer])
+      } catch (_) {
+        server = null
+      }
+
+      // V1 码：服务端确认是唯一放行依据
+      const version = await detectVersionSafe()
+      if (version === 'v1') {
+        const verdict = requireV1OnlineConfirm(server)
+        if (verdict.ok) {
+          // 服务端结果优先；/user/me 不返回的展示字段用本地解密结果补齐（仅展示）
+          return {
+            ...verdict.server,
+            user: verdict.server.user || local.user,
+            startTime: local.startTime,
+            endTime: verdict.server.endTime || local.endTime,
+            authTime: local.authTime
+          }
+        }
+        return {
+          vipLevel: local.vipLevel,
+          active: false,
+          reason: verdict.reason,
+          user: local.user,
+          startTime: local.startTime,
+          endTime: local.endTime,
+          authTime: local.authTime,
+          source: verdict.source
+        }
+      }
+
+      // V2 签名码：服务端确认优先，联网异常回退本地
       if (server && !server.noServerVip) {
-        // /user/me 不返回赞助起止时间等展示字段，用本地解密结果补齐（仅展示用，判定仍以服务端为准）
         return {
           ...server,
           user: server.user || local.user,
@@ -223,4 +252,45 @@ export async function getEffectiveVip() {
 export async function hasVipLevel(minLevel = 2) {
   const status = await getEffectiveVip()
   return !!status.active && (Number(status.vipLevel) || 0) >= minLevel
+}
+
+/** 模块级标记：每次应用启动只同步一次，避免重复提交 */
+let sponsorSyncStarted = false
+
+/**
+ * 启动时异步同步一次赞助码到广场服务端（POST /user/vip），
+ * 让服务端尽早完成赞助码与账号/设备的绑定校验，无需用户手动进入广场页面。
+ * 静默执行：未登录广场或未配置赞助码时直接跳过，失败仅记录日志，不打扰用户。
+ */
+export function syncSponsorOnStartup() {
+  if (sponsorSyncStarted) return
+  sponsorSyncStarted = true
+  ;(async () => {
+    try {
+      const token = getPlazaToken()
+      if (!token) return
+      const cfg = await GetConfig()
+      const sponsorCode = String(cfg?.sponsorCode || '').trim()
+      if (!sponsorCode) return
+      const sponsorInfo = await GetSponsorInfo()
+      const vipLevel = sponsorInfo?.vipLevel ? Number(sponsorInfo.vipLevel) : 0
+      let uuid = ''
+      try {
+        uuid = await GetMachineId()
+      } catch (_) {
+        // 机器 ID 获取失败不阻塞同步，服务端会按无 uuid 处理
+      }
+      const body = { vipLevel, uuid, sponsorCode }
+      if (sponsorInfo?.vipEndTime) {
+        const d = new Date(String(sponsorInfo.vipEndTime).replace(' ', 'T'))
+        body.vipExpireAt = Number.isNaN(d.getTime()) ? '' : d.toISOString()
+      } else {
+        body.vipExpireAt = ''
+      }
+      const apiBase = await getApiBase()
+      await PromptPlazaRequest('POST', apiBase, '/user/vip', null, JSON.stringify(body), token)
+    } catch (e) {
+      console.warn('启动同步赞助码失败', e)
+    }
+  })()
 }

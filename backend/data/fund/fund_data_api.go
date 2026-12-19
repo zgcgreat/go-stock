@@ -1,28 +1,10 @@
 package fund
 
 import (
-	"encoding/json"
-	"fmt"
 	stockdata "go-stock/backend/data"
-	stockcode "go-stock/backend/data/code"
 	httpclient "go-stock/backend/data/httpclient"
-	textutil "go-stock/backend/data/textutil"
-	"go-stock/backend/db"
-	"go-stock/backend/logger"
-	"gorm.io/gorm"
-	"math"
-	"regexp"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
 
-	"github.com/duke-git/lancet/v2/convertor"
-	"github.com/duke-git/lancet/v2/mathutil"
-	"github.com/duke-git/lancet/v2/strutil"
 	"github.com/go-resty/resty/v2"
-
-	"github.com/PuerkitoBio/goquery"
 )
 
 type FundApi struct {

@@ -606,6 +606,8 @@ func okxSignalTradeOne(r models.SignalRecord, cfg okxSignalTradeConf, amountUSDT
 		okxMarkTPSLCooldown(simulated, instId, closedDir, cfg.ReentryCooldown)
 		// 反手分数门槛：刚平掉反向仓后立刻反手，实盘新腿胜率仅 18%、78% 换向双亏鞭打；
 		// 共振路数不足时只平仓、不反手开新仓——截断鞭打通道，足够强的信号仍可正常换向。
+		// any/all 组合模式放行（用户的路由组合配置本身就是质量决策，且 any 命中普遍 1~2 路
+		// 永远过不了绝对门槛；代价是该模式下失去反手鞭打保护，属显式选择）。空串按 score 照常拦截。
 		if cfg.ReverseMinScore > 0 && okxScoreGateApplies(r.ScoreMode) && signalScoreOf(r) < cfg.ReverseMinScore {
 			okxRecordSkippedThrottled(rec, envLabel, "reverse-gate",
 				fmt.Sprintf("反向平仓已成交，反手分数 %.6g < 门槛 %.6g，只平不开", signalScoreOf(r), cfg.ReverseMinScore))
@@ -615,7 +617,7 @@ func okxSignalTradeOne(r models.SignalRecord, cfg okxSignalTradeConf, amountUSDT
 
 	// 开仓门控（只拦开仓、不拦平仓）：方向模式 / 标的 1H 趋势态 / Mass Index 反转窗口 / 单日开仓上限。
 	// 放在反向平仓之后——被门控拦下的信号仍应把逆势持仓平掉，只是不再反手开新仓。
-	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated, r.UserID); reason != "" {
+	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated); reason != "" {
 		logger.SugaredLogger.Infof("OKX信号自动交易跳过[%s]: code=%s kind=%s %s", envLabel, r.Code, r.Kind, reason)
 		return
 	}
@@ -1305,7 +1307,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 守门 2：日限额
 	if cfg.SwapMaxPerDay > 0 {
-		if n := okxSwapCountToday(simulated, r.UserID); n >= cfg.SwapMaxPerDay {
+		if n := okxSwapCountToday(simulated); n >= cfg.SwapMaxPerDay {
 			return false, fmt.Sprintf("（换仓未触发：今日已换仓 %d 次达单日上限 %d 次）", n, cfg.SwapMaxPerDay)
 		}
 	}
@@ -1314,7 +1316,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 补齐入场分并按（浮亏深度、入场分）排序：最弱的最先被评估
 	for i := range cands {
-		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId, r.UserID)
+		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId)
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].uplRatio != cands[j].uplRatio {
@@ -1517,12 +1519,11 @@ func signalScoreOf(r models.SignalRecord) float64 {
 	return *r.Score
 }
 
-// okxScoreGateApplies 038 修复：该信号是否受绝对分数门槛（SignalMinScore/ReverseMinScore）约束。
-// 安全口径改为 fail-closed：仅显式 any/all 组合模式放行门槛（由用户勾选的指标组合直接判定
-// 买卖点，any 命中普遍 1~2 路永远过不了绝对门槛）；其余（空串旧流水、score、非法/大小写变体）
-// 一律适用门槛。037 原写法 `== "" || == "score"` 为 fail-open，任意未知串会绕过两道质量门槛。
+// okxScoreGateApplies 该信号是否应受绝对分数门槛（SignalMinScore/ReverseMinScore）约束：
+// 空（旧版本流水/非买卖点族）与 score（共振分数模式）返回 true；any/all 组合模式返回 false，
+// 由用户勾选的指标组合直接判定买卖点，绝对分数门槛放行。
 func okxScoreGateApplies(scoreMode string) bool {
-	return scoreMode != "any" && scoreMode != "all"
+	return scoreMode == "" || scoreMode == "score"
 }
 
 func okxSaveSignalTradeRecord(rec models.SignalTradeRecord) {

@@ -10,7 +10,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"go-stock/backend/agent/tools"
-	"go-stock/backend/data"
+	"go-stock/backend/data/notify"
+	stockapi "go-stock/backend/data/stock"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -54,6 +55,9 @@ func MonitorDailyOperationPlan(a *App) {
 	codeToPlans := make(map[string][]*models.DailyOperationPlan)
 	for i := range plans {
 		p := &plans[i]
+		if stockapi.IsSoftDeletedFollowedStock(p.StockCode) {
+			continue
+		}
 		code := tools.GetStockCode(p.StockCode)
 		if _, exists := codeToPlans[code]; !exists {
 			stockCodes = append(stockCodes, code)
@@ -65,7 +69,7 @@ func MonitorDailyOperationPlan(a *App) {
 		return
 	}
 
-	stockData, err := data.NewStockDataApi().GetStockCodeRealTimeData(stockCodes...)
+	stockData, err := stockapi.NewStockDataApi().GetStockCodeRealTimeData(stockCodes...)
 	if err != nil || stockData == nil || len(*stockData) == 0 {
 		logger.SugaredLogger.Errorf("获取操作计划实时行情失败: %v", err)
 		return
@@ -181,7 +185,7 @@ func (a *App) sendPlanNotification(channels []string, title, content, plainConte
 	for _, ch := range channels {
 		switch ch {
 		case NotifyChannelApp:
-			go data.NewAlertWindowsApi("go-stock操作计划预警", title, content, "").SendNotification()
+			go notify.NewAlertWindowsApi("go-stock操作计划预警", title, content, "").SendNotification()
 			go runtime.EventsEmit(a.ctx, "newsPush", map[string]any{
 				"time":    title,
 				"isRed":   true,
@@ -189,16 +193,16 @@ func (a *App) sendPlanNotification(channels []string, title, content, plainConte
 				"content": plainContent,
 			})
 		case NotifyChannelFeishu:
-			go data.NewFeishuAPI().SendToFeishu(title, content)
+			go notify.NewFeishuAPI().SendToFeishu(title, content)
 		case NotifyChannelDingDing:
-			go data.NewDingDingAPI().SendToDingDing(title, content)
+			go notify.NewDingDingAPI().SendToDingDing(title, content)
 		}
 	}
 	if useAll {
 		// 未配置渠道时，全部发送
-		go data.NewAlertWindowsApi("go-stock操作计划预警", title, content, "").SendNotification()
-		go data.NewFeishuAPI().SendToFeishu(title, content)
-		go data.NewDingDingAPI().SendToDingDing(title, content)
+		go notify.NewAlertWindowsApi("go-stock操作计划预警", title, content, "").SendNotification()
+		go notify.NewFeishuAPI().SendToFeishu(title, content)
+		go notify.NewDingDingAPI().SendToDingDing(title, content)
 		go runtime.EventsEmit(a.ctx, "newsPush", map[string]any{
 			"time":    title,
 			"isRed":   true,

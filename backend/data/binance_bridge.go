@@ -38,6 +38,23 @@ func binanceHookMissing(name string) {
 	logger.SugaredLogger.Warnf("binance 子包未链接（钩子 %s 未注册），返回空结果", name)
 }
 
+// fetchFromBinanceFutures / fetchFromBitgetFutures 恒返回非 nil 结果（调用方会直接解引用 Data）。
+func (h *BinanceHookSet) fetchFromBinanceFutures(stockCode, klt string, limit int, end string) *KLineSourceResult {
+	if h.FetchBinanceKLine == nil {
+		binanceHookMissing("FetchBinanceKLine")
+		return &KLineSourceResult{Data: &[]KLineData{}}
+	}
+	return h.FetchBinanceKLine(stockCode, klt, limit, end)
+}
+
+func (h *BinanceHookSet) fetchFromBitgetFutures(stockCode, klt string, limit int, end string) *KLineSourceResult {
+	if h.FetchBitgetKLine == nil {
+		binanceHookMissing("FetchBitgetKLine")
+		return &KLineSourceResult{Data: &[]KLineData{}}
+	}
+	return h.FetchBitgetKLine(stockCode, klt, limit, end)
+}
+
 func (h *BinanceHookSet) binanceMinutePriceData(stockCode string) *[]MinuteData {
 	if h.BinanceMinutePriceData == nil {
 		binanceHookMissing("BinanceMinutePriceData")
@@ -124,37 +141,4 @@ func TruncateForLog(s string) string {
 
 func Round4(v float64) float64 {
 	return float64(int64(v*10000+0.5)) / 10000
-}
-
-// === 044 恢复：上游 hook 私有方法与行情包装（去重时被误删）===
-func (h *BinanceHookSet) fetchFromBinanceFutures(stockCode, klt string, limit int, end string) *KLineSourceResult {
-	if h.FetchBinanceKLine == nil {
-		binanceHookMissing("FetchBinanceKLine")
-		return &KLineSourceResult{Data: &[]KLineData{}}
-	}
-	return h.FetchBinanceKLine(stockCode, klt, limit, end)
-}
-
-func (h *BinanceHookSet) fetchFromBitgetFutures(stockCode, klt string, limit int, end string) *KLineSourceResult {
-	if h.FetchBitgetKLine == nil {
-		binanceHookMissing("FetchBitgetKLine")
-		return &KLineSourceResult{Data: &[]KLineData{}}
-	}
-	return h.FetchBitgetKLine(stockCode, klt, limit, end)
-}
-
-func StockBinanceRealtimeStockInfo(code string) *StockInfo {
-	return BinanceHooks.binanceRealtimeStockInfo(code)
-}
-
-func StockBitgetRealtimeStockInfo(code string) *StockInfo {
-	return BinanceHooks.bitgetRealtimeStockInfo(code)
-}
-
-// 044 恢复：合约分时数据包装（原 stock_bridge.go，去重时误删）
-func StockBinanceMinutePriceData(code string) *[]MinuteData {
-	return BinanceHooks.binanceMinutePriceData(code)
-}
-func StockBitgetMinutePriceData(code string) *[]MinuteData {
-	return BinanceHooks.bitgetMinutePriceData(code)
 }

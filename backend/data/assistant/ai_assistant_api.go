@@ -134,9 +134,9 @@ func extractSessionTitle(head string) string {
 // aiAssistantSessionRow 会话列表查询的中间结果（仅取消息前缀用于生成标题）。
 type aiAssistantSessionRow struct {
 	SessionId string
+	UpdatedAt time.Time
 	Title     string
 	Pinned    bool
-	UpdatedAt time.Time
 	Head      string
 }
 

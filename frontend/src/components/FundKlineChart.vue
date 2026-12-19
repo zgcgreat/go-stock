@@ -1,5 +1,5 @@
 <script setup>
-import { GetFundKLine } from '../services/wails-bridge.js'
+import { GetFundKLine } from '../../wailsjs/go/main/StockService'
 import {
   CandlestickSeries,
   createChart,

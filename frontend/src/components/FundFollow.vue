@@ -1,28 +1,27 @@
 <script setup>
-import {h,onBeforeMount,onBeforeUnmount,onMounted,reactive,ref,computed,watch} from "vue";
-import {Add, ChatboxOutline, RefreshOutline} from "@vicons/ionicons5";
+import {h, onBeforeMount, onBeforeUnmount, onMounted, reactive, ref, computed, watch} from "vue";
+import {usePolling} from '../utils/usePolling'
+import {Add, RefreshOutline} from "@vicons/ionicons5";
 import {NButton, NEllipsis, NText, useMessage, NTag, NModal, NDataTable, NPopover, NIcon} from "naive-ui";
-import {
-  FollowFund,
-  GetConfig,
-  GetFollowedFundPaged,
-  GetfundList,
-  GetVersionInfo,
-  OpenURL,
-  UnFollowFund,
-  GetFundHistoryNetValue,
-  GetFundTop10Holdings
-} from "../services/wails-bridge.js";
-import {Environment} from "../services/wails-bridge.js";
-import vueDanmaku from 'vue3-danmaku'
+import { GetConfig, GetVersionInfo, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { FollowFund, GetFollowedFundPaged, GetfundList, UnFollowFund, GetFundHistoryNetValue, GetFundTop10Holdings } from '../../wailsjs/go/main/StockService';
+import {Environment} from "../../wailsjs/runtime";
 import FundKlineChart from "./FundKlineChart.vue";
-import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
+import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
+import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE_AUTO, useKlineModalFit } from "./kline/useKlineModalFit";
 
-const danmus = ref([])
-const ws = ref(null)
 const icon = ref(null)
 const message = useMessage()
 const chartModalShow = ref(false)
+watch(chartModalShow, (v) => {
+  if (v) {
+    attachKlineFit()
+    return
+  }
+  detachKlineFit()
+})
+const chartFundCode = ref('')
+const chartFundName = ref('')
 // K 线弹窗：宽度与全站其他 K 线弹窗统一；图表下方还有历史净值表格，故取比例高度不参与铺满收敛
 const klineWrapRef = ref(null)
 const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef, { scrollable: true })
@@ -33,8 +32,10 @@ watch(chartModalShow, (v) => {
   }
   detachKlineFit()
 })
-const chartFundCode = ref('')
-const chartFundName = ref('')
+// 当前弹窗基金是否为场内基金（ETF）；场内用 StockLightweightKlineChart，场外用 FundKlineChart
+const chartOnExchange = computed(() => isOnExchangeFund(chartFundCode.value))
+// 场内基金代码转东方财富格式，喂给 StockLightweightKlineChart
+const chartEastMoneyCode = computed(() => fundCodeToEastMoney(chartFundCode.value))
 const netValueData = ref([])
 const netValueLoading = ref(false)
 const darkTheme = ref(false)
@@ -50,7 +51,6 @@ const data = reactive({
   airesult: "",
   openAiEnable: false,
   loading: true,
-  enableDanmu: false,
 })
 
 const followList = ref([])
@@ -62,8 +62,9 @@ const followLoading = ref(false)
 const followKeyword = ref('')
 let followSearchTimer = null
 const options = ref([])
-const ticker = ref({})
 const REFRESH_INTERVAL = 60
+// usePolling：定时刷新自选基金净值；窗口隐藏时自动暂停
+const {start: startPolling, stop: stopPolling} = usePolling(refreshAllFunds, 1000 * REFRESH_INTERVAL)
 const countdown = ref(REFRESH_INTERVAL)
 const refreshing = ref(false)
 const countdownTimer = ref({})
@@ -134,7 +135,6 @@ const netValueColumns = computed(() => {
 onBeforeMount(() => {
   GetConfig().then(result => {
     if (result.openAiEnable) data.openAiEnable = true
-    if (result.enableDanmu) data.enableDanmu = true
     if (result.darkTheme) darkTheme.value = true
   })
   loadFollowedFunds()
@@ -145,17 +145,8 @@ onMounted(() => {
     icon.value = res.icon
   })
 
-  ws.value = new WebSocket('ws://8.134.249.145:16688/ws');
-  ws.value.onopen = () => {}
-  ws.value.onmessage = (event) => {
-    if (data.enableDanmu) danmus.value.push(event.data)
-  }
-  ws.value.onerror = (error) => { console.error('WebSocket 错误:', error) }
-  ws.value.onclose = () => {}
-
-  ticker.value = setInterval(() => {
-    refreshAllFunds()
-  }, 1000 * REFRESH_INTERVAL)
+  // usePolling：窗口隐藏（最小化/托盘）时自动暂停轮询，恢复可见后自动续跑，卸载自动清理
+  startPolling()
 
   countdownTimer.value = setInterval(() => {
     if (countdown.value > 0) {
@@ -165,9 +156,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearInterval(ticker.value)
+  stopPolling()
   clearInterval(countdownTimer.value)
-  if (ws.value) ws.value.close()
   message.destroyAll()
 })
 
@@ -185,10 +175,6 @@ function manualRefresh() {
 
 function preloadHoldings() {
   loadCurrentPageHoldings()
-}
-
-function SendDanmu() {
-  ws.value.send(data.name)
 }
 
 function AddFund() {
@@ -329,14 +315,6 @@ function blinkBorder(findId) {
 </script>
 
 <template>
-  <vue-danmaku v-model:danmus="danmus" useSlot style="height:100px; width:100%;z-index: 9;position:absolute; top: 400px; pointer-events: none;">
-    <template v-slot:dm="{ danmu }">
-      <n-gradient-text type="info">
-        <n-icon :component="ChatboxOutline"/>{{ danmu }}
-      </n-gradient-text>
-    </template>
-  </vue-danmaku>
-
   <n-divider style="margin: 4px 0 8px 0"/>
 
   <n-input
@@ -475,7 +453,7 @@ function blinkBorder(findId) {
     v-model:show="chartModalShow"
     :title="chartFundName + ' - ' + chartFundCode"
     preset="card"
-    :style="KLINE_MODAL_STYLE"
+    :style="KLINE_MODAL_STYLE_AUTO"
     :content-style="{
       ...KLINE_MODAL_CONTENT_STYLE,
       overflowY: 'auto',
@@ -484,16 +462,23 @@ function blinkBorder(findId) {
     }"
     :mask-closable="true"
   >
-    <div ref="klineWrapRef">
-      <FundKlineChart
-        v-if="chartFundCode"
+    <div v-if="chartFundCode && chartOnExchange" ref="klineWrapRef">
+      <StockLightweightKlineChart
         :key="chartFundCode"
-        :fund-code="chartFundCode"
-        :fund-name="chartFundName"
+        :code="chartEastMoneyCode"
+        :stock-name="chartFundName"
         :dark-theme="darkTheme"
         :chart-height="klineChartHeight"
       />
     </div>
+    <FundKlineChart
+      v-else-if="chartFundCode"
+      :key="chartFundCode"
+      :fund-code="chartFundCode"
+      :fund-name="chartFundName"
+      :dark-theme="darkTheme"
+      :chart-height="400"
+    />
 
     <n-divider style="margin: 12px 0 8px 0">{{ isOnExchangeFund(chartFundCode) ? '历史行情' : '历史净值' }}</n-divider>
 
@@ -528,9 +513,6 @@ function blinkBorder(findId) {
         </template>
         <span>输入基金名称/代码关键词开始吧~~~</span>
       </n-popover>
-      <n-button type="info" @click="SendDanmu" v-if="data.enableDanmu">
-        <n-icon :component="ChatboxOutline"/>&nbsp;发送弹幕
-      </n-button>
     </n-input-group>
   </div>
 </template>

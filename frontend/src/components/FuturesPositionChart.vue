@@ -1,7 +1,8 @@
 <script setup>
 import {onBeforeUnmount, onMounted, ref} from 'vue'
-import * as echarts from 'echarts'
-import {GetFuturesPositionTrend, GetStockKLine} from '../services/wails-bridge.js'
+import * as echarts from "../echartsSetup";
+import { GetStockKLine } from '../../wailsjs/go/main/StockService'
+import { GetFuturesPositionTrend } from '../../wailsjs/go/main/MarketService'
 
 const props = defineProps({
   variety: {

@@ -1,16 +1,17 @@
 <script setup>
 import {h, onBeforeMount, onMounted, ref, reactive, watch, computed} from 'vue'
-import {
-  GetAllStockInfoList,
-  GetAllStocks,
-  GetConfig, GetSponsorInfo, ExportTableToXLSX,
-  EventsEmit
-} from "../services/wails-bridge.js";
-import {NButton, NInput, NTag, NText, useMessage, useNotification, NDataTable, NSpace, NPagination, NIcon} from "naive-ui";
+import { GetConfig, GetSponsorInfo, GetEffectiveSponsorVip, ExportTableToXLSX } from '../../wailsjs/go/main/SystemService'
+import { Follow, GetGroupList, AddStockGroup, AddGroup } from '../../wailsjs/go/main/StockService'
+import { GetAllStockInfoList, GetAllStocks } from '../../wailsjs/go/main/StockService';
+import {NButton, NInput, NTag, NText, useMessage, useNotification, NDataTable, NSpace, NPagination, NDropdown, NIcon} from "naive-ui";
 import sparkLine from "./stockSparkLine.vue"
 import klineChart from "./KLineChart.vue"
 import KLineChart from "./KLineChart.vue";
-import {DownloadOutline} from "@vicons/ionicons5";
+import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
+import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
+import { resolveStockName } from "./kline/stockName";
+import { EventsEmit } from "../../wailsjs/runtime";
+import {FolderOpenOutline, AddOutline, DownloadOutline} from "@vicons/ionicons5";
 import {format} from "date-fns";
 import { getEffectiveVip } from '../utils/vipStatus'
 
@@ -644,6 +645,7 @@ const toNumber = (value, defaultValue = 0) => {
 </script>
 
 <template>
+  <div class="full-height-page">
     <n-space justify="start">
       <n-card size="small" :bordered="false"  style="text-align: left">
         <n-checkbox   @update:checked="handleCheckedChange" v-model:checked="technicalIndicatorReactive.MACD_GOLDEN_FORK">
@@ -802,7 +804,7 @@ const toNumber = (value, defaultValue = 0) => {
       :pagination="paginationReactive"
       :row-key="(rowData) => rowData.SECUCODE"
       flex-height
-      style="height: calc(100vh - 380px);margin-top: 10px"
+      style="height: 100%; margin-top: 10px"
       @update:page="handlePageChange"
     />
     
@@ -826,6 +828,35 @@ const toNumber = (value, defaultValue = 0) => {
       <KLineChart style="width: 100%;max-width: 800px;" :code="getStockCode(modalDataRef.stockCode)" :chart-height="500" :stock-name="modalDataRef.stockName" :k-days="30" :dark-theme="editorDataRef.darkTheme"></KLineChart>
     </n-card>
   </n-modal>
+
+  <n-modal
+    v-model:show="multiKlineModalShow"
+    :title="(multiKlineName || '') + ' — 多周期K线'"
+    preset="card"
+    :style="KLINE_MODAL_STYLE"
+    :content-style="KLINE_MODAL_CONTENT_STYLE"
+  >
+    <div ref="klineWrapRef">
+      <StockLightweightKlineChart
+        v-if="multiKlineModalShow && multiKlineCode"
+        :key="'allstock-' + multiKlineCode"
+        :code="multiKlineCode"
+        :stock-name="multiKlineName"
+        :dark-theme="editorDataRef.darkTheme"
+        :chart-height="klineChartHeight"
+      />
+    </div>
+  </n-modal>
+
+  <n-modal v-model:show="showFollowGroupModal" preset="dialog" title="新建分组" positive-text="创建并关注" negative-text="取消"
+           @positive-click="handleCreateGroupAndFollow" style="width: 420px;">
+    <n-form label-placement="left" label-width="80">
+      <n-form-item label="分组名称">
+        <n-input v-model:value="newGroupName" placeholder="请输入分组名称" @keyup.enter="handleCreateGroupAndFollow"/>
+      </n-form-item>
+    </n-form>
+  </n-modal>
+  </div>
 </template>
 
 <style scoped>

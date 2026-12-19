@@ -1,6 +1,7 @@
 <script setup>
 import {computed, h, onBeforeMount, onBeforeUnmount, onMounted, onUnmounted, ref, reactive} from 'vue'
-import {GetStockChanges, GetConfig, GetStockChangeHistory, SaveStockChangesToHistory, GetAllStockChangesWithPaging} from "../services/wails-bridge.js";
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetStockChanges, GetStockChangeHistory, SaveStockChangesToHistory, GetAllStockChangesWithPaging } from '../../wailsjs/go/main/MonitorService';
 import {NButton, NTag, NText, useMessage, useNotification} from "naive-ui";
 
 const notify = useNotification()
@@ -548,7 +549,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-card>
+  <n-card class="stock-changes-card">
     <template #header>
       <n-space vertical>
         <n-space justify="space-between" align="center">
@@ -709,7 +710,7 @@ onBeforeUnmount(() => {
         :loading="loadingRef"
         :pagination="viewMode === 'history' ? paginationReactive : false"
         :bordered="false"
-        :max-height="500"
+        flex-height
         :scroll-x="1300"
         striped
         size="small"
@@ -719,4 +720,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.stock-changes-card {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.stock-changes-card :deep(.n-card-content) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.stock-changes-card :deep(.n-data-table) {
+  height: 100%;
+  min-height: 0;
+}
 </style>

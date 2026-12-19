@@ -20,23 +20,11 @@
  */
 import { reactive, watch } from 'vue'
 import { EventsOn } from '../../../wailsjs/runtime'
-import {
-  ClearSignalRecords,
-  GetConfig,
-  GetEffectiveSponsorVip,
-  GetOKXPositionListEnv,
-  GetSignalRecordPage,
-  GetSignalStats,
-  GetStockKLineWithFallback,
-  GetVersionInfo,
-  IsHKTradingTime,
-  IsTradingTime,
-  IsUSTradingTime,
-  GetSignalScanInterval,
-  SetSignalScanInterval,
-  NotifySignal,
-  SaveSignalRecords,
-} from '../../../wailsjs/go/main/App'
+import { GetConfig, GetEffectiveSponsorVip, GetVersionInfo } from '../../../wailsjs/go/main/SystemService'
+import { GetStockKLineWithFallback } from '../../../wailsjs/go/main/StockService'
+import { IsHKTradingTime, IsTradingTime, IsUSTradingTime } from '../../../wailsjs/go/main/MarketService'
+import { GetOKXPositionListEnv } from '../../../wailsjs/go/main/TradeService'
+import { ClearSignalRecords, GetSignalRecordPage, GetSignalStats, GetSignalScanInterval, SetSignalScanInterval, NotifySignal, SaveSignalRecords } from '../../../wailsjs/go/main/MonitorService'
 import { buySellPointsValues, temaTurnPointsValues, hullTurnPointsValues, BUY_SELL_MAX_SCORE, BUY_SELL_ROUTES } from './calc'
 import { runOkxTrendScan, scanOneTrend } from './okxTrendScanner'
 import { extractOHLCV } from './bars'
@@ -114,7 +102,7 @@ const TICK_EVENT = 'signalMonitorTick'
 
 /** 监控的信号族 */
 export const SIGNAL_FAMILY_OPTIONS = [
-  { value: 'buysell', label: '买卖点（14 路共振）' },
+  { value: 'buysell', label: '买卖点（15 路共振·可选指标组合）' },
   { value: 'tema', label: 'TEMA 转折（T确）' },
   { value: 'hull', label: 'Hull 转折（H确）' },
 ]
@@ -365,10 +353,10 @@ function toSignalRecord(s, at, envs = '') {
     name: s.name,
     price: s.price != null ? s.price : null,
     score: s.score != null ? s.score : null,
-    // 037：组合模式随信号落库，后端自动交易对 any/all 模式放行绝对分数门槛
-    scoreMode: s.scoreMode || '',
     detail: s.detail || '',
     at,
+    // 买卖点组合模式（score/any/all），后端据此分派分数门槛；其它族/旧数据为空串（按 score 语义处理）
+    scoreMode: s.scoreMode || '',
     // 来源监控池环境标注（sim=模拟盘池 / live=实盘池），后端据此决定在哪个环境自动下单
     envs,
   }
@@ -481,15 +469,15 @@ export function createSignalMonitor(opts: MonitorOptions) {
     klt: opts.defaultKlt || '101',
     /** 买卖点灵敏度（与图表同一套档位定义） */
     minScore: 6,
-    /** 启用的信号族 */
-    families: ['buysell'],
     /**
-     * 037 上游同步：买卖点指标路由（自动交易/提醒用哪些指标的买卖点）：null = 全部 15 路（默认，兼容旧行为）。
-     * 合法 id 见 calc.ts 的 BUY_SELL_ROUTES；'smiZone' = SMI 区域买卖点。
+     * 买卖点指标路由（自动交易/提醒用哪些指标的买卖点）：null = 全部 15 路（默认，兼容旧行为）。
+     * 合法 id 见 calc.ts 的 BUY_SELL_ROUTES；'smiZone' = SMI 区域买卖点（底部区转强/顶部区转弱）
      */
     buySellRoutes: null,
-    /** 买卖点组合模式：score=共振分数≥灵敏度门槛（默认）/ any=任一选中路由命中 / all=窗口内全部选中路由齐备 */
+    /** 买卖点组合模式：score=共振分数≥灵敏度门槛（默认） / any=任一选中路由命中 / all=窗口内全部选中路由齐备 */
     buySellCombMode: 'score',
+    /** 启用的信号族 */
+    families: ['buysell'],
     /** 提醒渠道 */
     channels: ['app'],
     /** 应用内提示音 */
@@ -584,16 +572,16 @@ export function createSignalMonitor(opts: MonitorOptions) {
       }
       if (SIGNAL_INTERVAL_OPTIONS.some((it) => it.klt === d.klt)) state.klt = d.klt
       if (BUY_SELL_SCORE_OPTIONS.some((o) => o.value === d.minScore)) state.minScore = d.minScore
-      if (Array.isArray(d.families)) {
-        const valid = d.families.filter((f) => SIGNAL_FAMILY_OPTIONS.some((o) => o.value === f))
-        if (valid.length) state.families = valid
-      }
-      // 037：买卖点路由与组合模式（缺省/空/全非法 → null='score'，即全部 15 路 + 共振分数模式，与旧版行为一致）
+      // 买卖点路由与组合模式（缺省/空/全非法 → null='score'，即全部 15 路 + 共振分数模式，与旧版行为一致）
       if (Array.isArray(d.buySellRoutes)) {
         const valid = d.buySellRoutes.filter((r) => BUY_SELL_ROUTES.some((o) => o.id === r))
         state.buySellRoutes = valid.length ? valid : null
       }
       if (['score', 'any', 'all'].includes(d.buySellCombMode)) state.buySellCombMode = d.buySellCombMode
+      if (Array.isArray(d.families)) {
+        const valid = d.families.filter((f) => SIGNAL_FAMILY_OPTIONS.some((o) => o.value === f))
+        if (valid.length) state.families = valid
+      }
       if (Array.isArray(d.channels)) {
         state.channels = d.channels.filter((c) => SIGNAL_CHANNEL_OPTIONS.some((o) => o.value === c))
       }
@@ -777,6 +765,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
 
   /** 设置筛选条件并重新查询（缺省字段保持原值，空值表示不限） */
   function setSignalFilter(filter = {}) {
+    filterTouched = true
     const f = state.filter
     if (typeof filter.keyword === 'string') f.keyword = filter.keyword
     if ('start' in filter) f.start = filter.start || null
@@ -943,7 +932,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
     const temaCtx = `${entry.code}|${klt}`
     const hullCtx = `${entry.code}|${klt}`
     const key = `${entry.code}|${klt}`
-    // 037：基线指纹必须包含路由/模式配置，否则用户改配置后旧基线不重建，
+    // 基线指纹必须包含路由/模式配置：否则用户改配置后旧基线不重建，
     // 新配置下的首评信号会被旧基线吞掉（或放行旧配置下已不成立的信号）
     const ctx = `${minScore}|${intraday ? 'i' : 'd'}|${state.buySellCombMode}|${(state.buySellRoutes || []).join(',')}`
 
@@ -961,11 +950,11 @@ export function createSignalMonitor(opts: MonitorOptions) {
       const { buys, sells } = buySellPointsValues(highs, lows, closes, vols, {
         minScore: opt.minScore,
         minGroups: opt.minGroups,
-        dayKeys: days,
-        intraday,
-        // 037：指标路由组合（null=全部15路；any/all 模式算法内部放宽分数/组数门槛）
+        // 指标路由组合：null=全部 15 路；mode 任一/全部命中时算法内部放宽分数/组数门槛
         routes: state.buySellRoutes,
         mode: state.buySellCombMode,
+        dayKeys: days,
+        intraday,
       })
       const buyTime = latestTime(times, buys)
       const sellTime = latestTime(times, sells)
@@ -1018,7 +1007,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
           // （箭头为了不压 K 线取买点最低价/卖点最高价，直接拿来算收益会系统性高估）
           price: typeof closes[item.i] === 'number' ? closes[item.i] : null,
           score: typeof item.score === 'number' ? item.score : null,
-          // 037：组合模式随信号上报，后端自动交易对 any/all 模式放行绝对分数门槛
+          // 组合模式随信号上报：后端自动交易对 any/all 模式放行绝对分数门槛
           scoreMode: state.buySellCombMode,
           detail: Array.isArray(item.reasons) && item.reasons.length ? item.reasons.join('、') : '',
           claim: `${bsCtx}|bs|${kind}|${time}`,
@@ -1314,7 +1303,7 @@ export function createSignalMonitor(opts: MonitorOptions) {
     const barTimeOf = (s) => formatSignalTime(s.time, s.klt, s.code)
     if (signals.length === 1) {
       const s = signals[0]
-      // 037：any/all 组合模式下 score 语义是「窗口内命中路由数」而非共振强度，文案区分避免误读
+      // any/all 组合模式下 score 语义是「窗口内命中路由数」而非共振强度，文案区分避免误读
       const combMode = s.scoreMode === 'any' || s.scoreMode === 'all' ? s.scoreMode : null
       const scoreText = s.score != null
         ? (combMode
@@ -1358,13 +1347,13 @@ export function createSignalMonitor(opts: MonitorOptions) {
     state.newCount += hit.length
     // 仅在「第 1 页且无筛选」时把新信号并进列表；否则只累加新信号数，不打断正在浏览的结果。
     // 方向筛选生效时只并入同向信号，异向信号只计入未读，不混进当前视角。
-    // 流水默认区间（今天整天）视同无筛选：新信号必然落在今天，仍可实时并入第 1 页。
+    // 流水默认区间（今天整天）视同无筛选：新信号必然落在今天，仍可实时并入第 1 页
     const curFilter = state.filter
     const todayRange = todayRecordRange()
     const noFilter =
       !(curFilter.keyword || '').trim() &&
-      ((curFilter.start === todayRange.start && curFilter.end === todayRange.end) ||
-        (!curFilter.start && !curFilter.end))
+      (curFilter.start === todayRange.start && curFilter.end === todayRange.end ||
+        !curFilter.start && !curFilter.end)
     const kindPass = (s) => !curFilter.kind || s.kind === curFilter.kind
     if (state.page === 1 && noFilter) {
       const merged = hit.filter(kindPass)

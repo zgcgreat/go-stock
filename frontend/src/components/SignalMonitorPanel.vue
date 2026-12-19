@@ -13,7 +13,11 @@ import {
   NPopconfirm, NRadio, NRadioGroup, NScrollbar, NSelect, NSwitch, NTabPane, NTabs, NTag, NText, NTooltip, useMessage,
 } from 'naive-ui'
 import { ChevronDownOutline, CloseOutline, PulseOutline, StatsChartOutline } from '@vicons/ionicons5'
-import { GetStockList, GetConfig, GetVersionInfo, GetBinanceFuturesSymbols, GetBitgetFuturesSymbols, GetOKXTradingOverview, GetOkxInstruments, GetSignalTradePage, ClearSignalTradeRecords } from '../../wailsjs/go/main/App'
+import { GetConfig, GetVersionInfo } from '../../wailsjs/go/main/SystemService'
+import { GetStockList } from '../../wailsjs/go/main/StockService'
+import { GetBinanceFuturesSymbols, GetBitgetFuturesSymbols } from '../../wailsjs/go/main/MarketService'
+import { GetOKXTradingOverview, GetOkxInstruments } from '../../wailsjs/go/main/TradeService'
+import { GetSignalTradePage, ClearSignalTradeRecords } from '../../wailsjs/go/main/MonitorService'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import MarketSignalScanPanel from './MarketSignalScanPanel.vue'
 // MASS 预警扫描入口已移除（组件保留，需要时恢复 tab 与此处引用即可）：import MassZoneScanPanel from './MassZoneScanPanel.vue'
@@ -38,7 +42,7 @@ const visible = ref(false)
 const isCustomBuild = ref(false)
 /** 当前页签：stock / okx / okxLive / bn / bnLive，五套引擎实例互不影响 */
 const activeTab = ref('stock')
-// [017] 全市场扫描类页签（无监控实例 mon）：买卖点扫描 + MASS 预警扫描 + MASS 策略回测
+// 全市场扫描类页签（无监控实例 mon）：买卖点扫描 + MASS 预警扫描 + MASS 策略回测
 const isScanTab = computed(() => activeTab.value === 'marketScan' || activeTab.value === 'massScan' || activeTab.value === 'massBacktest')
 const monitors = { stock: stockMonitor, okx: okxMonitor, okxLive: okxLiveMonitor, bn: bnMonitor, bnLive: bnLiveMonitor }
 const mon = computed(() => monitors[activeTab.value])
@@ -63,6 +67,16 @@ const kindOptions = [
   { label: '买点', value: 'buy' },
   { label: '卖点', value: 'sell' },
 ]
+
+/** 把实例的流水筛选回显到输入态控件（初始化/切页签/重置后调用） */
+function echoFilterInputs() {
+  const st = mon.value.state
+  keywordInput.value = st.filter.keyword || ''
+  rangeInput.value = st.filter.start && st.filter.end ? [st.filter.start, st.filter.end] : null
+  kindInput.value = st.filter.kind || ''
+}
+// 初始回显：流水筛选默认预填今天，日期控件不能空着（否则看起来像查全部）
+echoFilterInputs()
 /** 收益统计的自定义区间输入态（毫秒），与快捷区间互斥 */
 const statsRangeInput = ref(null)
 /** K 线弹窗：点击信号行的「K线」按钮时打开，代码已转为东方财富格式 */
@@ -95,8 +109,27 @@ const tradePageSize = ref(20)
 const tradeTotalPages = ref(1)
 const tradeLoading = ref(false)
 
+/** 东八区今天整天（毫秒闭区间）：自动交易流水默认只查今天的 */
+function todayTradeRange() {
+  const label = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  const start = Date.parse(`${label}T00:00:00+08:00`)
+  return [start, start + 86400000 - 1]
+}
+/** 交易流水时间范围（毫秒区间），默认今天；用户改过后跨天打开面板不再自动滚动 */
+const tradeRangeInput = ref(todayTradeRange())
+let tradeRangeTouched = false
+
 watch(visible, (v) => {
-  if (v && !isCustomBuild.value) loadTrades()
+  if (v && !isCustomBuild.value) {
+    // 应用跨天常驻后打开面板：默认「今天」区间滚到当前自然日（用户改过筛选则不动）
+    if (!tradeRangeTouched) tradeRangeInput.value = todayTradeRange()
+    loadTrades()
+  }
 })
 
 /** 交易流水时间范围变更：回到第 1 页重查（清空日期=不限，查全部历史） */
@@ -112,6 +145,7 @@ const tradeEnv = () => (activeTab.value === 'okxLive' || activeTab.value === 'bn
 async function loadTrades(opts = {}) {
   tradeLoading.value = true
   try {
+    const [rs, re] = Array.isArray(tradeRangeInput.value) ? tradeRangeInput.value : [0, 0]
     const res = await GetSignalTradePage({
       keyword: '', status: '', env: tradeEnv(), venue: tradeVenue.value, startTime: rs || 0, endTime: re || 0,
       page: tradePage.value, pageSize: tradePageSize.value,
@@ -172,7 +206,7 @@ const collapseSignals = ref(false)
 const collapseTrades = ref(false)
 
 /**
- * 037 上游同步：买卖点路由下拉（按 5 组分组展示，值为 routeId）：
+ * 买卖点路由下拉（按 5 组分组展示，值为 routeId）：
  * 标签展示买/卖两个方向的事件名，双向同标签的（如放量）只显示一次
  */
 const buySellRouteOptions = BUY_SELL_ROUTE_GROUPS.map((label, gi) => ({
@@ -318,7 +352,7 @@ const {
   side: triggerSide,
   style: triggerStyle,
   onPointerDown: onTriggerPointerDown,
-} = useEdgeTriggerDrag({ storageKey: signalTriggerKey, defaultSide: 'right', defaultTopRatio: 0.5, defaultTopOffset: 130 })
+} = useEdgeTriggerDrag({ storageKey: 'go-stock.trigger.signal', defaultSide: 'right', defaultTopRatio: 0.5, defaultTopOffset: 130 })
 
 /** 拖动结束后的 click 抑制：真实拖动不触发面板开关 */
 function onTriggerClick() {
@@ -397,20 +431,13 @@ function onKindFilterChange(v) {
   applyFilter()
 }
 
-/** 把实例的流水筛选回显到输入态控件（初始化/切页签/重置后调用） */
-function echoFilterInputs() {
-  const st = mon.value.state
-  keywordInput.value = st.filter.keyword || ''
-  rangeInput.value = st.filter.start && st.filter.end ? [st.filter.start, st.filter.end] : null
-  kindInput.value = st.filter.kind || ''
-}
-// 初始回显：流水筛选默认预填今天，日期控件不能空着（否则看起来像查全部）
-echoFilterInputs()
-
 /** 重置筛选：回到默认（关键词清空、区间回到今天、方向不限）并重查；输入态按实例新筛选回显 */
 function resetFilter() {
   mon.value.resetSignalFilter()
-  echoFilterInputs()
+  const f = mon.value.state.filter
+  keywordInput.value = ''
+  rangeInput.value = f.start && f.end ? [f.start, f.end] : null
+  kindInput.value = ''
 }
 
 /** 信号流水滚动分页：距底部 40px 内触发加载下一页（loadMoreSignals 内部自防抖：查询中/最后一页直接忽略） */
@@ -909,7 +936,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="field">
                 <NText depth="3" style="font-size: 12px;">灵敏度</NText>
-                <!-- 037：任一/全部组合模式下算法内部绕过分数门槛，灵敏度选择器禁用避免误导 -->
+                <!-- 任一/全部组合模式下算法内部绕过分数门槛，灵敏度选择器禁用避免误导 -->
                 <NSelect v-model:value="mon.state.minScore" :options="scoreOptions" :disabled="mon.state.buySellCombMode !== 'score'" :z-index="10002" style="width: 100%;" />
               </div>
               <div class="field">
@@ -928,7 +955,7 @@ onBeforeUnmount(() => {
                 <NCheckbox v-for="o in SIGNAL_FAMILY_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
               </NFlex>
             </NCheckboxGroup>
-            <!-- 037 上游同步：买卖点指标组合（勾选 buysell 族后出现；三套实例各自独立配置与持久化） -->
+            <!-- 买卖点指标组合：勾选 buysell 族后出现；三套实例各自独立配置与持久化 -->
             <template v-if="mon.state.families.includes('buysell')">
               <div class="field" style="margin-top: 8px;">
                 <NText depth="3" style="font-size: 12px;">买卖点指标组合（留空 = 全部 15 路）</NText>
@@ -950,9 +977,13 @@ onBeforeUnmount(() => {
                   <NFlex :size="14">
                     <NRadio value="score">共振分数≥门槛</NRadio>
                     <NRadio value="any">任一路命中</NRadio>
-                    <NRadio value="all">全部命中</NRadio>
+                    <NRadio value="all">全部命中（同窗）</NRadio>
                   </NFlex>
                 </NRadioGroup>
+                <NText depth="3" style="font-size: 12px;">
+                  任一/全部模式下灵敏度门槛不参与判定；「全部命中」需所选指标在共振窗口内齐备，选得越多信号越稀疏。
+                  自动交易端（OKX）对任一/全部模式放行分数门槛，按你勾选的指标组合直接执行
+                </NText>
               </div>
             </template>
             <NText depth="3" style="font-size: 12px;">
@@ -1240,6 +1271,19 @@ onBeforeUnmount(() => {
               </NFlex>
             </NFlex>
             <div v-show="!collapseTrades">
+            <!-- 时间范围查询：与信号流水同款 datetimerange，默认预填今天，清空=查全部历史 -->
+            <div class="filter-row">
+              <NDatePicker
+                v-model:value="tradeRangeInput"
+                type="datetimerange"
+                size="small"
+                format="yyyy-MM-dd HH:mm"
+                :actions="['clear', 'confirm']"
+                :to="'.monitor-drawer'"
+                style="flex: 1; min-width: 0;"
+                @update:value="applyTradeRange"
+              />
+            </div>
             <NText depth="3" style="font-size: 12px; display: block; margin-top: 2px;">
               信号只在来源池对应的环境下单：模拟盘池 → 模拟盘、实盘池 → 实盘。
               {{ tradeVenue === 'binance' ? '币安只交易「币安模拟盘池 / 实盘池」里的 bn: 合约。' : 'OKX 交易监控池里 ok:/bn:/bt: 映射到欧易的合约。' }}
@@ -1254,7 +1298,7 @@ onBeforeUnmount(() => {
             />
             <div v-else class="signal-scroll" @scroll.passive="onTradeScroll">
               <div class="signal-list">
-                <div v-for="t in tradeList" :key="t.id" class="signal-row">
+                <div v-for="t in tradeList" :key="t.id" class="signal-row trade-row">
                 <NFlex :size="6" align="center">
                   <NTag size="tiny" :bordered="false" :type="t.side === 'buy' ? 'error' : 'success'">
                     {{ t.side === 'buy' ? '买入' : '卖出' }}
@@ -1350,7 +1394,7 @@ onBeforeUnmount(() => {
 .edge-trigger:hover {
   width: 40px;
 }
-/* [017] 悬浮圆球形态：拖离左右边缘后的独立小图标 */
+/* 悬浮圆球形态：拖离左右边缘后的独立小图标 */
 .edge-trigger-floating {
   width: 48px;
   height: 48px;
@@ -1364,17 +1408,31 @@ onBeforeUnmount(() => {
 .edge-trigger-floating.edge-trigger-on {
   box-shadow: 0 4px 16px rgba(248, 113, 113, 0.75);
 }
-.edge-trigger-floating .edge-trigger-text { display: none; }
-.edge-trigger-floating .edge-trigger-badge { top: 2px; left: auto; right: 2px; }
+.edge-trigger-floating .edge-trigger-text {
+  display: none;
+}
+.edge-trigger-floating .edge-trigger-badge {
+  top: 2px;
+  left: auto;
+  right: 2px;
+}
 /* 贴左边缘：圆角与阴影镜像（贴右为默认样式） */
 .edge-trigger-dock-left {
   border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 12px rgba(31, 95, 122, 0.4);
 }
-.edge-trigger-dock-left:hover { box-shadow: 2px 0 16px rgba(31, 95, 122, 0.5); }
-.edge-trigger-dock-left.edge-trigger-on { box-shadow: 4px 0 18px rgba(248, 113, 113, 0.75); }
+.edge-trigger-dock-left:hover {
+  box-shadow: 2px 0 16px rgba(31, 95, 122, 0.5);
+}
+.edge-trigger-dock-left.edge-trigger-on {
+  box-shadow: 4px 0 18px rgba(248, 113, 113, 0.75);
+}
 /* 拖动中：禁过渡跟手 + 抓取光标 */
-.edge-trigger-dragging { transition: none; opacity: 0.9; cursor: grabbing; }
+.edge-trigger-dragging {
+  transition: none;
+  opacity: 0.9;
+  cursor: grabbing;
+}
 .edge-trigger-inner {
   position: relative;
   display: flex;
@@ -1437,7 +1495,7 @@ onBeforeUnmount(() => {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 42vw;
+  width: 60vw;
   min-width: 380px;
   max-width: calc(100vw - 48px);
   background: var(--n-color-modal);
@@ -1612,6 +1670,18 @@ onBeforeUnmount(() => {
 .signal-meta {
   flex: none;
   white-space: nowrap;
+}
+/* 自动交易流水行：改为上下两行布局——第一行标签+名称可换行，第二行数量/时间/错误信息允许折行，
+   防止长合约名/订单号/错误信息横向撑破列表容器（信号流水行仍是左右布局不受影响） */
+.trade-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.trade-row .signal-meta {
+  white-space: normal;
+  word-break: break-all;
+  max-width: 100%;
 }
 .filter-row {
   margin-top: 8px;

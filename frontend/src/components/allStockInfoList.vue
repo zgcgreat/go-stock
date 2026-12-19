@@ -1,12 +1,8 @@
 <script setup>
 import { h, onBeforeMount, onMounted, ref, reactive } from 'vue'
-import {
-  GetAllStockInfoList,
-  GetAllMarkets,
-  GetAllIndustries,
-  GetAllConcepts,
-  GetConfig
-} from "../services/wails-bridge.js";
+import { GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetAllStockInfoList } from '../../wailsjs/go/main/StockService'
+import { GetAllMarkets, GetAllIndustries, GetAllConcepts } from '../../wailsjs/go/main/MarketService';
 import {
   NButton,
   NInput,

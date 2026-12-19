@@ -3,7 +3,7 @@
 // 后端 FetchExchangeAnnouncements 双通道（直连优先 → 合约代理），国内直连受限时自动降级。
 import {computed, h, onBeforeMount, ref} from 'vue'
 import {NTooltip} from 'naive-ui'
-import {GetExchangeAnnouncements} from "../../wailsjs/go/main/App";
+import { GetExchangeAnnouncements } from '../../wailsjs/go/main/MarketService';
 import {BrowserOpenURL} from "../../wailsjs/runtime";
 
 const props = defineProps({
@@ -128,7 +128,7 @@ const columns = computed(() => [
 </script>
 
 <template>
-  <div style="--wails-draggable:no-drag">
+  <div class="exchange-news-panel" style="--wails-draggable:no-drag">
     <n-flex align="center" :size="8" style="margin-bottom: 10px">
       <n-select
         v-model:value="channel"
@@ -156,7 +156,7 @@ const columns = computed(() => [
       </template>
     </n-alert>
 
-    <n-spin :show="loading" size="small">
+    <n-spin :show="loading" size="small" class="exchange-news-panel__body">
       <n-data-table
         :columns="columns"
         :data="rows"
@@ -164,7 +164,7 @@ const columns = computed(() => [
         :single-line="false"
         size="small"
         striped
-        :max-height="560"
+        flex-height
         :row-props="(row) => (row.url ? {style: 'cursor: pointer', onClick: () => openRow(row)} : {})"
       />
     </n-spin>
@@ -176,3 +176,24 @@ const columns = computed(() => [
     </n-flex>
   </div>
 </template>
+
+<style scoped>
+.exchange-news-panel {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.exchange-news-panel__body {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.exchange-news-panel__body :deep(.n-spin-content) {
+  height: 100%;
+  min-height: 0;
+}
+.exchange-news-panel__body :deep(.n-data-table) {
+  height: 100%;
+}
+</style>

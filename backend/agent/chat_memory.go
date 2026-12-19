@@ -59,6 +59,7 @@ const (
 )
 
 // truncateAssistantHistoryContent 裁剪 assistant 历史回复（按 rune 计，中文安全）。
+// 短于阈值的回复原样返回；超长时保留头尾并以省略标记衔接。
 func truncateAssistantHistoryContent(content string) string {
 	runes := []rune(content)
 	if len(runes) <= assistantHistoryHeadChars+assistantHistoryTailChars {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onMounted, ref} from "vue";
-import {GetStockMoneyTrendByDay} from "../services/wails-bridge.js";
-import * as echarts from "echarts";
+import { GetStockMoneyTrendByDay } from '../../wailsjs/go/main/MarketService';
+import * as echarts from "../echartsSetup";
 
 const {code, name, darkTheme, days, chartHeight} = defineProps({
   code: {

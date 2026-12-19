@@ -957,7 +957,7 @@ function timeAgo(timeStr) {
 </script>
 
 <template>
-  <div style="padding: 0">
+  <div class="prompt-plaza-page">
     <n-space vertical :size="12">
       <n-space justify="space-between" align="center">
         <n-space align="center">
@@ -1148,7 +1148,7 @@ function timeAgo(timeStr) {
                 <n-tag v-for="tag in detailModal.data.tags.split(',').filter(t=>t)" :key="tag" size="small" round>{{ tag.trim() }}</n-tag>
               </n-space>
               <div style="max-height: 500px; overflow-y: auto; position: relative">
-                <MdPreview
+                <AsyncMdPreview
                   :model-value="detailModal.data.content"
                   :theme="editorTheme"
                   style="text-align: left"
@@ -1255,7 +1255,7 @@ function timeAgo(timeStr) {
           <n-input v-model:value="createModal.tags" placeholder="标签 (逗号分隔)" style="width: 240px" />
         </n-space>
         <n-input v-model:value="createModal.description" placeholder="简短描述" type="textarea" :rows="2" />
-        <MdEditor
+        <AsyncMdEditor
           v-model="createModal.content"
           :theme="editorTheme"
           placeholder="提示词内容"
@@ -1284,7 +1284,7 @@ function timeAgo(timeStr) {
           <n-input v-model:value="editModal.tags" placeholder="标签 (逗号分隔)" style="width: 240px" />
         </n-space>
         <n-input v-model:value="editModal.description" placeholder="简短描述" type="textarea" :rows="2" />
-        <MdEditor
+        <AsyncMdEditor
           v-model="editModal.content"
           :theme="editorTheme"
           placeholder="提示词内容"
@@ -1354,6 +1354,14 @@ function timeAgo(timeStr) {
 </template>
 
 <style scoped>
+.prompt-plaza-page {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
 :deep(.md-editor-preview) {
   padding: 8px 12px;
 }

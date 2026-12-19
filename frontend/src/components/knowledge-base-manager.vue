@@ -1,5 +1,5 @@
 <template>
-  <n-tabs v-model:value="activeTab" type="line" animated size="medium">
+  <n-tabs class="knowledge-page" v-model:value="activeTab" type="line" animated size="medium">
     <n-tab-pane name="kb" tab="知识库管理">
   <!-- 顶部操作栏 -->
   <n-space vertical style="margin-bottom: 12px">
@@ -94,7 +94,7 @@
     :loading="loading"
     :row-key="(row) => row.name"
     flex-height
-    style="height: calc(100vh - 210px); margin-top: 10px"
+    style="height: 100%; margin-top: 10px"
   />
     </n-tab-pane>
 
@@ -499,14 +499,14 @@
               <div class="thin-scroll" style="max-height: calc(92vh - 450px); overflow-y: auto;">
                 <div v-if="kbqaReasoning" style="margin-bottom: 8px; text-align: left">
                   <n-text depth="3" style="font-size: 12px">思考过程：</n-text>
-                  <MdPreview
+                  <AsyncMdPreview
                     :modelValue="kbqaReasoning"
                     :theme="mdTheme"
                     style="font-size: 0.92em; opacity: 0.75"
                   />
                 </div>
                 <div ref="kbqaAnswerWrapRef">
-                  <MdPreview
+                  <AsyncMdPreview
                     :modelValue="kbqaAnswer || (kbqaAnswering ? '正在生成...' : '')"
                     :theme="mdTheme"
                   />
@@ -857,6 +857,7 @@
 
 <script setup>
 import { ref, reactive, computed, h, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { usePolling } from '../utils/usePolling'
 import {
   NButton, NIcon, NTag, NSpace, NPopconfirm, useMessage, NText, NCard,
   NInput, NAlert, NModal, NForm, NFormItem, NInputNumber, NDataTable,
@@ -1196,6 +1197,7 @@ async function exportKbqaAnswerImage() {
     target.style.overflow = 'visible'
     target.style.overflowY = 'visible'
     await nextTick()
+    const {default: html2canvas} = await import('html2canvas')
     const canvas = await html2canvas(target, {
       useCORS: true,
       scale: 2,
@@ -2041,39 +2043,7 @@ const docColumns = [
   }
 ]
 
-// ============ 041：长期记忆保留策略（条数上限 / 保留天数） ============
-const ltmMaxCount = ref(10000)
-const ltmRetentionDays = ref(90)
-const ltmRetentionDefault = ref({ maxCountDefault: 10000, retentionDaysDefault: 90 })
-const savingLtmRetention = ref(false)
 
-async function loadLtmRetention() {
-  try {
-    const s = await GetLongTermMemoryRetentionSetting()
-    ltmMaxCount.value = s?.maxCount || 10000
-    ltmRetentionDays.value = s?.retentionDays || 90
-    ltmRetentionDefault.value = {
-      maxCountDefault: s?.maxCountDefault ?? 10000,
-      retentionDaysDefault: s?.retentionDaysDefault ?? 90
-    }
-  } catch (e) { /* 读取失败时保留前端默认值 */ }
-}
-async function saveLtmRetention() {
-  savingLtmRetention.value = true
-  try {
-    await SetLongTermMemoryRetentionSetting(ltmMaxCount.value || 0, ltmRetentionDays.value || 0)
-    message.success('长期记忆保留策略已保存（保存后立即生效）')
-  } catch (e) {
-    message.error(`保存失败: ${e}`)
-  } finally {
-    savingLtmRetention.value = false
-  }
-}
-async function resetLtmRetention() {
-  ltmMaxCount.value = ltmRetentionDefault.value.maxCountDefault
-  ltmRetentionDays.value = ltmRetentionDefault.value.retentionDaysDefault
-  await saveLtmRetention()
-}
 
 // ============ 工具函数 ============
 function formatTime(t) {
@@ -2089,6 +2059,44 @@ function formatTime(t) {
   } catch {
     return String(t)
   }
+}
+
+// ============ 长期记忆保留策略（条数上限 / 保留天数） ============
+const ltmMaxCount = ref(10000)
+const ltmRetentionDays = ref(90)
+const ltmRetentionDefault = ref({ maxCountDefault: 10000, retentionDaysDefault: 90 })
+const savingLtmRetention = ref(false)
+
+async function loadLtmRetention() {
+  try {
+    const s = await GetLongTermMemoryRetentionSetting()
+    ltmMaxCount.value = s?.maxCount || 10000
+    ltmRetentionDays.value = s?.retentionDays || 90
+    ltmRetentionDefault.value = {
+      maxCountDefault: s?.maxCountDefault ?? 10000,
+      retentionDaysDefault: s?.retentionDaysDefault ?? 90
+    }
+  } catch (e) {
+    // 读取失败时保留前端默认值
+  }
+}
+
+async function saveLtmRetention() {
+  savingLtmRetention.value = true
+  try {
+    await SetLongTermMemoryRetentionSetting(ltmMaxCount.value || 0, ltmRetentionDays.value || 0)
+    message.success('长期记忆保留策略已保存，后台正在清理超期/超量记录（立即生效，无需重启）')
+  } catch (e) {
+    message.error(`保存失败: ${e}`)
+  } finally {
+    savingLtmRetention.value = false
+  }
+}
+
+async function resetLtmRetention() {
+  ltmMaxCount.value = ltmRetentionDefault.value.maxCountDefault
+  ltmRetentionDays.value = ltmRetentionDefault.value.retentionDaysDefault
+  await saveLtmRetention()
 }
 
 // ============ 长期记忆向量服务配置 ============
@@ -2133,7 +2141,8 @@ async function onLtmServiceChange(id) {
 // ============ 向量化状态轮询 ============
 // 记录每个 KB 的向量化状态（name → status），用于列表显示进度徽标
 const vectorizingStatuses = ref({})
-let vectorizingPollTimer = null
+// usePolling：2 秒轮询向量化进度；窗口隐藏时自动暂停，卸载自动清理
+const {start: startVectorizingPolling, stop: stopVectorizingPolling} = usePolling(loadVectorizingStatuses, 2000)
 // 记录已通知完成的 KB（避免重复 toast）
 const notifiedFinishedKBs = new Set()
 
@@ -2165,9 +2174,8 @@ async function loadVectorizingStatuses() {
       }
     }
     // 无进行中任务时停止轮询
-    if (!anyActive && vectorizingPollTimer) {
-      clearInterval(vectorizingPollTimer)
-      vectorizingPollTimer = null
+    if (!anyActive) {
+      stopVectorizingPolling()
     }
   } catch (e) {
     // 静默失败，不打断用户
@@ -2177,9 +2185,8 @@ async function loadVectorizingStatuses() {
 function startVectorizingPoll() {
   // 立即查一次
   loadVectorizingStatuses()
-  // 避免重复启动
-  if (vectorizingPollTimer) return
-  vectorizingPollTimer = setInterval(loadVectorizingStatuses, 2000)
+  // usePolling 内部保证不重复启动
+  startVectorizingPolling()
 }
 
 // 获取某 KB 的向量化状态（列表列渲染用）
@@ -2190,8 +2197,7 @@ function getKBVectorizingState(name) {
 onMounted(() => {
   loadKBList()
   loadLtmConfig()
-  loadLtmRetention() // 041：保留策略
-  loadGraphAiServices()
+  loadLtmRetention()
   GetConfig().then(result => {
     if (result && result.darkTheme) {
       mdTheme.value = 'dark'
@@ -2207,21 +2213,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (vectorizingPollTimer) {
-    clearInterval(vectorizingPollTimer)
-    vectorizingPollTimer = null
-  }
-  if (kbqaScrollRaf) {
-    cancelAnimationFrame(kbqaScrollRaf)
-    kbqaScrollRaf = 0
-  }
-  // 图谱：停止轮询 + 释放 ECharts 实例与 resize 监听
-  stopGraphPoll()
-  if (graphChart) {
-    window.removeEventListener('resize', handleGraphResize)
-    graphChart.dispose()
-    graphChart = null
-  }
+  stopVectorizingPolling()
   EventsOff(KBQA_EVENT)
   eventCleanups.forEach(fn => fn())
   eventCleanups.length = 0
@@ -2229,6 +2221,27 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.knowledge-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.knowledge-page :deep(.n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.knowledge-page :deep(.n-tabs-pane-wrapper) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.knowledge-page :deep(.n-tab-pane) {
+  height: 100%;
+  min-height: 0;
+}
+.knowledge-page :deep(.n-tab-pane:first-child) {
+  display: flex;
+  flex-direction: column;
+}
 /* MdPreview 预览区左对齐（与 skill-manager 一致） */
 :deep(.md-editor) {
   text-align: left;

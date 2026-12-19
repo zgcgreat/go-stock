@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import {h,onBeforeMount,onMounted,onUnmounted,ref,reactive,computed,watch} from 'vue'
-import {SearchStock, GetHotStrategy, OpenURL, Follow, GetFollowList, GetAllCustomStrategies, SaveCustomStrategy, DeleteCustomStrategy, GetEffectiveSponsorVip, GetConfig, Environment, EventsEmit, ExportTableToXLSX} from "../services/wails-bridge.js";
-import {useMessage, NText, NTag, NButton, NPopconfirm} from 'naive-ui'
-import {BookmarkOutline, TrashOutline, CreateOutline, AddOutline, DownloadOutline} from "@vicons/ionicons5";
+import {h, onBeforeMount, onMounted, onUnmounted, ref, reactive, computed, watch} from 'vue'
+import { OpenURL, GetEffectiveSponsorVip, GetConfig, ExportTableToXLSX } from '../../wailsjs/go/main/SystemService'
+import { Follow, GetFollowList, GetGroupList, AddStockGroup, AddGroup } from '../../wailsjs/go/main/StockService'
+import { SearchStock } from '../../wailsjs/go/main/StockService'
+import { GetHotStrategy, GetAllCustomStrategies, SaveCustomStrategy, DeleteCustomStrategy } from '../../wailsjs/go/main/StrategyService';
+import {useMessage, NText, NTag, NButton, NPopconfirm, NDropdown, NIcon} from 'naive-ui'
+import {Environment} from "../../wailsjs/runtime"
+import {BookmarkOutline, TrashOutline, CreateOutline, AddOutline, FolderOpenOutline, DownloadOutline} from "@vicons/ionicons5";
+import {EventsEmit} from "../../wailsjs/runtime";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from "./kline/useKlineModalFit";
 import { getEffectiveVip } from '../utils/vipStatus'
@@ -20,9 +25,6 @@ const showSaveModal = ref(false)
 const vipLevel = ref(0)
 const darkTheme = ref(false)
 const klineModalShow = ref(false)
-// K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
-const klineWrapRef = ref(null)
-const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
 watch(klineModalShow, (v) => {
   if (v) {
     attachKlineFit()
@@ -33,6 +35,16 @@ watch(klineModalShow, (v) => {
 const klineStockCode = ref('')
 const klineStockName = ref('')
 let klineAutoCloseTimer = null
+// K 线弹窗尺寸与图表高度自适应：与全站其他 K 线弹窗统一
+const klineWrapRef = ref<HTMLElement | null>(null)
+const { chartHeight: klineChartHeight, attach: attachKlineFit, detach: detachKlineFit } = useKlineModalFit(klineWrapRef)
+watch(klineModalShow, (v) => {
+  if (v) {
+    attachKlineFit()
+    return
+  }
+  detachKlineFit()
+})
 const saveForm = reactive({
   id: 0,
   name: '',
@@ -351,15 +363,15 @@ function openCenteredWindow(url, width, height) {
 </script>
 
 <template>
-  <n-grid :cols="24" style="max-height: calc(100vh - 165px)">
-    <n-gi :span="4">
+  <n-grid class="stock-select-page" :cols="24" style="height: 100%">
+    <n-gi class="stock-select-page__left" :span="4">
       <n-tabs v-model:value="leftTab" type="segment" size="small" style="margin-bottom: 4px;">
         <n-tab name="hot">热门策略</n-tab>
         <n-tab name="custom">我的策略</n-tab>
       </n-tabs>
 
-      <n-list bordered style="text-align: left;" hoverable clickable v-show="leftTab==='hot'">
-        <n-scrollbar style="max-height: calc(100vh - 210px);">
+      <n-list class="stock-select-page__list" bordered style="text-align: left;" hoverable clickable v-show="leftTab==='hot'">
+        <n-scrollbar style="height: 100%;">
           <n-list-item v-for="item in hotStrategy" :key="item.rank" @click="DoSearch(item.question)">
             <n-ellipsis line-clamp="1" :tooltip="true">
               <n-tag size="small" :bordered="false" type="info">#{{ item.rank }}</n-tag>
@@ -374,9 +386,9 @@ function openCenteredWindow(url, width, height) {
         </n-scrollbar>
       </n-list>
 
-      <div v-show="leftTab==='custom'">
-        <n-scrollbar style="max-height: calc(100vh - 250px);">
-          <n-list bordered hoverable clickable v-if="customStrategies.length > 0">
+      <div v-show="leftTab==='custom'" class="stock-select-page__custom">
+        <n-scrollbar>
+          <n-list bordered style="text-align: left;" hoverable clickable v-if="customStrategies.length > 0">
             <n-list-item v-for="item in customStrategies" :key="item.id">
               <template #suffix>
                 <n-flex :size="2" align="center">
@@ -421,7 +433,7 @@ function openCenteredWindow(url, width, height) {
         </n-button>
       </div>
     </n-gi>
-    <n-gi :span="20">
+    <n-gi class="stock-select-page__right" :span="20">
       <div style="--wails-draggable:no-drag">
         <n-input-group style="text-align: left">
           <n-input :rows="1" clearable v-model:value="search" placeholder="请输入选股指标或者要求" @keyup.enter="Search"/>
@@ -455,7 +467,7 @@ function openCenteredWindow(url, width, height) {
           :data="dataList"
           :pagination="paginationProps"
           :scroll-x="tableScrollX"
-          style="height: calc(100vh - 240px)"
+          style="height: 100%"
           :render-cell="(value, rowData, column) => {
         if(column.key=='SECURITY_CODE'||column.key=='SERIAL'){
           return h(NText, { type: 'info',border: false }, { default: () => `${value}` })
@@ -520,7 +532,43 @@ function openCenteredWindow(url, width, height) {
       />
     </div>
   </n-modal>
+
+  <n-modal v-model:show="showFollowGroupModal" preset="dialog" title="新建分组" positive-text="创建并关注" negative-text="取消"
+           @positive-click="handleCreateGroupAndFollow" style="width: 420px;">
+    <n-form label-placement="left" label-width="80">
+      <n-form-item label="分组名称">
+        <n-input v-model:value="newGroupName" placeholder="请输入分组名称" @keyup.enter="handleCreateGroupAndFollow"/>
+      </n-form-item>
+    </n-form>
+  </n-modal>
 </template>
 
 <style scoped>
+.stock-select-page {
+  min-height: 0;
+}
+.stock-select-page__left,
+.stock-select-page__right {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stock-select-page__left > .stock-select-page__list,
+.stock-select-page__left > .stock-select-page__custom {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.stock-select-page__custom {
+  display: flex;
+  flex-direction: column;
+}
+.stock-select-page__custom > .n-scrollbar {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.stock-select-page__right > .n-data-table {
+  flex: 1 1 0;
+  min-height: 0;
+}
 </style>

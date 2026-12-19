@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // 币安 USDT-M 永续合约榜单：24h 行情 + 资金费率/标记价/基差，支持搜索、排序与详情查看。
 // 数据来自 fapi.binance.com；国内直连受限时由后端自动降级用户代理，仍不可达则提示配置代理。
-import {GetBinanceFuturesPremium, GetBinanceFuturesSymbols, GetBinanceFuturesTicker} from '../services/wails-bridge.js'
 import {computed, h, onBeforeUnmount, onBeforeMount, ref, watch} from 'vue'
-
+import {usePolling} from '../utils/usePolling'
+import { GetBinanceFuturesPremium, GetBinanceFuturesSymbols, GetBinanceFuturesTicker } from '../../wailsjs/go/main/MarketService';
 import BinanceDerivativesPanel from "./BinanceDerivativesPanel.vue";
 import StockLightweightKlineChart from "./StockLightweightKlineChart.vue";
+import {KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE_AUTO, useKlineModalFit} from "./kline/useKlineModalFit";
 
 const props = defineProps({
   darkTheme: {type: Boolean, default: false},
@@ -27,6 +28,19 @@ const sortBy = ref<'percent' | 'amount' | 'funding'>('amount')
 const detailShow = ref(false)
 const detailSymbol = ref('')
 const detailName = ref('')
+const detailTab = ref('derivatives')
+
+// K 线弹窗尺寸对齐全站约定：宽度吃满视口 92%，图表高度按弹窗卡片实测高度反推铺满
+const klineWrapRef = ref(null)
+const {
+  chartHeight: klineChartHeight,
+  attach: attachKlineFit,
+  detach: detachKlineFit,
+} = useKlineModalFit(klineWrapRef)
+watch([detailShow, detailTab], ([show, tab]) => {
+  if (show && tab === 'kline') attachKlineFit()
+  else detachKlineFit()
+})
 
 /** symbol(大写) → {展示名, 是否 TradFi 永续} */
 let symbolMeta: Record<string, { name: string; isTradFi: boolean }> = {}
@@ -147,18 +161,18 @@ async function fetchData() {
   }
 }
 
+// usePolling：窗口隐藏（最小化/托盘）时自动暂停轮询，恢复可见后自动续跑
+const {start: startPolling, stop: stopPolling} = usePolling(fetchData, REFRESH_MS)
+
 function startRefresh() {
   stopRefresh()
   fetchData()
   // 加密合约 7x24 交易，无需交易时段判断
-  task.value = setInterval(fetchData, REFRESH_MS)
+  startPolling()
 }
 
 function stopRefresh() {
-  if (task.value) {
-    clearInterval(task.value)
-    task.value = null
-  }
+  stopPolling()
 }
 
 // 仅激活页签才轮询：切走即停，切回立即刷新并重启轮询
@@ -170,6 +184,7 @@ watch(() => props.active, (v) => {
 function openDetail(row: any) {
   detailSymbol.value = row.symbol
   detailName.value = row.name || row.symbol
+  detailTab.value = 'derivatives'
   detailShow.value = true
 }
 
@@ -233,7 +248,7 @@ const columns = computed(() => [
 </script>
 
 <template>
-  <div style="--wails-draggable:no-drag">
+  <div class="bn-futures-list" style="--wails-draggable:no-drag">
     <n-flex align="center" :size="8" style="margin-bottom: 10px">
       <n-input
         v-model:value="keyword"
@@ -263,7 +278,7 @@ const columns = computed(() => [
       </template>
     </n-alert>
 
-    <n-spin :show="loading" size="small">
+    <n-spin :show="loading" size="small" class="bn-futures-list__body">
       <n-data-table
         :columns="columns"
         :data="filtered"
@@ -271,7 +286,7 @@ const columns = computed(() => [
         :single-line="false"
         size="small"
         striped
-        :max-height="620"
+        flex-height
         :row-props="(row) => ({ style: 'cursor: pointer', onClick: () => openDetail(row) })"
         :row-class-name="(row) => (num(row.priceChangePercent) > 0 ? 'bn-row-up' : num(row.priceChangePercent) < 0 ? 'bn-row-down' : '')"
       />
@@ -281,9 +296,10 @@ const columns = computed(() => [
       v-model:show="detailShow"
       preset="card"
       :title="detailName + ' ' + detailSymbol + ' 永续合约详情'"
-      style="width: 92vw; max-width: 1180px"
+      :style="KLINE_MODAL_STYLE_AUTO"
+      :content-style="KLINE_MODAL_CONTENT_STYLE"
     >
-      <n-tabs type="line" animated>
+      <n-tabs v-model:value="detailTab" type="line" animated>
         <n-tab-pane name="derivatives" tab="衍生指标">
           <BinanceDerivativesPanel
             v-if="detailShow"
@@ -293,14 +309,16 @@ const columns = computed(() => [
           />
         </n-tab-pane>
         <n-tab-pane name="kline" tab="K 线">
-          <StockLightweightKlineChart
-            v-if="detailShow"
-            :code="'bn:' + detailSymbol"
-            :stock-name="detailName"
-            :dark-theme="props.darkTheme"
-            :chart-height="520"
-            :realtime-interval-ms="5000"
-          />
+          <div ref="klineWrapRef">
+            <StockLightweightKlineChart
+              v-if="detailShow"
+              :code="'bn:' + detailSymbol"
+              :stock-name="detailName"
+              :dark-theme="props.darkTheme"
+              :chart-height="klineChartHeight"
+              :realtime-interval-ms="5000"
+            />
+          </div>
         </n-tab-pane>
       </n-tabs>
     </n-modal>
@@ -308,6 +326,24 @@ const columns = computed(() => [
 </template>
 
 <style scoped>
+.bn-futures-list {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bn-futures-list__body {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.bn-futures-list__body :deep(.n-spin-content) {
+  height: 100%;
+  min-height: 0;
+}
+.bn-futures-list__body :deep(.n-data-table) {
+  height: 100%;
+}
 :deep(.bn-row-up td) {
   background-color: rgba(239, 68, 68, 0.06);
 }

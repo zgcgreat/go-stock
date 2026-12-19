@@ -5,10 +5,12 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"time"
+	"unsafe"
 
 	"go-stock/backend/logger"
-	"os"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -52,7 +54,25 @@ func IsRunningAsAdmin() bool {
 	return member
 }
 
-func (a *App) RestartAsAdmin() error {
+func waitForProcessExit(pid int, timeout time.Duration) {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		// 进程已退出或无法打开，无需等待
+		return
+	}
+	defer windows.CloseHandle(h)
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		status, err := windows.WaitForSingleObject(h, 2000)
+		if err != nil || status == windows.WAIT_OBJECT_0 {
+			return
+		}
+	}
+}
+
+// restartAsAdmin 以管理员权限重启应用（ShellExecuteW runas），
+// 供 SystemService.RestartAsAdmin 在 Windows 平台委托调用
+func restartAsAdmin() error {
 	exePath, err := os.Executable()
 	if err != nil {
 		return err
@@ -77,4 +97,9 @@ func (a *App) RestartAsAdmin() error {
 
 	os.Exit(0)
 	return nil
+}
+
+// hideRestartConsole 隐藏重启子进程的控制台窗口（GUI 程序重启时避免闪烁）
+func hideRestartConsole(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &windows.SysProcAttr{HideWindow: true}
 }

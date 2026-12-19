@@ -5062,3 +5062,61 @@ export function SetBinanceLeverageEnv(simulated = true, symbol = '', lever = '')
     .then(extractApiData)
     .catch(err => wiringFail('SetBinanceLeverageEnv', null, err));
 }
+
+// ===== 045 上游同步：新增 Wails 方法的 Web 桥接 =====
+// 部分能力依赖外部服务（弹幕 WS / 桌面专属），Web 端提供安全降级；
+// 数据类能力（订单流/筹码/AI分析）走 REST，路由见 internal/webserver。
+export function RestartApp() {
+  if (isWailsMode()) return window.go.main.App.RestartApp();
+  return Promise.resolve(null); // Web 端无重启语义
+}
+export function DownloadImageAsBase64(url) {
+  if (isWailsMode()) return window.go.main.App.DownloadImageAsBase64(url);
+  return fetch(url).then(r => r.blob()).then(b => new Promise(res => {
+    const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(b);
+  })).catch(() => '');
+}
+export function PickImageFileAsDataUrl() {
+  if (isWailsMode()) return window.go.main.App.PickImageFileAsDataUrl();
+  return Promise.resolve(''); // Web 端用 <input type=file> 原生选择
+}
+export function FetchDogeStickers(...args) {
+  if (isWailsMode()) return window.go.main.App.FetchDogeStickers(...args);
+  return Promise.resolve([]);
+}
+export function SearchDogeStickers(...args) {
+  if (isWailsMode()) return window.go.main.App.SearchDogeStickers(...args);
+  return Promise.resolve([]);
+}
+export function AskAIAnalysisStream(stock, stockCode, question, historyJson, aiConfigId, mode) {
+  if (isWailsMode()) return window.go.main.App.AskAIAnalysisStream(stock, stockCode, question, historyJson, aiConfigId, mode);
+  return apiService.client.post('/kline/ai-analysis/stream', { stock, stockCode, question, historyJson, aiConfigId, mode }, { headers: getAuthHeaders() })
+    .then(extractApiData).catch(err => wiringFail('AskAIAnalysisStream', 0, err));
+}
+export function AbortKlineAI(taskId) {
+  if (isWailsMode()) return window.go.main.App.AbortKlineAI(taskId);
+  return apiService.client.post('/kline/ai-analysis/abort', { taskId }, { headers: getAuthHeaders() })
+    .then(extractApiData).catch(err => wiringFail('AbortKlineAI', null, err));
+}
+export function GetFollowStockInfos(groupId) {
+  if (isWailsMode()) return window.go.main.App.GetFollowStockInfos(groupId);
+  return apiService.client.get('/stocks/follow-infos', { params: { groupId }, headers: getAuthHeaders() })
+    .then(extractApiData).catch(() => []);
+}
+export function GetStockOrderFlow(stockCode, tradeDate) {
+  if (isWailsMode()) return window.go.main.App.GetStockOrderFlow(stockCode, tradeDate);
+  return apiService.client.get('/stocks/order-flow', { params: { stockCode, tradeDate }, headers: getAuthHeaders() })
+    .then(extractApiData).catch(() => null);
+}
+export function GetStockOrderFlowPriceDist(stockCode, tradeDate) {
+  if (isWailsMode()) return window.go.main.App.GetStockOrderFlowPriceDist(stockCode, tradeDate);
+  return apiService.client.get('/stocks/order-flow/price-dist', { params: { stockCode, tradeDate }, headers: getAuthHeaders() })
+    .then(extractApiData).catch(() => null);
+}
+export function SaveNewsAIMarkdown(title, markdown) {
+  if (isWailsMode()) return window.go.main.App.SaveNewsAIMarkdown(title, markdown);
+  return Promise.resolve(''); // Web 端由浏览器下载处理
+}
+// Wails 生成的 models 命名空间：Web 端以空对象降级（仅类型用途）
+export const models = {};
+export const data = {};

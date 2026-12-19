@@ -21,7 +21,7 @@ import { detectRecentBuySell, formatSignalTime, SIGNAL_INTERVAL_OPTIONS } from "
 import { BUY_SELL_SCORE_OPTIONS } from "./kline/constants";
 import { BUY_SELL_MAX_SCORE } from "./kline/calc";
 import sparkLine from "./stockSparkLine.vue"
-import {MdPreview} from "md-editor-v3";
+import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import {format} from "date-fns";
 import {boardByCodeRef, codeDigits, conceptOptionsRef, ensureBoardData, industryOptionsRef} from "./useStockBoard";
 
@@ -747,11 +747,105 @@ function filterByStock(item) {
   handlePageChange(1)
 }
 
-// 历史表格高度：页签拆分后统计区与表格不再同屏，直接用固定高度
-const tableHeightStyle = {
-  height: 'max(240px, calc(100vh - 250px))',
-  marginTop: '10px'
+
+
+/** 上一轮信号键（code|kind|time）与扫描参数：定时扫描据此 diff 出新信号；参数变化即重置基线（换参数后首轮不通知） */
+
+function persistSignalAuto() {
+  localStorage.setItem(SIGNAL_AUTO_KEY, JSON.stringify({
+    enabled: signalAutoRef.value,
+    intervalMin: signalAutoMinRef.value,
+    klt: signalKltRef.value,
+    score: signalScoreRef.value,
+    days: signalDaysRef.value,
+  }))
 }
+try {
+  const saved = JSON.parse(localStorage.getItem(SIGNAL_AUTO_KEY) || '{}')
+  if (typeof saved.enabled === 'boolean') signalAutoRef.value = saved.enabled
+  if (signalAutoOptions.some((o) => o.value === saved.intervalMin)) signalAutoMinRef.value = saved.intervalMin
+  if (SIGNAL_INTERVAL_OPTIONS.some((o) => o.klt === saved.klt)) signalKltRef.value = saved.klt
+  if (BUY_SELL_SCORE_OPTIONS.some((o) => o.value === saved.score)) signalScoreRef.value = saved.score
+  if (signalRangeOptions.some((o) => o.value === saved.days)) signalDaysRef.value = saved.days
+} catch { /* 脏数据忽略 */ }
+
+// 强度分档：命中路数越多越强（15 路全中=100%）。阈值按满分比例维持（14 路 10/7 ≈ 15 路 11/7）
+function strengthType(score) {
+  if (score >= 11) return 'error'
+  if (score >= 7) return 'warning'
+  return 'info'
+}
+
+/** 命中信号筛选（多选）：不选=全部；任一=命中任一所选信号 / 全部=需同时命中全部所选信号 */
+/** 所属板块（行业）/概念筛选（多选，维度间取交集）：数据来自本地 all_stock_info，懒加载一次 */
+/** 信号名从当前轮扫描结果动态收集（reasons 为数组），避免硬编码清单与算法漂移 */
+/** 命中数文案：筛选生效时显示「筛选后/总数」，未筛选只显示总数 */
+
+
+/** 行情键归一：新浪美股前缀 gb_ 与 us 等价（gb_aapl ≡ usaapl），其余小写直用 */
+
+/** 批量拉最新行情（失败静默保留旧缓存，不打断信号展示） */
+
+
+
+/** 切换查看某轮缓存快照（只影响展示与行情刷新，不动定时通知基线） */
+
+function persistSignalCache() {
+  const arr = signalSnapshotsRef.value.slice(0, SIGNAL_CACHE_MAX_SCANS)
+  signalSnapshotsRef.value = arr
+  try {
+    localStorage.setItem(SIGNAL_CACHE_KEY, JSON.stringify(arr))
+  } catch {
+    // 容量超限：丢掉较老的一半再试一次，仍失败则放弃持久化（内存中仍可回看）
+    try {
+      const half = arr.slice(0, Math.max(1, Math.ceil(arr.length / 2)))
+      signalSnapshotsRef.value = half
+      localStorage.setItem(SIGNAL_CACHE_KEY, JSON.stringify(half))
+    } catch { /* ignore */ }
+  }
+}
+
+/** 启动恢复最近一轮扫描结果，并重建定时通知基线，避免重启后把存量信号当新增误报 */
+function loadSignalCache() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(SIGNAL_CACHE_KEY) || '[]')
+    if (Array.isArray(arr) && arr.length) {
+      signalSnapshotsRef.value = arr
+      viewSignalSnapshot(0)
+      const snap = arr[0]
+      lastSignalParams = `${snap.klt}|${snap.score}|${snap.days}`
+      lastSignalKeys = new Set((snap.rows || []).map((s) => `${s.code}|${s.kind}|${s.time}`))
+    }
+  } catch { /* 脏数据忽略 */ }
+}
+
+function clearSignalCache() {
+  signalSnapshotsRef.value = []
+  signalViewIndexRef.value = 0
+  signalRowsRef.value = []
+  signalScanned.value = false
+  signalInsufficientRef.value = 0
+  signalLastScanAtRef.value = ''
+  try { localStorage.removeItem(SIGNAL_CACHE_KEY) } catch { /* ignore */ }
+  message.success('已清除扫描结果缓存')
+}
+loadSignalCache()
+
+
+watch(signalAutoRef, (v) => {
+  persistSignalAuto()
+  if (v) startSignalAuto()
+  else stopSignalAuto()
+})
+watch(signalAutoMinRef, () => {
+  persistSignalAuto()
+  if (signalAutoRef.value) startSignalAuto()
+})
+watch([signalKltRef, signalScoreRef, signalDaysRef], persistSignalAuto)
+if (signalAutoRef.value) startSignalAuto()
+onBeforeUnmount(stopSignalAuto)
+
+
 
 // ===== 买卖点信号快照 =====
 // 扫描「推荐统计」所选区间的推荐股池，复用「信号监控」面板同一套算法（14 路共振 + 图表门控）：
@@ -788,15 +882,6 @@ let signalAutoTimer = null
 let lastSignalKeys = new Set()
 let lastSignalParams = ''
 
-function persistSignalAuto() {
-  localStorage.setItem(sk(SIGNAL_AUTO_KEY), JSON.stringify({
-    enabled: signalAutoRef.value,
-    intervalMin: signalAutoMinRef.value,
-    klt: signalKltRef.value,
-    score: signalScoreRef.value,
-    days: signalDaysRef.value,
-  }))
-}
 try {
   const saved = JSON.parse(localStorage.getItem(sk(SIGNAL_AUTO_KEY)) || '{}')
   if (typeof saved.enabled === 'boolean') signalAutoRef.value = saved.enabled
@@ -806,12 +891,6 @@ try {
   if (signalRangeOptions.some((o) => o.value === saved.days)) signalDaysRef.value = saved.days
 } catch { /* 脏数据忽略 */ }
 
-// 强度分档：命中路数越多越强（14 路全中=100%）。阈值按满分比例维持（10 路 7/5 ≈ 14 路 10/7）
-function strengthType(score) {
-  if (score >= 10) return 'error'
-  if (score >= 7) return 'warning'
-  return 'info'
-}
 
 // ===== 方向筛选：纯前端过滤扫描结果，不影响扫描本身与定时通知基线 =====
 const signalKindRef = ref('')
@@ -925,45 +1004,9 @@ function viewSignalSnapshot(idx) {
   refreshSignalQuotes(signalRowsRef.value)
 }
 
-function persistSignalCache() {
-  const arr = signalSnapshotsRef.value.slice(0, SIGNAL_CACHE_MAX_SCANS)
-  signalSnapshotsRef.value = arr
-  try {
-    localStorage.setItem(scopedKey(SIGNAL_CACHE_KEY), JSON.stringify(arr))
-  } catch {
-    // 容量超限：丢掉较老的一半再试一次，仍失败则放弃持久化（内存中仍可回看）
-    try {
-      const half = arr.slice(0, Math.max(1, Math.ceil(arr.length / 2)))
-      signalSnapshotsRef.value = half
-      localStorage.setItem(scopedKey(SIGNAL_CACHE_KEY), JSON.stringify(half))
-    } catch { /* ignore */ }
-  }
-}
 
 /** 启动恢复最近一轮扫描结果，并重建定时通知基线，避免重启后把存量信号当新增误报 */
-function loadSignalCache() {
-  try {
-    const arr = JSON.parse(localStorage.getItem(scopedKey(SIGNAL_CACHE_KEY)) || '[]')
-    if (Array.isArray(arr) && arr.length) {
-      signalSnapshotsRef.value = arr
-      viewSignalSnapshot(0)
-      const snap = arr[0]
-      lastSignalParams = `${snap.klt}|${snap.score}|${snap.days}`
-      lastSignalKeys = new Set((snap.rows || []).map((s) => `${s.code}|${s.kind}|${s.time}`))
-    }
-  } catch { /* 脏数据忽略 */ }
-}
 
-function clearSignalCache() {
-  signalSnapshotsRef.value = []
-  signalViewIndexRef.value = 0
-  signalRowsRef.value = []
-  signalScanned.value = false
-  signalInsufficientRef.value = 0
-  signalLastScanAtRef.value = ''
-  try { localStorage.removeItem(scopedKey(SIGNAL_CACHE_KEY)) } catch { /* ignore */ }
-  message.success('已清除扫描结果缓存')
-}
 loadSignalCache()
 
 // 逐只票扫描最近窗口内的买卖点；并发受限，单只失败不影响其余；扫描不限数量，但先按代码去重
@@ -1191,7 +1234,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
 </script>
 
 <template>
-  <n-tabs type="line" animated size="small" display-directive="show" v-model:value="activeTabRef">
+  <n-tabs class="recommend-tabs" type="line" animated size="small" display-directive="show" v-model:value="activeTabRef">
     <n-tab-pane name="stats" tab="推荐统计">
       <div class="today-stats">
         <div class="today-stats__header">
@@ -1273,11 +1316,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
           :row-key="(rowData)=>rowData.ID"
           @update:page="handlePageChange"
           flex-height
-          :style="tableHeightStyle"
+          style="height: 100%; margin-top: 10px"
       />
     </n-tab-pane>
     <n-tab-pane name="signal" tab="买卖点信号">
-      <div ref="signalPaneRef" class="signal-pane" :style="{ height: signalPaneHeight }">
+      <div class="signal-pane">
         <div class="signal-bar">
           <n-date-picker size="tiny" v-model:value="statsDateRef" type="date" :clearable="false"
                          style="width: 130px" @update:value="onStatsDateChange" />
@@ -1315,7 +1358,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
         </div>
         <n-text depth="3" style="font-size:12px; display:block; margin: 6px 0;">
           扫描范围：「推荐统计」所选区间（{{todayStatsRef.date || '今日'}}）的推荐股池，按股票代码去重后全量扫描（不限数量）；
-          K 线取最近一年（不低于信号门控所需最少根数），检测口径与「信号监控」面板一致（14 路共振 + 图表门控），强度=命中路数/14。
+          K 线取最近一年（不低于信号门控所需最少根数），检测口径与「信号监控」面板一致（15 路共振 + 图表门控），强度=命中路数/15。
           所选时间范围内命中的信号全部列出（同一股票同方向多条信号会逐条展示）。
           开启「定时」后按间隔自动扫描，发现新增信号推送应用内通知（调整周期/灵敏度/时间范围后的首轮不通知，重新建立基线）。
           每轮扫描结果自动缓存（最多 8 轮），重启后自动恢复最近一轮；通过「轮次」可回看历史扫描，正在回看时定时扫描不会打断。
@@ -1339,7 +1382,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
     v-model:show="modalDataRef.visible"
     :title="modalDataRef.title"
     preset="card"
-    :style="KLINE_MODAL_STYLE"
+    :style="KLINE_MODAL_STYLE_AUTO"
     :content-style="{
       ...KLINE_MODAL_CONTENT_STYLE,
       overflowY: 'auto',
@@ -1378,13 +1421,13 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
         <div style="text-align:left;" v-if="modalDataRef.systemPrompt">
           <n-text depth="3" style="font-weight: 600;">系统提示词：</n-text>
           <div style="max-height: 240px; overflow-y: auto; padding: 4px 0; text-align:left;">
-            <MdPreview :model-value="modalDataRef.systemPrompt" :theme="theme" />
+            <AsyncMdPreview :model-value="modalDataRef.systemPrompt" :theme="theme" />
           </div>
         </div>
         <div style="text-align:left;" v-if="modalDataRef.userPrompt">
           <n-text depth="3" style="font-weight: 600;">用户提示词：</n-text>
           <div style="max-height: 240px; overflow-y: auto; padding: 4px 0; text-align:left;">
-            <MdPreview :model-value="modalDataRef.userPrompt" :theme="theme" />
+            <AsyncMdPreview :model-value="modalDataRef.userPrompt" :theme="theme" />
           </div>
         </div>
       </template>
@@ -1394,12 +1437,36 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateSignalPaneHeigh
 </template>
 
 <style scoped>
+.recommend-tabs {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.recommend-tabs :deep(.n-tabs-nav) {
+  flex: 0 0 auto;
+}
+.recommend-tabs :deep(.n-tabs-pane-wrapper) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.recommend-tabs :deep(.n-tab-pane) {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.recommend-tabs :deep(.n-data-table) {
+  flex: 1 1 0;
+  min-height: 0;
+}
 /* ===== 买卖点信号 ===== */
 /* 纵向 flex：过滤栏/说明占自然高度，表格吃剩余空间内部滚动，不再被窗口底边截断 */
 .signal-pane {
   display: flex;
   flex-direction: column;
-  min-height: 240px;
+  height: 100%;
+  min-height: 0;
 }
 
 .signal-table-wrap {

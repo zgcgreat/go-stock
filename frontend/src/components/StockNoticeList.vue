@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {onBeforeMount, ref} from 'vue'
-import {GetStockList, StockNotice,BrowserOpenURL} from "../services/wails-bridge.js";
+import { GetStockList } from '../../wailsjs/go/main/StockService'
+import { StockNotice } from '../../wailsjs/go/main/MarketService';
+import {BrowserOpenURL} from "../../wailsjs/runtime";
 import {RefreshCircleSharp} from "@vicons/ionicons5";
-import _ from "lodash";
 import KLineChart from "./KLineChart.vue";
 import MoneyTrend from "./moneyTrend.vue";
 import {useMessage} from "naive-ui";

@@ -17,7 +17,8 @@ import {
   NButton, NEmpty, NFlex, NModal, NProgress, NSelect, NTag, NText, NTooltip, useMessage,
 } from 'naive-ui'
 import { EventsOff, EventsOn } from '../../wailsjs/runtime'
-import { ExportTableToXLSX, GetConfig, GetMassBacktestStatus, StartMassBacktest, StopMassBacktest } from '../../wailsjs/go/main/App'
+import { ExportTableToXLSX, GetConfig } from '../../wailsjs/go/main/SystemService'
+import { GetMassBacktestStatus, StartMassBacktest, StopMassBacktest } from '../../wailsjs/go/main/MonitorService'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
 
@@ -166,12 +167,10 @@ function onResult(r) {
   resultInfo.value = { stockCount: r.stockCount, eventCount: r.eventCount, stopped: r.stopped, error: r.error }
 }
 
-// [017 Web 适配] Web 的 EventsOff 是 no-op，卸载必须调用 EventsOn 返回的 cleanup。
-const massEventCleanups = []
 onMounted(() => {
-  massEventCleanups.push(EventsOn('massBacktestProgress', onProgress))
-  massEventCleanups.push(EventsOn('massBacktestEvent', onEvent))
-  massEventCleanups.push(EventsOn('massBacktestResult', onResult))
+  EventsOn('massBacktestProgress', onProgress)
+  EventsOn('massBacktestEvent', onEvent)
+  EventsOn('massBacktestResult', onResult)
   // 应用重启/页面刷新后，若 Go 侧回测仍在进行，接上进度显示
   GetMassBacktestStatus().then(onProgress).catch(() => {})
   GetConfig().then((res) => { darkTheme.value = !!res.darkTheme }).catch(() => {})

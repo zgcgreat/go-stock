@@ -19,7 +19,7 @@
             <div v-if="group.userMsg.time" class="msg-meta msg-meta-user-inner">
               <span class="msg-time">{{ group.userMsg.time }}</span>
             </div>
-            <MdPreview
+            <AsyncMdPreview
               :theme="theme"
               :style="{ textAlign: 'left' }"
               v-if="group.userMsg.content"
@@ -27,6 +27,7 @@
               :editor-id="'agent-msg-' + group.userIndex"
               :sanitize="sanitizeMd"
               class="msg-markdown"
+              @onHtmlChanged="emit('md-html-changed', groupRootRef)"
             />
             <div v-if="group.userMsg.role === 'user' && group.userMsg.images && group.userMsg.images.length" class="msg-image-grid">
               <NImage
@@ -103,26 +104,14 @@
                 <span v-else class="msg-tool-cards-done">已完成</span>
               </div>
               <div v-show="reasoningMap['t-' + group.assistantIndex]" class="msg-tool-cards-content">
-                <div v-for="(card, ci) in group.assistantMsg.toolCards" :key="ci" class="msg-tool-card-wrap">
-                  <div
-                    class="msg-tool-card"
-                    :class="{ 'msg-tool-card-expandable': !!card.args }"
-                    :title="card.args"
-                    @click="toggleToolCardDetail(group.assistantIndex, ci)"
-                  >
-                    <span class="msg-tool-status" :class="'tool-' + card.status">
-                      <span v-if="card.status === 'running'" class="msg-tool-spinner"></span>
-                      <template v-else>{{ card.status === 'success' ? '✅' : card.status === 'error' ? '❌' : '⏹' }}</template>
-                    </span>
-                    <span class="msg-tool-name">{{ card.name }}</span>
-                    <span class="msg-tool-args">{{ card.argsPreview }}</span>
-                    <span class="msg-tool-duration">{{ card.duration }}</span>
-                    <span v-if="card.args" class="msg-tool-expand-icon">{{ toolCardDetailMap[group.assistantIndex + '-' + ci] ? '▾' : '▸' }}</span>
-                  </div>
-                  <!-- 043 T10：工具调用参数下钻（完整 JSON，核对数据来源） -->
-                  <div v-if="toolCardDetailMap[group.assistantIndex + '-' + ci] && card.args" class="msg-tool-detail">
-                    <pre>{{ formatToolArgs(card.args) }}</pre>
-                  </div>
+                <div v-for="(card, ci) in group.assistantMsg.toolCards" :key="ci" class="msg-tool-card" :title="card.args">
+                  <span class="msg-tool-status" :class="'tool-' + card.status">
+                    <span v-if="card.status === 'running'" class="msg-tool-spinner"></span>
+                    <template v-else>{{ card.status === 'success' ? '✅' : card.status === 'error' ? '❌' : '⏹' }}</template>
+                  </span>
+                  <span class="msg-tool-name">{{ card.name }}</span>
+                  <span class="msg-tool-args">{{ card.argsPreview }}</span>
+                  <span class="msg-tool-duration">{{ card.duration }}</span>
                 </div>
               </div>
             </div>
@@ -134,15 +123,17 @@
                   <template v-else-if="group.assistantMsg.thinkingDuration">💭 已深度思考 · 用时 {{ formatThinkingDuration(group.assistantMsg.thinkingDuration) }}</template>
                   <template v-else>💭 思考过程</template>
                 </span>
+                <span v-if="reasoningPreview" class="msg-reasoning-preview">{{ reasoningPreview }}</span>
               </div>
-              <div v-show="reasoningMap['r-' + group.assistantIndex]" class="msg-reasoning-content">
-                <MdPreview
+              <div v-show="reasoningMap['r-' + group.assistantIndex]" ref="reasoningBodyRef" class="msg-reasoning-content">
+                <AsyncMdPreview
                   :theme="theme"
                   :style="{ textAlign: 'left' }"
                   :model-value="group.assistantMsg.reasoning"
                   :editor-id="'agent-reasoning-' + group.assistantIndex"
                   :sanitize="sanitizeMd"
                   class="msg-markdown"
+                  @onHtmlChanged="emit('md-html-changed', groupRootRef)"
                 />
               </div>
             </div>
@@ -159,7 +150,7 @@
                 </span>
               </div>
               <div v-show="reasoningMap['j-' + group.assistantIndex]" class="msg-json-md-content">
-                <MdPreview
+                <AsyncMdPreview
                   :theme="theme"
                   :style="{ textAlign: 'left' }"
                   :model-value="group.assistantMsg.jsonMarkdown"
@@ -170,21 +161,7 @@
                 />
               </div>
             </div>
-            <!-- 044 产物卡片：从回答提取的代码块/表格，独立折叠 + 复制 -->
-            <div v-if="!conclusionOnly && group.assistantMsg.artifacts && group.assistantMsg.artifacts.length" class="msg-artifacts-wrapper">
-              <div v-for="(art, ai) in group.assistantMsg.artifacts" :key="'art-' + ai" class="msg-artifact">
-                <div class="msg-artifact-header" @click="emit('toggle-reasoning', 'a-' + group.assistantIndex + '-' + ai)">
-                  <NIcon :component="reasoningMap['a-' + group.assistantIndex + '-' + ai] ? ChevronDownOutline : ChevronForwardOutline" size="14" />
-                  <span class="msg-artifact-title">{{ art.type === 'table' ? '📊' : '💻' }} {{ art.title }}</span>
-                  <span class="msg-artifact-lines">{{ art.lines }} 行</span>
-                  <button type="button" class="msg-artifact-copy" title="复制产物内容" @click.stop="copyArtifact(art)">复制</button>
-                </div>
-                <div v-show="reasoningMap['a-' + group.assistantIndex + '-' + ai]" class="msg-artifact-body">
-                  <pre>{{ art.body }}</pre>
-                </div>
-              </div>
-            </div>
-            <MdPreview
+            <AsyncMdPreview
               :theme="theme"
               :style="{ textAlign: 'left' }"
               :model-value="isStreamLoad && isLast && group.assistantMsg.content ? group.assistantMsg.content + ' ▍' : (group.assistantMsg.content || '...')"
@@ -251,12 +228,15 @@
                 </template>
                 导出MD
               </NButton>
-              <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading" @click="emit('share')">
-                <template #icon>
-                  <NIcon :component="ShareSocialOutline" />
-                </template>
-                分享
-              </NButton>
+              <!-- 分享目标下拉：社区网站（提示词广场）或弹幕聊天室，选择结果经 share 事件上抛宿主 -->
+              <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => emit('share', key)">
+                <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading">
+                  <template #icon>
+                    <NIcon :component="ShareSocialOutline" />
+                  </template>
+                  分享
+                </NButton>
+              </NDropdown>
               <NButton
                 v-if="isLast && !isStreamLoad"
                 quaternary
@@ -312,7 +292,7 @@
 // 会话消息组子组件：单条问答对（用户提问 + AI 回答）的纯展示组件。
 // 从 FloatingAgentAssistant.vue 拆出（阶段2），展示逻辑内置、业务动作通过事件上抛。
 // 展开状态（expanded）与折叠面板状态（reasoningMap）由父组件按会话持久化管理。
-import { NButton, NIcon, NImage, NPopover, NSpin } from 'naive-ui'
+import { NButton, NDropdown, NIcon, NImage, NPopover, NSpin } from 'naive-ui'
 import {
   ChevronDownOutline,
   ChevronForwardOutline,
@@ -329,48 +309,9 @@ import {
   OpenOutline,
   ChatbubbleEllipsesOutline
 } from '@vicons/ionicons5'
-import { MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/preview.css'
-import { ref } from 'vue'
+import { AsyncMdPreview, AsyncMdEditor } from '../../utils/mdEditorAsync'
+import { computed, nextTick, ref, watch } from 'vue'
 import { sanitizeMd } from './format'
-
-// 043 T10：工具调用参数下钻展开状态（组件内局部状态，键为 assistantIndex-ci）
-const toolCardDetailMap = ref({})
-function toggleToolCardDetail(assistantIndex, ci) {
-  const key = assistantIndex + '-' + ci
-  toolCardDetailMap.value = { ...toolCardDetailMap.value, [key]: !toolCardDetailMap.value[key] }
-}
-function formatToolArgs(args) {
-  if (!args) return ''
-  try {
-    return JSON.stringify(JSON.parse(args), null, 2)
-  } catch (_) {
-    return String(args)
-  }
-}
-
-// 044 产物卡片复制：优先 Clipboard API，失败时回退 textarea + execCommand
-function copyArtifact(art) {
-  const text = String(art?.body || '')
-  if (!text) return
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
-  } else {
-    fallbackCopy(text)
-  }
-}
-function fallbackCopy(text) {
-  try {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-  } catch (_) { /* 复制失败静默，不影响主流程 */ }
-}
 
 const props = defineProps({
   /** 消息组：{ id, userMsg, userIndex, assistantMsg, assistantIndex } */
@@ -399,8 +340,13 @@ const props = defineProps({
   currentModelId: { type: [Number, String], default: null }
 })
 
-const emit = defineEmits([
-  'toggle-expand',
+// 分享目标下拉选项：community=社区网站（提示词广场），danmu=弹幕聊天室
+const shareTargetOptions = [
+  { label: '分享到社区网站', key: 'community' },
+  { label: '分享到项目公告和通知', key: 'danmu' },
+]
+
+const emit = defineEmits([  'toggle-expand',
   'toggle-reasoning',
   'edit',
   'copy',
@@ -459,6 +405,25 @@ function formatThinkingDuration(ms) {
   const s = Math.round(ms / 1000)
   return s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60) + 's' : s + 's'
 }
+
+// ---- 思考区标题行实时预览：最新一行思考内容（随流式增量实时刷新） ----
+const reasoningBodyRef = ref(null)
+const reasoningPreview = computed(() => {
+  const s = (props.group?.assistantMsg?.reasoning || '').trimEnd()
+  if (!s) return ''
+  const idx = s.lastIndexOf('\n')
+  const line = (idx >= 0 ? s.slice(idx + 1) : s).trim()
+  return line.length > 80 ? line.slice(0, 80) + '…' : line
+})
+// 思考区展开且思考中时，内容自动滚动到底部
+// 注意：reasoningMap 是 prop，脚本内必须经 props 访问（裸标识符会 ReferenceError 导致滚动失效）
+watch(() => props.group?.assistantMsg?.reasoning, () => {
+  if (!props.reasoningMap?.['r-' + props.group?.assistantIndex] || !thinkingActive(props.group?.assistantMsg || {})) return
+  nextTick(() => {
+    const el = reasoningBodyRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+})
 
 function visibleSteps(item) {
   return (item.steps || []).filter(s => {
@@ -719,34 +684,8 @@ function runningToolName(item) {
   font-size: 12px;
   line-height: 1.5;
 }
-.msg-tool-card-wrap + .msg-tool-card-wrap {
+.msg-tool-card + .msg-tool-card {
   border-top: 1px dashed var(--n-border-color);
-}
-.msg-tool-card-expandable {
-  cursor: pointer;
-}
-.msg-tool-card-expandable:hover .msg-tool-name {
-  text-decoration: underline;
-}
-.msg-tool-expand-icon {
-  margin-left: auto;
-  color: var(--n-text-color-3);
-}
-.msg-tool-detail {
-  margin: 2px 0 8px 22px;
-  padding: 8px 10px;
-  border: 1px solid var(--n-border-color);
-  border-radius: 6px;
-  background: var(--n-color-hover);
-  max-height: 240px;
-  overflow: auto;
-}
-.msg-tool-detail pre {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 .msg-tool-status {
   width: 14px;
@@ -991,6 +930,18 @@ function runningToolName(item) {
   font-size: 13px;
   font-weight: 500;
   color: var(--n-text-color-2);
+  white-space: nowrap;
+}
+/* 标题行实时预览：思考内容最新一行，单行省略，空间不足自动压缩 */
+.msg-reasoning-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--n-text-color-3);
+  opacity: 0.85;
 }
 .msg-reasoning-content {
   font-size: 12px;
