@@ -8026,6 +8026,19 @@ func GetAllDataTools() []tool.BaseTool {
 		newTdxUnusualStockProfileTool(),
 	)
 
+	// 046 上游同步：合并拆分文件中的新增工具（订单流日报/题材/MAC/TDX 等）。
+	// monolith 先注册，同名工具由 dedupe 保留 monolith 的用户隔离版本。
+	tools = append(tools, getBaseTools()...)
+	tools = append(tools, getStockAnalysisTools()...)
+	tools = append(tools, getMarketTools()...)
+	tools = append(tools, getScreeningTools()...)
+	tools = append(tools, getMoneyFlowTools()...)
+	tools = append(tools, getNewsResearchTools()...)
+	tools = append(tools, getAIAnalysisTools()...)
+	tools = append(tools, getOperationsTools()...)
+	tools = append(tools, getF10Tools()...)
+	tools = dedupeToolsByNameKeepFirst(tools)
+
 	// 根据 API Key 配置过滤工具，未配置对应 Key 的工具不注册
 	filtered := make([]tool.BaseTool, 0, len(tools))
 	for _, t := range tools {
@@ -8041,3 +8054,22 @@ func GetAllDataTools() []tool.BaseTool {
 
 // fetchUplimitData 拉取涨停梯队数据；date 为空时自动回退到最近有数据的交易日。
 // 返回值二参为实际数据日期（回退后可能与入参 date 不同），调用方须用它标注输出。
+
+// dedupeToolsByNameKeepFirst 按工具名去重，保留先出现的工具（monolith 用户隔离版本优先）。
+func dedupeToolsByNameKeepFirst(all []tool.BaseTool) []tool.BaseTool {
+	seen := make(map[string]bool, len(all))
+	out := make([]tool.BaseTool, 0, len(all))
+	for _, tl := range all {
+		info, err := tl.Info(context.Background())
+		if err != nil || info == nil || info.Name == "" {
+			out = append(out, tl)
+			continue
+		}
+		if seen[info.Name] {
+			continue
+		}
+		seen[info.Name] = true
+		out = append(out, tl)
+	}
+	return out
+}
