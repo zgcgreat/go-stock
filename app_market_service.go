@@ -16,7 +16,6 @@ import (
 	newsapi "go-stock/backend/data/news"
 	signalapi "go-stock/backend/data/signal"
 	stockapi "go-stock/backend/data/stock"
-	toolsapi "go-stock/backend/data/tools"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -326,7 +325,7 @@ func (s *MarketService) SummaryStockNews(question string, aiConfigId int, sysPro
 	var msgs <-chan map[string]any
 	if enableTools {
 		// 临时屏蔽响应较慢的工具（见 data.tempDisabledToolNames），避免拖长 AI 总结等待时间
-		msgs = aiClient.NewSummaryStockNewsStreamWithTools(question, sysPromptId, toolsapi.FilterTempDisabledTools(s.app.getAiTools()), think, history, images)
+		msgs = aiClient.NewSummaryStockNewsStreamWithTools(question, sysPromptId, s.app.AiTools, think, history, images)
 	} else {
 		msgs = aiClient.NewSummaryStockNewsStream(question, sysPromptId, think, history, images)
 	}

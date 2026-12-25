@@ -35,11 +35,11 @@ func (s *AgentService) AddPrompt(prompt models.Prompt) string {
 		Name:    prompt.Name,
 		Type:    prompt.Type,
 	}
-	return assistant.NewPromptTemplateApi().AddPrompt(promptTemplate)
+	return assistant.NewPromptTemplateApi().AddPrompt(promptTemplate, 0)
 }
 
 func (s *AgentService) DelPrompt(id uint) string {
-	return assistant.NewPromptTemplateApi().DelPrompt(id)
+	return assistant.NewPromptTemplateApi().DelPrompt(id, 0)
 }
 
 // GetAiConfigs
@@ -58,7 +58,7 @@ func (s *AgentService) UpdateAiConfigs(aiConfigs []*data.AIConfig) string {
 
 // GetAiAssistantSession 获取 AI 助手会话消息列表，sessionId 为空时获取最新的
 func (s *AgentService) GetAiAssistantSession(sessionId string) (*models.AiAssistantSessionResp, error) {
-	return assistant.GetAiAssistantSession(sessionId)
+	return assistant.GetAiAssistantSession(sessionId, 0)
 }
 
 // UploadImageToImageBed 将 base64 图片上传到免费图床（img.scdn.io），返回外链 URL。
@@ -69,13 +69,13 @@ func (s *AgentService) UploadImageToImageBed(base64Data string, filename string)
 
 // SaveAiAssistantSession 保存 AI 助手会话消息到数据库
 func (s *AgentService) SaveAiAssistantSession(sessionId string, messages []models.AiAssistantMessage) error {
-	return assistant.SaveAiAssistantSession(sessionId, messages)
+	return assistant.SaveAiAssistantSession(sessionId, 0, messages)
 }
 
 // ListAiAssistantSessions 获取 AI 助手会话的元信息（sessionId/标题/更新时间/置顶），置顶优先、其余按更新时间倒序。
 // keyword 非空时为搜索模式（匹配会话标题与内容），否则仅返回最近 limit 条。
 func (s *AgentService) ListAiAssistantSessions(keyword string, limit int) []models.AiAssistantSessionMeta {
-	list, err := assistant.ListAiAssistantSessions(keyword, limit)
+	list, err := assistant.ListAiAssistantSessions(0, keyword, limit)
 	if err != nil {
 		logger.SugaredLogger.Errorf("ListAiAssistantSessions failed: %v", err)
 		return []models.AiAssistantSessionMeta{}
@@ -85,19 +85,19 @@ func (s *AgentService) ListAiAssistantSessions(keyword string, limit int) []mode
 
 // RenameAiAssistantSession 设置会话自定义标题；标题为空时清除自定义，回退为正文派生标题
 func (s *AgentService) RenameAiAssistantSession(sessionId string, title string) error {
-	return assistant.RenameAiAssistantSession(sessionId, title)
+	return assistant.RenameAiAssistantSession(sessionId, title, 0)
 }
 
 // SetAiAssistantSessionPinned 设置会话置顶标记，置顶会话在列表中排在最前
 func (s *AgentService) SetAiAssistantSessionPinned(sessionId string, pinned bool) error {
-	return assistant.SetAiAssistantSessionPinned(sessionId, pinned)
+	return assistant.SetAiAssistantSessionPinned(sessionId, pinned, 0)
 }
 
 // DeleteAiAssistantSession 删除指定 AI 助手会话（含其对话记忆）：
 // 先中断该会话正在进行的 Agent 运行，避免删除后后台仍在写入。
 func (s *AgentService) DeleteAiAssistantSession(sessionId string) error {
 	s.app.AbortChatWithAgentBySession(sessionId)
-	return assistant.DeleteAiAssistantSession(sessionId)
+	return assistant.DeleteAiAssistantSession(sessionId, 0)
 }
 
 // FetchAiModels
@@ -282,15 +282,15 @@ func (s *AgentService) GetPromptTemplateList(query models.PromptTemplateQuery) *
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *AgentService) AddPromptTemplate(template models.PromptTemplate) string {
-	return assistant.NewPromptTemplateApi().AddPrompt(template)
+	return assistant.NewPromptTemplateApi().AddPrompt(template, 0)
 }
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *AgentService) UpdatePromptTemplate(template models.PromptTemplate) string {
-	return assistant.NewPromptTemplateApi().AddPrompt(template)
+	return assistant.NewPromptTemplateApi().AddPrompt(template, 0)
 }
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *AgentService) DeletePromptTemplate(id uint) string {
-	return assistant.NewPromptTemplateApi().DelPrompt(id)
+	return assistant.NewPromptTemplateApi().DelPrompt(id, 0)
 }

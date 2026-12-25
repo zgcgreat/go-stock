@@ -14,6 +14,7 @@ import (
 // 因此 87 个 import 方与 Wails 绑定里的类型全名都不受影响。
 
 type AIResponseResult struct {
+	UserID    uint                  `gorm:"column:user_id;index" json:"userId"`
 	gorm.Model
 	ChatId    string                `json:"chatId"`
 	ModelName string                `json:"modelName"`
@@ -30,6 +31,9 @@ func (receiver AIResponseResult) TableName() string {
 
 // AIResponseResultQuery 分页查询参数
 type AIResponseResultQuery struct {
+	// UserID 用户隔离：查询归属用户（Web 端 >0；桌面端 0=不过滤）。
+	// 伪造归属，读取他人 AI 分析历史。
+	UserID    uint   `json:"-" form:"-"`                 // 用户隔离（不接受客户端传入）
 	Page      int    `form:"page" json:"page"`           // 页码
 	PageSize  int    `form:"pageSize" json:"pageSize"`   // 每页大小
 	ChatId    string `form:"chatId" json:"chatId"`       // 聊天ID筛选
@@ -57,6 +61,8 @@ type AIResponseResultPageData struct {
 }
 
 type PromptTemplate struct {
+	IsPublic  bool   `json:"isPublic"` // 共享/发布标记（隔离语义：user_id=0 ≠ is_public=true）
+	UserID    uint   `json:"userId"`
 	ID        int `gorm:"primarykey"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -73,6 +79,9 @@ func (p PromptTemplate) TableName() string {
 
 // PromptTemplateQuery 分页查询参数
 type PromptTemplateQuery struct {
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端注入。
+	// 014 批次 F05：json:"-" 防止客户端伪造归属。
+	UserID uint `form:"-" json:"-"`
 	Page     int    `form:"page" json:"page"`         // 页码
 	PageSize int    `form:"pageSize" json:"pageSize"` // 每页大小
 	Name     string `form:"name" json:"name"`         // 模板名称筛选
@@ -103,6 +112,7 @@ type Prompt struct {
 }
 
 type AiRecommendStocks struct {
+	UserID                      uint       `json:"userId" gorm:"column:user_id;index"`
 	gorm.Model `md:"-"`
 	DataTime   *time.Time `json:"dataTime" gorm:"index;autoCreateTime" md:"推荐时间"`
 	ModelName  string     `json:"modelName" md:"模型名称"`
@@ -195,6 +205,7 @@ func (receiver AiRecommendStocks) ToMdExportStruct() AiRecommendStocksMdExport {
 }
 
 type AiRecommendStocksQuery struct {
+	UserID      uint   `form:"userId" json:"userId"`           // 用户隔离，0表示桌面端（不过滤）
 	Page        int    `form:"page" json:"page"`               // 页码
 	PageSize    int    `form:"pageSize" json:"pageSize"`       // 每页大小
 	ModelName   string `form:"modelName" json:"modelName"`     // 模型名称筛选
@@ -255,6 +266,7 @@ type AiRecommendStocksTodayStatsData struct {
 
 // AiAssistantSession 悬浮 AI 助手会话表，保存最近一次对话
 type AiAssistantSession struct {
+	UserID    uint      `json:"userId" gorm:"index"`            // 用户隔离字段，0表示桌面端（不限制）
 	ID        uint      `json:"id" gorm:"primarykey"`
 	SessionId string    `json:"sessionId" gorm:"index;size:64"` // 会话ID，时间戳格式
 	CreatedAt time.Time `json:"createdAt"`
@@ -298,6 +310,9 @@ type AiAssistantSessionMeta struct {
 }
 
 type CustomStrategy struct {
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID      uint      `json:"userId" gorm:"column:user_id;index"`
 	ID          uint      `json:"id" gorm:"primarykey"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -327,6 +342,9 @@ type CustomStrategyPageData struct {
 
 // PromptBacktestTask 提示词模板主动回测任务（阶段二：批量重放历史交易日对比模板）
 type PromptBacktestTask struct {
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID           uint      `json:"userId" gorm:"column:user_id;index"`
 	ID               uint      `json:"id" gorm:"primarykey;autoIncrement"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
@@ -354,6 +372,9 @@ func (PromptBacktestTask) TableName() string {
 
 // PromptBacktestPick 提示词模板回测选股记录（AI 每次调用解析出的选股 + 后 N 日实际收益）
 type PromptBacktestPick struct {
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID         uint      `json:"userId" gorm:"column:user_id;index"`
 	ID             uint      `json:"id" gorm:"primarykey;autoIncrement"`
 	CreatedAt      time.Time `json:"createdAt"`
 	TaskId         uint      `json:"taskId" gorm:"index"`
@@ -380,6 +401,9 @@ func (PromptBacktestPick) TableName() string {
 // 用于驱动"懂用户"的双向学习：正向反馈沉淀用户认可的分析风格，负向反馈用于纠偏。
 // UserKey 为用户标识（当前无账号体系，用 machineID+sessionID 组合），见方案文档 6.1。
 type AgentFeedback struct {
+	// UserID 用户隔离（014 批次 T12）：Web 端由服务端按登录用户写入，0 = 桌面端。
+	// UserKey 仍保留（机器维度 + 可选 session 维度），Web 端服务端覆盖为 u:<userID>。
+	UserID     uint      `json:"userId" gorm:"column:user_id;index"`
 	gorm.Model
 	UserKey    string    `json:"userKey" gorm:"index;size:64"`   // 用户标识
 	SessionID  string    `json:"sessionId" gorm:"index;size:64"` // 会话标识
@@ -401,6 +425,9 @@ func (AgentFeedback) TableName() string { return "agent_feedback" }
 // 与 size:N 不符会让 GORM 每次启动都判定"需改列"→ 反复 DROP/CREATE 整表并重建索引。
 // 该表含完整 prompt 快照、体积达 1.3G/9 万行，实测会把 db.Init 从毫秒级拖到约 2 分钟。
 type AiRecommendBacktest struct {
+	// UserID 用户隔离：桌面语义为 0（不过滤），Web 端由服务端注入。
+	//（含 SystemPrompt / UserPrompt 全文快照）对所有登录用户可见。
+	UserID           uint      `json:"-" gorm:"column:user_id;index"`
 	gorm.Model
 	RecommendID      uint      `json:"recommendId" gorm:"index"` // 关联 ai_recommend_stocks.id
 	StockCode        string    `json:"stockCode" gorm:"index"`

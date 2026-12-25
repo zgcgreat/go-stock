@@ -14,7 +14,6 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 
-	"go-stock/backend/logger"
 )
 
 const bloombergMarketsRSS = "https://www.bloomberg.com/feeds/markets/news.rss"

@@ -153,6 +153,10 @@ func (receiver VersionInfo) TableName() string {
 }
 
 type OldSettings struct {
+	// ⚠️ 禁止用于写入（本结构体仅供迁移读取）—— 详见本类型上方的说明。
+	// UserID 用户归属（026 批次 F3 补齐）：settings 表已有该列，
+	// 补齐后本结构体与表结构对齐，避免误写时留下 NULL 无主行。
+	UserID                 uint   `gorm:"column:user_id;index" json:"userId"`
 	gorm.Model
 	TushareToken           string `json:"tushareToken"`
 	LocalPushEnable        bool   `json:"localPushEnable"`
@@ -188,6 +192,7 @@ func (receiver OldSettings) TableName() string {
 }
 
 type CronTask struct {
+	UserID        uint       `json:"userId" gorm:"index"` // 用户隔离字段，0表示桌面端（不限制）
 	ID            uint       `json:"id" gorm:"primarykey"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	UpdatedAt     time.Time  `json:"updatedAt"`
@@ -210,6 +215,7 @@ func (CronTask) TableName() string {
 }
 
 type CronTaskQuery struct {
+	UserID   uint   `json:"userId"` // 用户隔离，0表示桌面端（不过滤）
 	Page     int    `json:"page"`
 	PageSize int    `json:"pageSize"`
 	Name     string `json:"name"`
@@ -231,6 +237,9 @@ type CronTaskPageData struct {
 }
 
 type MCPServer struct {
+	// UserID 共享型数据的归属标记，恒为 0（025 批次 F2 定性纠正）。
+	// 桌面端 Wails 绑定消费同一结构体，桌面前端提交时不带 userId，不受影响。
+	UserID      uint      `json:"-" gorm:"column:user_id;index"`
 	ID          uint      `json:"id" gorm:"primarykey"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -286,6 +295,9 @@ func (MCPServerTool) TableName() string {
 }
 
 type Skill struct {
+	// UserID 共享型数据的归属标记，恒为 0（025 批次 F1 定性纠正）。
+	// 改 tag 不会影响桌面端保存行为。
+	UserID          uint      `json:"-" gorm:"column:user_id;index"`
 	ID              uint      `json:"id" gorm:"primarykey"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`

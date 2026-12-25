@@ -341,7 +341,7 @@ func (a *RecommendBacktestApi) backtestOne(c backtestCandidate, periodDays int, 
 	}
 	bt.UserPromptId = r.UserPromptId
 	if bt.UserPromptId == 0 {
-		bt.UserPromptId = uint(matchUserPromptTemplateID(r.UserPrompt))
+		bt.UserPromptId = matchUserPromptTemplateID(r.UserPrompt)
 	}
 	bt.UserPromptId = r.UserPromptId
 	if bt.UserPromptId == 0 {

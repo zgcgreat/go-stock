@@ -271,7 +271,7 @@ func (s *MonitorService) NotifySignal(title, content, plain string, channels []s
 
 // 拆分自 app_signal_monitor.go（方法体逐字保留，接收者 a 换成 s）
 func (s *MonitorService) SaveSignalRecords(items []models.SignalRecord) string {
-	news, err := signalapi.NewSignalRecordService().SaveSignalRecords(items)
+	news, err := signalapi.NewSignalRecordService().SaveSignalRecords(items, 0)
 	if err != nil {
 		logger.SugaredLogger.Errorf("SaveSignalRecords error:%s", err.Error())
 		return err.Error()
@@ -285,7 +285,7 @@ func (s *MonitorService) SaveSignalRecords(items []models.SignalRecord) string {
 
 // 拆分自 app_signal_monitor.go（方法体逐字保留，接收者 a 换成 s）
 func (s *MonitorService) GetSignalRecordPage(query models.SignalRecordQuery) models.SignalRecordPageData {
-	page, err := signalapi.NewSignalRecordService().GetSignalRecordPage(query)
+	page, err := signalapi.NewSignalRecordService().GetSignalRecordPage(query, 0)
 	if err != nil {
 		logger.SugaredLogger.Errorf("GetSignalRecordPage error:%s", err.Error())
 		return models.SignalRecordPageData{List: []models.SignalRecord{}}
@@ -312,7 +312,7 @@ func (s *MonitorService) GetSignalRecordPage(query models.SignalRecordQuery) mod
 // ClearSignalTradeRecords 清空 OKX 信号自动交易流水；env 为「模拟盘」/「实盘」时只清该环境。
 // 定制版本（-tags custom）不含 OKX 功能，直接返回成功（无可清数据）。
 func (s *MonitorService) ClearSignalRecords(source string) string {
-	if err := signalapi.NewSignalRecordService().ClearSignalRecords(source); err != nil {
+	if err := signalapi.NewSignalRecordService().ClearSignalRecords(source, 0); err != nil {
 		logger.SugaredLogger.Errorf("ClearSignalRecords error:%s", err.Error())
 		return err.Error()
 	}
@@ -321,7 +321,7 @@ func (s *MonitorService) ClearSignalRecords(source string) string {
 
 // 拆分自 app_signal_monitor.go（方法体逐字保留，接收者 a 换成 s）
 func (s *MonitorService) GetSignalStats(query models.SignalStatQuery) models.SignalStatResult {
-	res, err := signalapi.NewSignalRecordService().GetSignalStats(query)
+	res, err := signalapi.NewSignalRecordService().GetSignalStats(query, 0)
 	if err != nil {
 		logger.SugaredLogger.Errorf("GetSignalStats error:%s", err.Error())
 		return models.SignalStatResult{Stocks: []models.SignalStatItem{}}

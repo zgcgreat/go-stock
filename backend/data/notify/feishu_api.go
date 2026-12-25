@@ -323,7 +323,7 @@ func (FeishuAPI) SendFeishuMessageWithConfig(message string, enabled bool, robot
 	if strings.TrimSpace(robotURL) == "" {
 		return "飞书推送未配置机器人地址"
 	}
-	resp, err := SharedHTTPClient.R().
+	resp, err := httpclient.SharedHTTPClient.R().
 		SetHeader("Content-Type", "application/json").
 		SetBody(message).
 		Post(robotURL)

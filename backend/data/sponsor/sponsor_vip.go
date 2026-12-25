@@ -298,10 +298,6 @@ func EffectiveSponsorVipStatus() SponsorVipStatus {
 	if sponsorCode == "" {
 		return SponsorVipStatus{Reason: "未配置赞助码"}
 	}
-	keyHex := strings.TrimSpace(SponsorDecryptKeyHex)
-	if keyHex == "" {
-		keyHex = DefaultSponsorAESKeyHex
-	}
 	raw, err := DecodeSponsorCode(sponsorCode, keyHex)
 	if err != nil || len(raw) == 0 {
 		return SponsorVipStatus{Reason: fmt.Sprintf("赞助码校验失败：%v", err)}

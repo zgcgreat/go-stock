@@ -51,7 +51,7 @@ func (s *StrategyService) AddCronTask(follow data.FollowedStock) func() {
 		go runtime.EventsEmit(s.app.ctx, "warnMsg", "开始自动分析"+follow.Name+"_"+follow.StockCode)
 		ai := llmapi.NewDeepSeekOpenAi(s.app.ctx, follow.AiConfigId)
 		thinking := data.GetSettingConfig().GetAIConfigThinking(follow.AiConfigId)
-		msgs := ai.NewChatStream(follow.Name, follow.StockCode, "", nil, s.app.getAiTools(), thinking)
+		msgs := ai.NewChatStream(follow.Name, follow.StockCode, "", nil, s.app.AiTools, thinking)
 		var res strings.Builder
 
 		chatId := ""
@@ -289,8 +289,8 @@ func (s *StrategyService) UpdateCronTask(task *models.CronTask) string {
 //	@param id 任务 ID
 //	@return string 操作结果
 func (s *StrategyService) DeleteCronTask(id uint) string {
-	err := agent.NewCronTaskApi().Delete(id)
-	task, err := agent.NewCronTaskApi().GetByID(id)
+	err := agent.NewCronTaskApi().Delete(id, 0)
+	task, err := agent.NewCronTaskApi().GetByID(id, 0)
 	if err == nil {
 		if entryID, exists := s.app.getCronEntry(convertor.ToString(id) + "_" + task.Name); exists {
 			s.app.cron.Remove(entryID)
@@ -309,7 +309,7 @@ func (s *StrategyService) DeleteCronTask(id uint) string {
 //	@param id 任务 ID
 //	@return *models.CronTask 任务信息
 func (s *StrategyService) GetCronTaskByID(id uint) *models.CronTask {
-	task, err := agent.NewCronTaskApi().GetByID(id)
+	task, err := agent.NewCronTaskApi().GetByID(id, 0)
 	if err != nil {
 		return nil
 	}
@@ -331,8 +331,8 @@ func (s *StrategyService) GetCronTaskList(query *models.CronTaskQuery) *models.C
 //	@Description: 启用/禁用定时任务
 //	@receiver a
 func (s *StrategyService) EnableCronTask(id uint, enable bool) string {
-	err := agent.NewCronTaskApi().EnableTask(id, enable)
-	task, err := agent.NewCronTaskApi().GetByID(id)
+	err := agent.NewCronTaskApi().EnableTask(id, enable, 0)
+	task, err := agent.NewCronTaskApi().GetByID(id, 0)
 	if err == nil {
 		if entryID, exists := s.app.getCronEntry(convertor.ToString(id) + "_" + task.Name); exists {
 			s.app.cron.Remove(entryID)
@@ -366,7 +366,7 @@ func (s *StrategyService) EnableCronTask(id uint, enable bool) string {
 //	@param id 任务 ID
 //	@return string 操作结果
 func (s *StrategyService) ExecuteCronTaskNow(id uint) string {
-	task, err := agent.NewCronTaskApi().GetByID(id)
+	task, err := agent.NewCronTaskApi().GetByID(id, 0)
 	if err != nil {
 		return fmt.Sprintf("任务不存在：%v", err)
 	}
@@ -399,7 +399,7 @@ func (s *StrategyService) GetCronTaskTypes() []lo.Tuple2[string, string] {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (s *StrategyService) GenerateDailyReviewNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewDailyReviewApi().GenerateDailyReview(s.app.ctx, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewDailyReviewApi().GenerateDailyReview(s.app.ctx, 0, date, agent.FirstAiConfigId(aiConfigId, 0), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成复盘报告失败：%v", err)
 		}
@@ -409,22 +409,22 @@ func (s *StrategyService) GenerateDailyReviewNow(date string, aiConfigId int, sy
 
 // GetDailyReviewByDate 按日期查询复盘报告
 func (s *StrategyService) GetDailyReviewByDate(date string) *models.DailyReview {
-	return agent.NewDailyReviewApi().GetDailyReviewByDate(date)
+	return agent.NewDailyReviewApi().GetDailyReviewByDate(0, date)
 }
 
 // GetLatestDailyReview 查询最近一条复盘报告
 func (s *StrategyService) GetLatestDailyReview() *models.DailyReview {
-	return agent.NewDailyReviewApi().GetLatestDailyReview()
+	return agent.NewDailyReviewApi().GetLatestDailyReview(0)
 }
 
 // GetDailyReviewList 分页查询历史复盘报告
 func (s *StrategyService) GetDailyReviewList(page int, pageSize int) *models.DailyReviewPageData {
-	return agent.NewDailyReviewApi().GetDailyReviewList(page, pageSize)
+	return agent.NewDailyReviewApi().GetDailyReviewList(0, page, pageSize)
 }
 
 // DeleteDailyReview 删除复盘报告
 func (s *StrategyService) DeleteDailyReview(id uint) string {
-	err := agent.NewDailyReviewApi().DeleteDailyReview(id)
+	err := agent.NewDailyReviewApi().DeleteDailyReview(id, 0)
 	if err != nil {
 		return fmt.Sprintf("删除失败：%v", err)
 	}
@@ -440,7 +440,7 @@ func (s *StrategyService) DeleteDailyReview(id uint) string {
 //	@param agentMode AI 分析模式（""=自动/react/plan_execute/deepagents）
 func (s *StrategyService) GenerateMorningStrategyNow(date string, aiConfigId int, sysPromptId int, agentMode string) string {
 	go func() {
-		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(s.app.ctx, date, agent.FirstAiConfigId(aiConfigId), sysPromptId, false, agentMode, "manual")
+		_, err := agent.NewMorningStrategyApi().GenerateMorningStrategy(s.app.ctx, 0, date, agent.FirstAiConfigId(aiConfigId, 0), sysPromptId, false, agentMode, "manual")
 		if err != nil {
 			logger.SugaredLogger.Errorf("手动生成盘前策略失败：%v", err)
 		}
@@ -450,22 +450,22 @@ func (s *StrategyService) GenerateMorningStrategyNow(date string, aiConfigId int
 
 // GetMorningStrategyByDate 按日期查询盘前策略
 func (s *StrategyService) GetMorningStrategyByDate(date string) *models.MorningStrategy {
-	return agent.NewMorningStrategyApi().GetMorningStrategyByDate(date)
+	return agent.NewMorningStrategyApi().GetMorningStrategyByDate(0, date)
 }
 
 // GetLatestMorningStrategy 查询最近一条盘前策略
 func (s *StrategyService) GetLatestMorningStrategy() *models.MorningStrategy {
-	return agent.NewMorningStrategyApi().GetLatestMorningStrategy()
+	return agent.NewMorningStrategyApi().GetLatestMorningStrategy(0)
 }
 
 // GetMorningStrategyList 分页查询历史盘前策略
 func (s *StrategyService) GetMorningStrategyList(page int, pageSize int) *models.MorningStrategyPageData {
-	return agent.NewMorningStrategyApi().GetMorningStrategyList(page, pageSize)
+	return agent.NewMorningStrategyApi().GetMorningStrategyList(0, page, pageSize)
 }
 
 // DeleteMorningStrategy 删除盘前策略
 func (s *StrategyService) DeleteMorningStrategy(id uint) string {
-	err := agent.NewMorningStrategyApi().DeleteMorningStrategy(id)
+	err := agent.NewMorningStrategyApi().DeleteMorningStrategy(id, 0)
 	if err != nil {
 		return fmt.Sprintf("删除失败：%v", err)
 	}
@@ -493,7 +493,7 @@ func (s *StrategyService) ValidateCronExpr(expr string) string {
 //	@param keyword 搜索关键词
 //	@return []models.CronTask 搜索结果
 func (s *StrategyService) SearchCronTasks(keyword string) []models.CronTask {
-	return agent.NewCronTaskApi().SearchTasks(keyword)
+	return agent.NewCronTaskApi().SearchTasks(keyword, 0)
 }
 
 // CalculateNextRunTime 根据 Cron 表达式计算下一次运行时间
@@ -677,7 +677,7 @@ func (s *StrategyService) GetAiRecommendStocksList(query models.AiRecommendStock
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *StrategyService) GetAiRecommendStocksTodayStats(date string, days int) *models.AiRecommendStocksTodayStatsData {
-	stats, err := stockapi.NewAiRecommendStocksService().GetAiRecommendStocksTodayStats(date, days)
+	stats, err := stockapi.NewAiRecommendStocksService().GetAiRecommendStocksTodayStats(date, days, 0)
 	if err != nil {
 		return &models.AiRecommendStocksTodayStatsData{}
 	}
@@ -686,7 +686,7 @@ func (s *StrategyService) GetAiRecommendStocksTodayStats(date string, days int) 
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *StrategyService) DeleteAiRecommendStocks(id uint) string {
-	err := stockapi.NewAiRecommendStocksService().DeleteAiRecommendStocks(id)
+	err := stockapi.NewAiRecommendStocksService().DeleteAiRecommendStocks(id, 0)
 	if err != nil {
 		return "删除失败"
 	}
@@ -695,7 +695,7 @@ func (s *StrategyService) DeleteAiRecommendStocks(id uint) string {
 
 // 拆分自 app_common.go（方法体逐字保留，接收者 a 换成 s）
 func (s *StrategyService) UpdateAiRecommendStocksAlert(id uint, enableAlert bool) string {
-	err := stockapi.NewAiRecommendStocksService().UpdateAiRecommendStocksAlert(id, enableAlert)
+	err := stockapi.NewAiRecommendStocksService().UpdateAiRecommendStocksAlert(id, 0, enableAlert)
 	if err != nil {
 		return "更新预警状态失败"
 	}

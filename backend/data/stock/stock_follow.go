@@ -299,7 +299,7 @@ func (receiver StockDataApi) GetFollowList(groupId int) *[]stockdata.FollowedSto
 		db.Dao.Model(&stockdata.FollowedStock{}).Order("sort asc,time desc").Find(&result)
 	} else {
 		infos := NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId)
-		codes := lo.FlatMap(infos, func(info stockdata.GroupStock, idx int) []string {
+		codes := lo.FlatMap(infos, func(info GroupStock, idx int) []string {
 			return []string{info.StockCode}
 		})
 		db.Dao.Model(&stockdata.FollowedStock{}).Where("stock_code in ?", codes).Order("sort asc,time desc").Find(&result)

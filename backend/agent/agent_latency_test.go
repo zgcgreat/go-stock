@@ -84,7 +84,7 @@ func TestDeepAgentsLatency(t *testing.T) {
 
 	// ---------- 阶段 4：系统提示词组装 ----------
 	t0 = time.Now()
-	sp := buildSelfEvolutionPrompt(deepAgentRootDir(), "你好，用一句话介绍你自己")
+	sp := buildSelfEvolutionPrompt(deepAgentRootDir(), "你好，用一句话介绍你自己", 0)
 	t.Logf("buildSelfEvolutionPrompt: %v, len=%d chars", time.Since(t0).Round(time.Microsecond), len(sp))
 
 	// ---------- 阶段 5：Agent 构建（含模型工厂） ----------

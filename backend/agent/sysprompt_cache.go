@@ -1,13 +1,13 @@
 package agent
 
 import (
+	stockdata "go-stock/backend/data"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"go-stock/backend/data/assistant"
 	newsapi "go-stock/backend/data/news"
 	"go-stock/backend/logger"
 )
@@ -484,6 +484,7 @@ func getCachedPromptTemplateWithTokens(userID uint, id int) (string, int) {
 		return "", 0
 	}
 	content := tmpl.Content
+	version := tmpl.Version
 	tokens := estimateTokens(content)
 
 	promptTemplateCacheMu.Lock()

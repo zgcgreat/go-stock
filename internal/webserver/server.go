@@ -114,6 +114,10 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/stocks/price-info", handlers.GetStockPriceInfo)
 			// 037 上游同步：股票代码→行业/概念映射（信号面板板块/概念过滤数据源）
 			protected.GET("/stocks/board-info", handlers.GetStockBoardInfoListHandler)
+			// 045 上游同步：K线订单流/筹码分布 + 关注股票信息（须在 /stocks/:code 通配前注册）
+			protected.GET("/stocks/order-flow", handlers.GetStockOrderFlowHandler)
+			protected.GET("/stocks/order-flow/price-dist", handlers.GetStockOrderFlowPriceDistHandler)
+			protected.GET("/stocks/follow-infos", handlers.GetFollowStockInfosHandler)
 			protected.GET("/stocks/:code", handlers.GetStockByCode)
 			protected.GET("/stocks/:code/kline", handlers.GetStockKLine)
 			protected.GET("/stocks/:code/kline/page", handlers.GetStockKLinePage)

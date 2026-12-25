@@ -1,39 +1,39 @@
 {
-  "currentPhase": 8,
+  "currentPhase": 4,
   "gates": {
     "G0": {
       "passed": true,
-      "at": "2026-12-13T05:32:12.833Z",
+      "at": "2026-12-19T04:05:04.503Z",
       "type": "auto"
     },
     "G1": {
       "passed": true,
-      "at": "2026-12-13T05:32:13.082Z",
+      "at": "2026-12-19T04:05:32.439Z",
       "type": "auto"
     },
     "G2": {
       "passed": true,
-      "at": "2026-12-13T05:32:13.211Z",
+      "at": "2026-12-19T04:06:20.691Z",
       "type": "manual"
     },
     "G2.5": {
       "passed": true,
-      "at": "2026-12-13T05:32:13.466Z",
+      "at": "2026-12-19T04:06:20.819Z",
       "type": "manual"
     },
     "G3": {
       "passed": true,
-      "at": "2026-12-13T05:32:13.868Z",
+      "at": "2026-12-19T04:08:08.016Z",
       "type": "manual"
     },
     "G3.5": {
       "passed": true,
-      "at": "2026-12-13T05:32:14.124Z",
+      "at": "2026-12-19T04:08:20.964Z",
       "type": "manual"
     },
     "G4": {
       "passed": true,
-      "at": "2026-12-13T06:21:55.881Z",
+      "at": "2026-12-19T04:08:36.107Z",
       "type": "auto"
     },
     "G5": {
@@ -64,28 +64,28 @@
   },
   "outputs": {
     "00-strategy.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\00-strategy.md",
-      "at": "2026-12-13T05:32:12.830Z"
+      "path": "e:\\LLM\\go-stock\\.devflow\\045-upstream-sync-2026-12-19\\00-strategy.md",
+      "at": "2026-12-19T04:05:04.501Z"
     },
     "01-analysis.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\01-analysis.md",
-      "at": "2026-12-13T05:32:13.079Z"
+      "path": "e:\\LLM\\go-stock\\.devflow\\045-upstream-sync-2026-12-19\\01-analysis.md",
+      "at": "2026-12-19T04:05:32.437Z"
     },
     "01b-context.md": {
       "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\01b-context.md",
       "at": "2026-12-13T05:32:13.460Z"
     },
     "02-design.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\02-design.md",
-      "at": "2026-12-13T05:32:13.862Z"
+      "path": "e:\\LLM\\go-stock\\.devflow\\045-upstream-sync-2026-12-19\\02-design.md",
+      "at": "2026-12-19T04:08:08.009Z"
     },
     "02a-variants.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\02a-variants.md",
-      "at": "2026-12-13T05:32:14.117Z"
+      "path": "e:\\LLM\\go-stock\\.devflow\\045-upstream-sync-2026-12-19\\02a-variants.md",
+      "at": "2026-12-19T04:08:20.957Z"
     },
     "03-tasks.md": {
-      "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\03-tasks.md",
-      "at": "2026-12-13T06:21:55.879Z"
+      "path": "e:\\LLM\\go-stock\\.devflow\\045-upstream-sync-2026-12-19\\03-tasks.md",
+      "at": "2026-12-19T04:08:36.104Z"
     },
     "04-wave-logs.md": {
       "path": "E:\\LLM\\go-stock\\.devflow\\044-upstream-full-sync-2026-12-13\\04-wave-logs.md",
@@ -112,27 +112,27 @@
   "skips": [],
   "approvals": {
     "G2": {
-      "note": "用户三决策：Strict/043检查点/跟随上游架构（原话12-13 12:55）",
-      "noteHash": "e939462cff50f714",
-      "at": "2026-12-13T05:32:13.209Z",
+      "note": "用户2026-12-19确认：Strict全量 / 安装GitNexus / 沿用044口径（先检查点+全量跟随架构+保留隔离与VIP改造）",
+      "noteHash": "b50ac4eebbd9a79d",
+      "at": "2026-12-19T04:06:20.689Z",
       "via": "cli"
     },
     "G2.5": {
-      "note": "5/5关键决策CONFIRMED",
-      "noteHash": "71c36360093cdaa8",
-      "at": "2026-12-13T05:32:13.465Z",
+      "note": "用户2026-12-19确认沿用044口径：3-way merge跟随上游架构，不跳过架构重构",
+      "noteHash": "7bc57aa7c61f8923",
+      "at": "2026-12-19T04:06:20.817Z",
       "via": "cli"
     },
     "G3": {
-      "note": "用户选V1全量跟随架构",
-      "noteHash": "e67e152dc00ccaf9",
-      "at": "2026-12-13T05:32:13.867Z",
+      "note": "用户确认沿用044口径：全量跟随上游架构，3-way merge，保留隔离/VIP/布局",
+      "noteHash": "5a867eb972299b4a",
+      "at": "2026-12-19T04:08:08.015Z",
       "via": "cli"
     },
     "G3.5": {
-      "note": "V1胜出",
-      "noteHash": "4c03348054e1ad94",
-      "at": "2026-12-13T05:32:14.123Z",
+      "note": "沿用044口径：全量跟随上游架构",
+      "noteHash": "051df5c8877fddf7",
+      "at": "2026-12-19T04:08:20.963Z",
       "via": "cli"
     },
     "G5": {
@@ -157,5 +157,5 @@
   "aiContextDoc": null,
   "lastIntelScan": null,
   "createdAt": "2026-12-13T05:32:12.586Z",
-  "updatedAt": "2026-12-13T06:41:07.208Z"
+  "updatedAt": "2026-12-19T04:08:36.301Z"
 }

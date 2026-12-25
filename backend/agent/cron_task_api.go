@@ -1,16 +1,13 @@
 package agent
 
 import (
+	stockdata "go-stock/backend/data"
 	"context"
 	"encoding/json"
 	"fmt"
-	"go-stock/backend/data/assistant"
-	stockcode "go-stock/backend/data/code"
 	llmapi "go-stock/backend/data/llm"
 	newsapi "go-stock/backend/data/news"
 	stockapi "go-stock/backend/data/stock"
-	toolkit "go-stock/backend/data/toolkit"
-	toolsapi "go-stock/backend/data/tools"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"

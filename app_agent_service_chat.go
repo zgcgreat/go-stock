@@ -24,10 +24,14 @@ import (
 // AI 对话流式调用与新闻 AI 解读（从 app_agent_service.go 拆分，同包同名方法，函数体逐字保留）
 
 func (s *AgentService) getAiTools() []toolkit.Tool {
-	s.app.toolsOnce.Do(func() {
-		s.app.AiTools = toolsapi.Tools(s.app.AiTools)
-	})
-	return s.app.AiTools
+	// 045: HEAD app.go 的 AiTools 为 []data.Tool，llm 子包期望 []toolkit.Tool（结构一致），显式转换
+	out := make([]toolkit.Tool, 0, len(s.app.AiTools))
+	for _, t := range s.app.AiTools {
+		out = append(out, toolkit.Tool{Type: t.Type, Function: toolkit.ToolFunction{
+			Name: t.Function.Name, Description: t.Function.Description,
+		}})
+	}
+	return toolsapi.Tools(out)
 }
 
 // PromptPlazaRequest 以 Go 后端代理的方式请求提示词广场 API，
@@ -116,9 +120,9 @@ func (s *AgentService) NewChatStream(stock, stockCode, question string, aiConfig
 	}()
 	var msgs <-chan map[string]any
 	if enableTools {
-		msgs = llmapi.NewDeepSeekOpenAi(s.app.ctx, aiConfigId).NewChatStream(stock, stockCode, question, sysPromptId, s.app.getAiTools(), think)
+		msgs = llmapi.NewDeepSeekOpenAi(s.app.ctx, aiConfigId).NewChatStream(stock, stockCode, question, sysPromptId, s.app.AiTools, think)
 	} else {
-		msgs = llmapi.NewDeepSeekOpenAi(s.app.ctx, aiConfigId).NewChatStream(stock, stockCode, question, sysPromptId, []toolkit.Tool{}, think)
+		msgs = llmapi.NewDeepSeekOpenAi(s.app.ctx, aiConfigId).NewChatStream(stock, stockCode, question, sysPromptId, []data.Tool{}, think)
 	}
 	for msg := range msgs {
 		runtime.EventsEmit(s.app.ctx, "newChatStream", msg)

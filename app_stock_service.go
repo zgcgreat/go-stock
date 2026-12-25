@@ -329,7 +329,7 @@ func (s *StockService) GetFollowedFundPaged(pageIndex, pageSize int, keyword str
 }
 
 func (s *StockService) AddGroup(group data.Group) string {
-	ok := stockapi.NewStockGroupApi(db.Dao).AddGroup(group)
+	ok := stockapi.NewStockGroupApi(db.Dao).AddGroup(stockapi.Group{Name: group.Name, Sort: group.Sort}, 0)
 	if ok {
 		return "添加成功"
 	} else {
@@ -337,17 +337,17 @@ func (s *StockService) AddGroup(group data.Group) string {
 	}
 }
 
-func (s *StockService) GetGroupList() []data.Group {
+func (s *StockService) GetGroupList() []stockapi.Group {
 	return stockapi.NewStockGroupApi(db.Dao).GetGroupList()
 }
 
 func (s *StockService) UpdateGroupSort(id int, newSort int) bool {
-	return stockapi.NewStockGroupApi(db.Dao).UpdateGroupSort(id, newSort)
+	return stockapi.NewStockGroupApi(db.Dao).UpdateGroupSort(id, newSort, 0)
 }
 
 // UpdateGroup 修改分组名称
 func (s *StockService) UpdateGroup(id int, name string) string {
-	ok := stockapi.NewStockGroupApi(db.Dao).UpdateGroup(id, name)
+	ok := stockapi.NewStockGroupApi(db.Dao).UpdateGroup(id, name, 0)
 	if ok {
 		return "修改成功"
 	}
@@ -358,17 +358,17 @@ func (s *StockService) InitializeGroupSort() bool {
 	return stockapi.NewStockGroupApi(db.Dao).InitializeGroupSort()
 }
 
-func (s *StockService) GetGroupStockList(groupId int) []data.GroupStock {
+func (s *StockService) GetGroupStockList(groupId int) []stockapi.GroupStock {
 	return stockapi.NewStockGroupApi(db.Dao).GetGroupStockByGroupId(groupId)
 }
 
 // GetAllGroupStocks 返回全部分组-股票归属记录（含分组信息），供前端「全部」标签页表格渲染分组列。
-func (s *StockService) GetAllGroupStocks() []data.GroupStock {
+func (s *StockService) GetAllGroupStocks() []stockapi.GroupStock {
 	return stockapi.NewStockGroupApi(db.Dao).GetAllGroupStocks()
 }
 
 func (s *StockService) AddStockGroup(groupId int, stockCode string) string {
-	ok := stockapi.NewStockGroupApi(db.Dao).AddStockGroup(groupId, stockCode)
+	ok := stockapi.NewStockGroupApi(db.Dao).AddStockGroup(groupId, stockCode, 0)
 	if ok {
 		return "添加成功"
 	} else {
@@ -377,7 +377,7 @@ func (s *StockService) AddStockGroup(groupId int, stockCode string) string {
 }
 
 func (s *StockService) RemoveStockGroup(code, name string, groupId int) string {
-	ok := stockapi.NewStockGroupApi(db.Dao).RemoveStockGroup(code, name, groupId)
+	ok := stockapi.NewStockGroupApi(db.Dao).RemoveStockGroup(code, name, groupId, 0)
 	if ok {
 		return "移除成功"
 	} else {
@@ -386,7 +386,7 @@ func (s *StockService) RemoveStockGroup(code, name string, groupId int) string {
 }
 
 func (s *StockService) RemoveGroup(groupId int) string {
-	ok := stockapi.NewStockGroupApi(db.Dao).RemoveGroup(groupId)
+	ok := stockapi.NewStockGroupApi(db.Dao).RemoveGroup(groupId, 0)
 	if ok {
 		return "移除成功"
 	} else {

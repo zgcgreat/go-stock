@@ -9,7 +9,6 @@ package agent
 //   - 按模板 ID 分组批量 UPDATE，重复执行不产生额外变更
 
 import (
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -45,7 +44,7 @@ func (r BackfillResult) String() string {
 
 // backfillTemplates 加载模板并按类型拆分。
 func backfillTemplates() (sys, usr []models.PromptTemplate) {
-	for _, t := range loadPromptTemplatesCached() {
+	for _, t := range loadPromptTemplatesCached(0) {
 		c := strings.TrimSpace(t.Content)
 		if c == "" {
 			continue

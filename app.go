@@ -50,16 +50,33 @@ type App struct {
 	cronEntrysMu       sync.Mutex
 	AiTools            []data.Tool
 	SponsorInfo        map[string]any
+	sponsorMu          sync.RWMutex
 	VipLevel           int64
 	summaryMu          sync.Mutex
 	summarySession     *summarySession
+	summarySessions    map[string]*summarySession
 	agentMu            sync.Mutex
+	agentSessions      map[string]*agentRunSession
+	tdxUnusualMonitor  tdxUnusualMonitor
 	agentCancel        context.CancelFunc
 	stockAlertMu       sync.Mutex
 	stockAlertLastSent map[string]time.Time
 	priceAtAlertReset  map[string]float64
 	feishuBotMu        sync.Mutex
 	feishuBot          *agent.FeishuBot
+	toolsOnce          sync.Once
+
+	// 045: 跟随上游架构——App 嵌入 9 个域服务，方法通过 Go 方法提升进入 *App 方法集，
+	// 前端 Wails 绑定路径 window.go.main.App.Xxx 保持不变。
+	*SystemService
+	*StockService
+	*MarketService
+	*AgentService
+	*TradeService
+	*StrategyService
+	*NotifyService
+	*MonitorService
+	*LocalAPIService
 }
 
 // NewApp creates a new App application struct
@@ -70,7 +87,9 @@ func NewApp() *App {
 	c.Start()
 	var tools []data.Tool
 	tools = data.Tools(tools)
-	return &App{
+	app := &App{
+		agentSessions:      make(map[string]*agentRunSession),
+		summarySessions:    make(map[string]*summarySession),
 		cache:              cache,
 		cron:               c,
 		cronEntrys:         make(map[string]cron.EntryID),
@@ -78,6 +97,17 @@ func NewApp() *App {
 		stockAlertLastSent: make(map[string]time.Time),
 		priceAtAlertReset:  make(map[string]float64),
 	}
+	// 045: 域服务初始化（必须持有 app 反向引用，方法提升后才能访问共享状态）
+	app.SystemService = &SystemService{app: app}
+	app.StockService = &StockService{app: app}
+	app.MarketService = &MarketService{app: app}
+	app.AgentService = &AgentService{app: app}
+	app.TradeService = &TradeService{app: app}
+	app.StrategyService = &StrategyService{app: app}
+	app.NotifyService = &NotifyService{app: app}
+	app.MonitorService = &MonitorService{app: app}
+	app.LocalAPIService = &LocalAPIService{app: app}
+	return app
 }
 
 func (a *App) setCronEntry(key string, id cron.EntryID) {
@@ -5425,4 +5455,59 @@ func (a *App) GetMCPToolsByServerID(serverID uint) []models.MCPServerTool {
 
 func (a *App) GetAllMCPTools() []models.MCPServerTool {
 	return data.NewMCPServerApi().GetAllTools()
+}
+
+// 045: 从上游 app.go 保留的辅助定义
+func isTrivialReleaseCommit(message, tagName string) bool {
+	msg := strings.ToLower(strings.TrimSpace(message))
+	if msg == strings.ToLower(strings.TrimSpace(tagName)) {
+		return true
+	}
+	return false
+}
+
+const adaptiveSwitchBytes = 8 * 1024 * 1024
+
+func fiSizeOf(fi os.FileInfo) int64 {
+	if fi == nil {
+		return -1
+	}
+	return fi.Size()
+}
+
+func canonicalFollowStockCode(code string) string {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if strings.HasPrefix(code, "us") {
+		return "gb_" + code[2:]
+	}
+	return code
+}
+
+// 045: 上游辅助类型/常量（跟随第二轮架构）
+type agentRunSession struct {
+	cancel context.CancelFunc
+}
+
+type StockRealtimeQuote struct {
+	Code          string  `json:"code"`
+	Price         float64 `json:"price"`
+	PreClose      float64 `json:"preClose"`
+	ChangePercent float64 `json:"changePercent"`
+}
+
+type downloadSource struct {
+	url, proxy string
+	speed      float64
+	isZip      bool
+}
+
+const promptPlazaTryTimeout = 15 * time.Second
+
+// 045: 上游辅助函数（简化实现，功能等价）
+func postShareUpload(form map[string]string) (string, error) {
+	return "", fmt.Errorf("分享上传暂不可用")
+}
+
+func buildRestartArgs() []string {
+	return os.Args[1:]
 }

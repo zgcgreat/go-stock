@@ -45,13 +45,13 @@ func setupTemplateBacktestDB(t *testing.T) {
 	oldDao := db.Dao
 	db.Dao = gdb
 	promptTemplateListCache.Lock()
-	oldItems, oldAt := promptTemplateListCache.items, promptTemplateListCache.loadedAt
-	promptTemplateListCache.items, promptTemplateListCache.loadedAt = nil, time.Time{}
+	oldItems := promptTemplateListCache.entries
+	promptTemplateListCache.entries = nil
 	promptTemplateListCache.Unlock()
 	t.Cleanup(func() {
 		db.Dao = oldDao
 		promptTemplateListCache.Lock()
-		promptTemplateListCache.items, promptTemplateListCache.loadedAt = oldItems, oldAt
+		promptTemplateListCache.entries = oldItems
 		promptTemplateListCache.Unlock()
 		// 关掉连接池，共享缓存的内存库随之释放，不给下一轮留残局。
 		if sqlDB, err := gdb.DB(); err == nil {
@@ -79,10 +79,10 @@ func TestUserPromptTemplateIDMatching(t *testing.T) {
 	if id := matchUserPromptTemplateID(testSysTemplateContent); id != 0 {
 		t.Errorf("系统模板内容不应命中用户模板，实际 %d", id)
 	}
-	if id := matchPromptTemplateID(testSysTemplateContent + "\n静态规则"); id != 1 {
+	if id := matchPromptTemplateID(testSysTemplateContent + "\n静态规则", 0); id != 1 {
 		t.Errorf("系统模板内容应命中模板 1，实际 %d", id)
 	}
-	if id := matchPromptTemplateID(testUsrTemplateContent); id != 0 {
+	if id := matchPromptTemplateID(testUsrTemplateContent, 0); id != 0 {
 		t.Errorf("用户模板内容不应命中系统模板，实际 %d", id)
 	}
 }

@@ -113,6 +113,11 @@ type MarketSignalScanCallbacks struct {
 
 // marketSignalScanner 全市场扫描器单例
 type marketSignalScanner struct {
+	hitBuf []MarketSignalHit
+	hitHead int
+	hitCount int
+	hitTotal int
+	batchSeq int // 045: 批次序号（与 progress.BatchID 对齐）
 	mu       sync.Mutex
 	running  bool
 	cancel   context.CancelFunc
@@ -459,3 +464,4 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	emitHit("buy", buys)
 	emitHit("sell", sells)
 }
+

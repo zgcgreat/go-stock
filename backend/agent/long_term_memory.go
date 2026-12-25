@@ -20,10 +20,9 @@ package agent
 // 持久化路径：<exe_dir>/memory/.vectorstore/ltm/（独立于知识库的 kb/，见 vectorstore.go）
 
 import (
+	"strconv"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,8 +30,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -795,241 +792,10 @@ var ltmPruneRunning atomic.Bool
 
 // pruneLongTermMemoryAsync 后台执行保留策略清理（幂等去重：已有清理在跑则跳过）。
 // force=true 时绕过 24 小时防抖（设置变更后需要立即生效）。
-func pruneLongTermMemoryAsync(force bool) {
-	if !ltmPruneRunning.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer func() {
-			ltmPruneRunning.Store(false)
-			if r := recover(); r != nil {
-				logger.SugaredLogger.Errorf("pruneLongTermMemory panic: %v", r)
-			}
-		}()
-		if err := pruneLongTermMemory(force); err != nil {
-			logger.SugaredLogger.Warnf("长期记忆保留策略清理失败: %v", err)
-		}
-	}()
-}
-
-// TriggerLongTermMemoryPrune 触发一次长期记忆保留策略清理（确保向量库已初始化）。
-// 异步执行，不阻塞调用方；用于设置修改后立即生效。
-func TriggerLongTermMemoryPrune() {
-	initLongTermMemoryStore()
-	pruneLongTermMemoryAsync(true)
-}
-
-// pruneLongTermMemory 按保留策略清理长期记忆旧记录：
-//   - 超过保留天数（Settings.LongTermMemoryRetentionDays，<=0 用默认 90）的记录删除
-//   - 总条数超过上限（Settings.LongTermMemoryMaxCount，<=0 用默认 10000）时从最旧开始删除
-//
-// chromem-go 的 Collection 没有文档枚举接口，因此并行扫描 ltm 持久化目录解码文档，
-// 取 (ID, date) 排序后调用 Delete(ids...) 落盘删除（同步移除磁盘文件）。
-// force=false 时：24 小时内清理过且未超上限则跳过扫描；force=true（设置变更）不受防抖限制。
-func pruneLongTermMemory(force bool) error {
-	coll := longTermMemoryColl
-	if coll == nil {
-		return nil
-	}
-	maxCount := data.GetLongTermMemoryMaxCount()
-	retentionDays := data.GetLongTermMemoryRetentionDays()
-	if maxCount <= 0 && retentionDays <= 0 {
-		return nil
-	}
-	count := coll.Count()
-	if count == 0 {
-		return nil
-	}
-	if !force && count <= maxCount && ltmPrunedRecently() {
-		return nil
-	}
-
-	docs, err := scanLTMDocInfos()
-	if err != nil {
-		return err
-	}
-	if len(docs) == 0 {
-		return nil
-	}
-
-	// 按 date 升序（无 date 的排最后，视为最新保留）
-	sort.Slice(docs, func(i, j int) bool {
-		if docs[i].date == docs[j].date {
-			return docs[i].id < docs[j].id
-		}
-		if docs[i].date == "" {
-			return false
-		}
-		if docs[j].date == "" {
-			return true
-		}
-		return docs[i].date < docs[j].date
-	})
-
-	var delIDs []string
-	if retentionDays > 0 {
-		cutoff := time.Now().AddDate(0, 0, -retentionDays).Format("2006-01-02")
-		for _, d := range docs {
-			if d.date != "" && d.date < cutoff {
-				delIDs = append(delIDs, d.id)
-			}
-		}
-	}
-	remaining := len(docs) - len(delIDs)
-	if maxCount > 0 && remaining > maxCount {
-		// docs 已按 date 升序，从剩余部分最旧的开始继续删
-		for _, d := range docs[len(delIDs):] {
-			if remaining <= maxCount {
-				break
-			}
-			delIDs = append(delIDs, d.id)
-			remaining--
-		}
-	}
-
-	if len(delIDs) == 0 {
-		_ = markLTMPruned()
-		return nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	if err := coll.Delete(ctx, nil, nil, delIDs...); err != nil {
-		return fmt.Errorf("删除过期记录失败: %w", err)
-	}
-	logger.SugaredLogger.Infof("长期记忆保留策略清理完成: 删除 %d 条，保留 %d 条（上限=%d，保留天数=%d）",
-		len(delIDs), count-len(delIDs), maxCount, retentionDays)
-	_ = markLTMPruned()
-	return nil
-}
-
-// ltmDocInfo 保留策略扫描所需的文档摘要
-type ltmDocInfo struct {
-	id   string
-	date string // metadata "date"（YYYY-MM-DD），缺失时从 ID 前缀兜底
-}
-
 // scanLTMDocInfos 并行扫描 ltm 持久化目录，解码文档取 (ID, date)。
 // 解码失败的文档跳过并记 Debug 日志（不阻断清理）。
-func scanLTMDocInfos() ([]ltmDocInfo, error) {
-	dir := filepath.Join(ltmStorePath(), hash2hex(longTermMemoryCollectionName))
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if strings.HasPrefix(name, "00000000") {
-			continue // collection 元数据文件
-		}
-		if strings.HasSuffix(name, ".gob") || strings.HasSuffix(name, ".gob.gz") {
-			files = append(files, filepath.Join(dir, name))
-		}
-	}
-	if len(files) == 0 {
-		return nil, nil
-	}
-
-	results := make([]ltmDocInfo, len(files))
-	var (
-		mu    sync.Mutex
-		nextI int
-		wg    sync.WaitGroup
-	)
-	worker := func() {
-		defer wg.Done()
-		for {
-			mu.Lock()
-			i := nextI
-			nextI++
-			mu.Unlock()
-			if i >= len(files) {
-				return
-			}
-			info, err := readLTMDocInfo(files[i])
-			if err != nil {
-				logger.SugaredLogger.Debugf("保留策略: 解码文档失败，跳过 %s: %v", filepath.Base(files[i]), err)
-				continue
-			}
-			results[i] = info
-		}
-	}
-	conc := runtime.NumCPU()
-	if conc > migrationMaxConcurrency {
-		conc = migrationMaxConcurrency
-	}
-	if conc < 2 {
-		conc = 2
-	}
-	wg.Add(conc)
-	for i := 0; i < conc; i++ {
-		go worker()
-	}
-	wg.Wait()
-
-	out := make([]ltmDocInfo, 0, len(files))
-	for _, r := range results {
-		if r.id != "" {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-// readLTMDocInfo 解码单个文档文件取 (ID, date)，兼容压缩（.gob.gz）与未压缩（.gob）格式
-func readLTMDocInfo(path string) (ltmDocInfo, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return ltmDocInfo{}, err
-	}
-	defer func() { _ = f.Close() }()
-
-	var r io.Reader = f
-	if strings.HasSuffix(path, ".gz") {
-		gz, err := gzip.NewReader(f)
-		if err != nil {
-			return ltmDocInfo{}, err
-		}
-		defer func() { _ = gz.Close() }()
-		r = gz
-	}
-	var doc chromem.Document
-	if err := gob.NewDecoder(r).Decode(&doc); err != nil {
-		return ltmDocInfo{}, err
-	}
-
-	date := doc.Metadata["date"]
-	if date == "" {
-		// 兜底：文档 ID 格式为 YYYY-MM-DD_<ts>_<idx>
-		if parts := strings.SplitN(doc.ID, "_", 2); len(parts) > 0 && len(parts[0]) == 10 && parts[0][4] == '-' {
-			date = parts[0]
-		}
-	}
-	return ltmDocInfo{id: doc.ID, date: date}, nil
-}
-
-// ltmPruneMarkerPath 清理标记文件路径
 func ltmPruneMarkerPath() string {
 	return filepath.Join(ltmStorePath(), ltmPruneMarkerFile)
 }
 
 // ltmPrunedRecently 最近 24 小时内是否清理过（以标记文件修改时间为准）
-func ltmPrunedRecently() bool {
-	fi, err := os.Stat(ltmPruneMarkerPath())
-	if err != nil {
-		return false
-	}
-	return time.Since(fi.ModTime()) < ltmPruneMinInterval
-}
-
-// markLTMPruned 写入清理标记（仅记录时间，读取方以文件修改时间判断）
-func markLTMPruned() error {
-	return os.WriteFile(ltmPruneMarkerPath(), []byte(time.Now().Format(time.RFC3339)), 0o600)
-}

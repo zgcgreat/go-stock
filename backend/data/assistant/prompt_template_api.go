@@ -400,31 +400,12 @@ func (t PromptTemplateApi) SavePromptTemplate(template models.PromptTemplate) (*
 	return &out, nil
 }
 
-func (t PromptTemplateApi) GetPromptTemplateByID(id int) string {
-	prompt := &models.PromptTemplate{}
-	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
-	logger.SugaredLogger.Infof("GetPromptTemplateByID:%d %s", id, prompt.Content)
-	return prompt.Content
-}
-
-// GetPromptTemplateByIDWithVersion 按 ID 读取模板内容与版本号，供推荐/回测按提示词版本归因。
-func (t PromptTemplateApi) GetPromptTemplateByIDWithVersion(id int) (string, int) {
-	prompt := &models.PromptTemplate{}
-	db.Dao.Model(&models.PromptTemplate{}).Where("id=?", id).First(prompt)
-	return prompt.Content, prompt.Version
-}
-
-// ShortPromptHash 计算策略提示词的稳定短哈希（SHA-256 前 16 位十六进制）。
-// 计算前对空白做归一化，避免无关空白差异把同一提示词判为不同版本；空串返回空。
-func ShortPromptHash(s string) string {
-	norm := strings.Join(strings.Fields(s), " ")
-	if norm == "" {
-		return ""
+func notifyPromptTemplateChanged(id int) {
+	if OnPromptTemplateChanged != nil && id > 0 {
+		OnPromptTemplateChanged(id)
 	}
-	sum := sha256.Sum256([]byte(norm))
-	return hex.EncodeToString(sum[:8])
 }
 
-func NewPromptTemplateApi() *PromptTemplateApi {
-	return &PromptTemplateApi{}
-}
+
+// OnPromptTemplateChanged 045 恢复
+var OnPromptTemplateChanged func(id int)

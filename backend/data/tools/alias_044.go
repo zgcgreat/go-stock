@@ -15,11 +15,11 @@ import (
 
 type OpenAi = stockdata.OpenAi
 type DailyOperationPlanApi = signal.DailyOperationPlanApi
-type StockDataApi = stock.StockDataApi
+type StockDataApi = stockdata.StockDataApi
 type Group = stock.Group
 
 func NewDailyOperationPlanApi() *DailyOperationPlanApi   { return signal.NewDailyOperationPlanApi() }
-func NewStockDataApi() *StockDataApi                     { return stock.NewStockDataApi() }
+func NewStockDataApi() *StockDataApi                     { return stockdata.NewStockDataApi() }
 func NewStockGroupApi(dao *gorm.DB) *stock.StockGroupApi { return stock.NewStockGroupApi(dao) }
 func normalizeStockCode(codeStr string) string           { return code.NormalizeStockCode(codeStr) }
 

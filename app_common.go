@@ -824,3 +824,6 @@ func (a *App) GetAllConceptCodes() []map[string]string {
 func (a *App) GetBKConstituentStocks(bkCode string) []models.BKConstituentStock {
 	return data.NewBKConstituentsApi().GetBKConstituentStocks(bkCode)
 }
+
+// agentRunKeyKBQA 045: 知识库问答的 agent 会话 key
+const agentRunKeyKBQA = "__kbqa__"

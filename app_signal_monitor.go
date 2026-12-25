@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go-stock/backend/data"
 	"fmt"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -36,3 +37,7 @@ func (a *App) restartSignalMonitorTickCron(newSec int) {
 	a.setCronEntry("SignalMonitorTick", id)
 	logger.SugaredLogger.Infof("信号扫描节拍已更新为 %ds", newSec)
 }
+
+
+// dispatchOKXSignalTrades 036: OKX 信号自动交易派发入口
+var dispatchOKXSignalTrades = data.DispatchOKXSignalTrades

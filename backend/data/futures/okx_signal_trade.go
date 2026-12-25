@@ -617,7 +617,7 @@ func okxSignalTradeOne(r models.SignalRecord, cfg okxSignalTradeConf, amountUSDT
 
 	// 开仓门控（只拦开仓、不拦平仓）：方向模式 / 标的 1H 趋势态 / Mass Index 反转窗口 / 单日开仓上限。
 	// 放在反向平仓之后——被门控拦下的信号仍应把逆势持仓平掉，只是不再反手开新仓。
-	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated); reason != "" {
+	if reason := okxSignalOpenBlock(cfg, r.Kind, instId, simulated, r.UserID); reason != "" {
 		logger.SugaredLogger.Infof("OKX信号自动交易跳过[%s]: code=%s kind=%s %s", envLabel, r.Code, r.Kind, reason)
 		return
 	}
@@ -1307,7 +1307,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 守门 2：日限额
 	if cfg.SwapMaxPerDay > 0 {
-		if n := okxSwapCountToday(simulated); n >= cfg.SwapMaxPerDay {
+		if n := okxSwapCountToday(simulated, r.UserID); n >= cfg.SwapMaxPerDay {
 			return false, fmt.Sprintf("（换仓未触发：今日已换仓 %d 次达单日上限 %d 次）", n, cfg.SwapMaxPerDay)
 		}
 	}
@@ -1316,7 +1316,7 @@ func okxTrySwapForSlot(simulated bool, cfg okxSignalTradeConf, r models.SignalRe
 	}
 	// 补齐入场分并按（浮亏深度、入场分）排序：最弱的最先被评估
 	for i := range cands {
-		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId)
+		cands[i].entryScore = okxEntryScoreOf(simulated, cands[i].pos.InstId, r.UserID)
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].uplRatio != cands[j].uplRatio {

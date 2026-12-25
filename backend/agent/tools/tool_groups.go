@@ -83,10 +83,6 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetWorldBankIndicator":    GroupMarket,
 	"GetTreasuryExchangeRates": GroupMarket,
 
-	// 037 上游同步：世界银行宏观指标 / 美财政部汇率（公开数据）
-	"GetWorldBankIndicator":    GroupMarket,
-	"GetTreasuryExchangeRates": GroupMarket,
-
 	"QueryFutures": GroupMarket,
 
 	"QueryStockConnect": GroupMarket,
@@ -133,8 +129,6 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetBloombergMarketNews": GroupNewsResearch,
 
 	// 037 上游同步：Yahoo 个股新闻 / 彭博市场新闻（公开数据）
-	"SearchYahooStockNews":   GroupNewsResearch,
-	"GetBloombergMarketNews": GroupNewsResearch,
 
 	"SearchInvestor": GroupNewsResearch,
 

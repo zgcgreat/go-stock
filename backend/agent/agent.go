@@ -717,25 +717,6 @@ func UserRootDir(userID uint) string {
 }
 
 // hasAgentData 判断目录下是否已存在智能体数据，作为「老用户位置」的标记。
-func hasAgentData(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	for _, name := range []string{"skills", "memory", learningsDirName, soulFileName, memoryFileName} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func deepAgentRootDir() string {
-	return RootDir()
-}
-
-// toolResultTokenLimit 单次工具结果回灌模型的 token 上限。
-// 无损压缩后仍超出才做保结构的有损压缩（序列聚合/抽样），避免直接砍掉中间数据。
-const toolResultTokenLimit = 4000
 
 func errorRecoveryMiddleware() compose.ToolMiddleware {
 	return compose.ToolMiddleware{

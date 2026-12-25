@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"time"
 	"strings"
 	"unicode/utf8"
 
@@ -30,6 +31,7 @@ const optimisticFlushThreshold = 300
 // 返回（而非独立 reasoning_content 字段）。状态机跨分片剥离，内文一律作为
 // ReasoningContent 即时发送；流结束时仍未闭合的按思考处理。
 type reactTurnRouter struct {
+	now func() time.Time // 045: 测试注入时间源
 	send     func(*schema.Message) // 输出回调（生产为 safeSend(ch, m)，测试收集到切片）
 	fullResp *strings.Builder      // 正式回答累积（chat_memory 等下游使用）
 

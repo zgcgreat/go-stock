@@ -11,6 +11,7 @@ import (
 
 // DailyOperationPlan 每日操作计划
 type DailyOperationPlan struct {
+	UserID          uint      `json:"userId" gorm:"column:user_id;index"`    // 用户隔离：0=桌面端不限制
 	ID              uint      `json:"id" gorm:"primarykey"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
@@ -81,6 +82,9 @@ type DailyOperationPlanPageData struct {
 
 // DailyReview 每日复盘报告（AI 收盘后生成）
 type DailyReview struct {
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID    uint      `json:"userId" gorm:"column:user_id;index;uniqueIndex:idx_daily_review_unique"`
 	ID           uint       `json:"id" gorm:"primarykey"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`
@@ -110,6 +114,9 @@ type DailyReviewPageData struct {
 
 // MorningStrategy 盘前策略（AI 盘前生成）
 type MorningStrategy struct {
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	// UserID 用户隔离：桌面语义为 0，Web 端由服务端按登录用户注入（014 批次 T04）
+	UserID    uint      `json:"userId" gorm:"column:user_id;index;uniqueIndex:idx_morning_strategy_unique"`
 	ID           uint       `json:"id" gorm:"primarykey"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`

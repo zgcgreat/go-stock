@@ -53,6 +53,17 @@ const massScanLimit = 300
 const massScanMinBars = 150
 
 // MassZoneScanRequest 全市场 MASS 预警扫描请求
+type MassZoneScanRequest struct {
+	Markets       []string `json:"markets"`       // 市场范围：SH/SZ/BJ 任意组合；空=全部
+	Boards        []string `json:"boards"`        // 板块细分：main/gem/star/bj 任意组合；空=全部
+	Klt           string   `json:"klt"`           // K线周期：101=日K 1/5/15/30/60=分钟 102=周K；空=日K
+	MinTrendScore int      `json:"minTrendScore"` // 多头/上升趋势最低满足数（1~5，默认 3；大于自选个数时钳制到自选个数）
+	TrendChecks   []string `json:"trendChecks"`   // 自选趋势指标：ma_align/ma20_up/supertrend/adx/donchian；空=全部 5 个
+	MinZoneBars   int      `json:"minZoneBars"`   // 进入预警根数下限（一根K线=一个周期，0=不限）
+	MaxZoneBars   int      `json:"maxZoneBars"`   // 进入预警根数上限（一根K线=一个周期，0=不限）
+}
+
+// MassZoneHit 单条扫描命中
 type MassZoneHit struct {
 	StockCode  string  `json:"stockCode"`  // 带市场前缀（sh600519，TDX 格式）
 	Code       string  `json:"code"`       // 纯代码（600519）
@@ -77,6 +88,18 @@ type MassZoneHit struct {
 }
 
 // MassZoneScanProgress 扫描进度快照
+type MassZoneScanProgress struct {
+	Running    bool   `json:"running"`
+	Total      int    `json:"total"`
+	Scanned    int    `json:"scanned"`
+	Hits       int    `json:"hits"`
+	Current    string `json:"current"`
+	StartedAt  int64  `json:"startedAt"`
+	FinishedAt int64  `json:"finishedAt"`
+	Error      string `json:"error"`
+}
+
+// MassZoneScanCallbacks 扫描事件回调（由上层注入，桥接 EventsEmit）
 type MassZoneScanCallbacks struct {
 	OnProgress func(MassZoneScanProgress)
 	OnHit      func(MassZoneHit)

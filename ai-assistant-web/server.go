@@ -168,7 +168,7 @@ func (a *app) session(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		sessionId := r.URL.Query().Get("sessionId")
-		res, err := assistant.GetAiAssistantSession(sessionId)
+		res, err := assistant.GetAiAssistantSession(sessionId, 0)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -180,7 +180,7 @@ func (a *app) session(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 			return
 		}
-		if err := assistant.SaveAiAssistantSession(req.SessionId, req.Messages); err != nil {
+		if err := assistant.SaveAiAssistantSession(req.SessionId, 0, req.Messages); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -246,7 +246,20 @@ func (a *app) summaryChatStream(w http.ResponseWriter, r *http.Request) {
 	o := llmapi.NewDeepSeekOpenAi(ctx, req.AIConfigID)
 	var ch <-chan map[string]any
 	if req.EnableTools {
-		ch = o.NewSummaryStockNewsStreamWithTools(req.Question, sysPromptID, tools, req.Thinking, history, nil)
+		// 045: toolkit.Tool 与 data.Tool 结构一致，显式转换后传给 OpenAi 流接口
+		llmTools := make([]data.Tool, 0, len(tools))
+		for _, t := range tools {
+			llmTools = append(llmTools, data.Tool{Type: t.Type, Function: data.ToolFunction{
+				Name: t.Function.Name, Description: t.Function.Description,
+			}})
+			if t.Function.Parameters != nil {
+				llmTools[len(llmTools)-1].Function.Parameters = &data.FunctionParameters{
+					Type: t.Function.Parameters.Type, Properties: t.Function.Parameters.Properties,
+					Required: t.Function.Parameters.Required, AdditionalProperties: t.Function.Parameters.AdditionalProperties,
+				}
+			}
+		}
+		ch = o.NewSummaryStockNewsStreamWithTools(req.Question, sysPromptID, llmTools, req.Thinking, history, nil)
 	} else {
 		ch = o.NewSummaryStockNewsStream(req.Question, sysPromptID, req.Thinking, history, nil)
 	}

@@ -33,26 +33,6 @@ func signalHookMissing(name string) error {
 	return errors.New(msg)
 }
 
-// InitAnalyzeSentiment 初始化情感分析分词器（实现已拆至 backend/data/signal，经 SignalHooks 转发）。
-// 未注册时记录日志并跳过，不 panic；main.go 与留存测试代码无需改动。
-func InitAnalyzeSentiment() {
-	if SignalHooks.InitAnalyzeSentiment == nil {
-		logger.SugaredLogger.Warn("signal 子包未链接（钩子 InitAnalyzeSentiment 未注册），跳过情感分析初始化")
-		return
-	}
-	SignalHooks.InitAnalyzeSentiment()
-}
-
-// AnalyzeSentiment 判断文本的情感（实现已拆至 backend/data/signal，经 SignalHooks 转发）。
-// 新闻子包（backend/data/news）经本入口调用；未注册时返回零值并记录日志，不 panic。
-func AnalyzeSentiment(text string) models.SentimentResult {
-	if SignalHooks.AnalyzeSentiment == nil {
-		signalHookMissing("AnalyzeSentiment")
-		return models.SentimentResult{}
-	}
-	return SignalHooks.AnalyzeSentiment(text)
-}
-
 // ---- 供 signal 子包使用的包内函数导出包装（模式同 tdx_bridge.go；放在本域自己的文件里，便于多域并行拆分）----
 
 // IsAShareStock 判断通达信标的是否为 A 股个股（包内实现见 isAShareStock）。

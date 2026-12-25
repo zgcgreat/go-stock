@@ -163,7 +163,7 @@ func runReactWithAgent(ctx context.Context, reactAgent *react.Agent, messages []
 			// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 			go autoSaveRecommendRecords(ctx, question, final)
 			SendFinancialFactCheck(ctx, ch, final)
-			archiveAnalysisReport(question, final, React)
+			archiveAnalysisReport(ctx, question, final, React)
 			triggerPostTaskReflection(question, final, React, deepAgentRootDir())
 			triggerPositiveReflection(question, final, React, deepAgentRootDir())
 			if memoryService != nil {

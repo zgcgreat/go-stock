@@ -18,6 +18,13 @@ import (
 
 const bloombergMarketsRSS = "https://www.bloomberg.com/feeds/markets/news.rss"
 
+type BloombergNewsItem struct {
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	URL         string    `json:"url"`
+	PublishedAt time.Time `json:"publishedAt"`
+}
+
 type BloombergNewsAPI struct {
 	client  *resty.Client
 	feedURL string

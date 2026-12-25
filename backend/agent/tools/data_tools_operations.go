@@ -878,11 +878,11 @@ func getOperationsTools() []tool.BaseTool {
 					if name == "" {
 						continue
 					}
-					gid, err := findOrCreateGroupEino(name)
+					gid, err := findOrCreateGroupEino(name, 0)
 					if err != nil || gid <= 0 {
 						continue
 					}
-					if groupApi.AddStockGroup(gid, normalized) {
+					if groupApi.AddStockGroup(gid, normalized, 0) {
 						added = append(added, name)
 					}
 				}
@@ -951,7 +951,7 @@ func getOperationsTools() []tool.BaseTool {
 			allStocks := groupApi.GetAllGroupStocks()
 			stocksByGroup := map[int][]string{}
 			for _, gs := range allStocks {
-				stocksByGroup[int(gs.GroupId)] = append(stocksByGroup[int(gs.GroupId)], gs.StockCode)
+				stocksByGroup[int(gs.GroupID)] = append(stocksByGroup[int(gs.GroupID)], gs.StockCode)
 			}
 			if len(groups) == 0 {
 				return "暂无分组", nil
@@ -997,7 +997,7 @@ func getOperationsTools() []tool.BaseTool {
 					return fmt.Sprintf("✅ 分组「%s」已就绪（ID: %d）", name, g.ID), nil
 				}
 			}
-			if !groupApi.AddGroup(data.Group{Name: name, Sort: 1}) {
+			if !groupApi.AddGroup(stockapi.Group{Name: name, Sort: 1}, 0) {
 				return fmt.Sprintf("❌ 创建分组失败：%s", name), nil
 			}
 			for _, g := range groupApi.GetGroupList() {
@@ -1024,7 +1024,7 @@ func getOperationsTools() []tool.BaseTool {
 			if id <= 0 || name == "" {
 				return "❌ 参数 groupId 和 groupName 均不能为空。", nil
 			}
-			if stockapi.NewStockGroupApi(db.Dao).UpdateGroup(int(id), name) {
+			if stockapi.NewStockGroupApi(db.Dao).UpdateGroup(int(id), name, 0) {
 				return fmt.Sprintf("✅ 已将分组 ID=%d 重命名为「%s」", id, name), nil
 			}
 			return fmt.Sprintf("⚠️ 重命名失败（可能 ID=%d 不存在）", id), nil
@@ -1044,7 +1044,7 @@ func getOperationsTools() []tool.BaseTool {
 			if id <= 0 {
 				return "❌ 参数 groupId 不能为空。", nil
 			}
-			if stockapi.NewStockGroupApi(db.Dao).RemoveGroup(int(id)) {
+			if stockapi.NewStockGroupApi(db.Dao).RemoveGroup(int(id), 0) {
 				return fmt.Sprintf("✅ 已删除分组 ID=%d（其下归属已一并清除，股票未被取消关注）", id), nil
 			}
 			return fmt.Sprintf("⚠️ 删除分组失败（可能 ID=%d 不存在）", id), nil
@@ -1060,7 +1060,7 @@ func getOperationsTools() []tool.BaseTool {
 			"groupName": {Type: "string", Desc: "分组名称，不存在则自动创建。", Required: true},
 		},
 		func(args string) (string, error) {
-			return groupConceptAddStock(args, "group")
+			return groupConceptAddStock(args, "group", 0)
 		},
 	))
 
@@ -1073,7 +1073,7 @@ func getOperationsTools() []tool.BaseTool {
 			"groupName": {Type: "string", Desc: "分组名称", Required: true},
 		},
 		func(args string) (string, error) {
-			return groupConceptRemoveStock(args, "group")
+			return groupConceptRemoveStock(args, "group", 0)
 		},
 	))
 
@@ -1086,7 +1086,7 @@ func getOperationsTools() []tool.BaseTool {
 			"groupName":  {Type: "string", Desc: "分组名称，不存在则自动创建", Required: true},
 		},
 		func(args string) (string, error) {
-			return batchAddStocks(args, "group")
+			return batchAddStocks(args, "group", 0)
 		},
 	))
 
@@ -1202,7 +1202,7 @@ func getOperationsTools() []tool.BaseTool {
 			"conceptName": {Type: "string", Desc: "概念名称，不存在则自动去重创建", Required: true},
 		},
 		func(args string) (string, error) {
-			return groupConceptAddStock(args, "concept")
+			return groupConceptAddStock(args, "concept", 0)
 		},
 	))
 
@@ -1215,7 +1215,7 @@ func getOperationsTools() []tool.BaseTool {
 			"conceptName": {Type: "string", Desc: "概念名称", Required: true},
 		},
 		func(args string) (string, error) {
-			return groupConceptRemoveStock(args, "concept")
+			return groupConceptRemoveStock(args, "concept", 0)
 		},
 	))
 
@@ -1228,7 +1228,7 @@ func getOperationsTools() []tool.BaseTool {
 			"conceptName": {Type: "string", Desc: "概念名称，不存在则自动去重创建", Required: true},
 		},
 		func(args string) (string, error) {
-			return batchAddStocks(args, "concept")
+			return batchAddStocks(args, "concept", 0)
 		},
 	))
 
@@ -1317,7 +1317,7 @@ func getOperationsTools() []tool.BaseTool {
 			if clearExisting {
 				stocksByCode = map[string][]int{}
 				for _, gs := range groupApi.GetAllGroupStocks() {
-					stocksByCode[gs.StockCode] = append(stocksByCode[gs.StockCode], int(gs.GroupId))
+					stocksByCode[gs.StockCode] = append(stocksByCode[gs.StockCode], int(gs.GroupID))
 				}
 			}
 			ok, fail := 0, []string{}
@@ -1329,13 +1329,13 @@ func getOperationsTools() []tool.BaseTool {
 				}
 				normalized := normalizeStockCodeEino(rawCode)
 				// 查找/创建分组
-				gid, found := findGroupByNameEino(gName)
+				gid, found := findGroupByNameEino(gName, 0)
 				if !found {
-					if !groupApi.AddGroup(data.Group{Name: gName, Sort: 1}) {
+					if !groupApi.AddGroup(stockapi.Group{Name: gName, Sort: 1}, 0) {
 						fail = append(fail, rawCode)
 						continue
 					}
-					gid, found = findGroupByNameEino(gName)
+					gid, found = findGroupByNameEino(gName, 0)
 					if !found {
 						fail = append(fail, rawCode)
 						continue
@@ -1344,11 +1344,11 @@ func getOperationsTools() []tool.BaseTool {
 				if clearExisting {
 					for _, oldGid := range stocksByCode[normalized] {
 						if oldGid != gid {
-							groupApi.RemoveStockGroup(normalized, gName, oldGid)
+							groupApi.RemoveStockGroup(normalized, gName, oldGid, 0)
 						}
 					}
 				}
-				if groupApi.AddStockGroup(gid, normalized) {
+				if groupApi.AddStockGroup(gid, normalized, 0) {
 					ok++
 				} else {
 					fail = append(fail, rawCode)

@@ -1,9 +1,6 @@
 package data
 
 import (
-	"fmt"
-	"strings"
-
 	toolkit "go-stock/backend/data/toolkit"
 	"go-stock/backend/logger"
 )
@@ -139,7 +136,14 @@ func (h *TdxHookSet) getMACCapitalFlow(stockCode string) *MACCapitalFlowData {
 
 // SendToolCallLog 向前端推送一次工具调用日志（包内实现见 sendToolCallLog）。
 func SendToolCallLog(ctx *toolkit.ToolContext, toolName, args string) {
-	sendToolCallLog(ctx, toolName, args)
+	// toolkit.ToolContext 无 UserID；flat ToolContext 多隔离字段，按同名字段转换。
+	local := &ToolContext{
+		Question: ctx.Question, Messages: ctx.Messages, CurrentAIContent: ctx.CurrentAIContent,
+		ReasoningContentText: ctx.ReasoningContentText, CurrentCallID: ctx.CurrentCallID,
+		FuncName: ctx.FuncName, Ch: ctx.Ch, StreamResponseID: ctx.StreamResponseID,
+		Model: ctx.Model, Source: ctx.Source, SystemPrompt: ctx.SystemPrompt,
+	}
+	sendToolCallLog(local, toolName, args)
 }
 
 // ParallelStockToolSections 多只股票并行执行 fn 并按原顺序拼接非空片段（包内实现见 parallelStockToolSections）。
@@ -160,50 +164,4 @@ func AdjustFlagFromVariadic(adjustFlag ...string) string {
 // KlineCutoffKey 把 K 线 day 字段或 end 参数归一为可比较的时间键（包内实现见 klineCutoffKey）。
 func KlineCutoffKey(v string) string {
 	return klineCutoffKey(v)
-}
-
-// ---- K 线通用小工具（原样迁入自 tdx_kline_api.go）----
-// 以下两个纯函数并非通达信专有：klineCutoffKey 同时被 Yahoo 日线（yahoo_finance_api.go）与通达信分页使用，
-// adjustFlagFromVariadic 同时被 K 线降级链 FetchKLineWithFallback 与通达信使用，属于多数据源共用的 K 线基础设施，
-// 故留在 data 包；tdx 子包经上面的导出包装调用。
-
-// adjustFlagFromVariadic 从 variadic 参数中提取第一个复权标识，未提供时返回空串。
-func adjustFlagFromVariadic(adjustFlag ...string) string {
-	if len(adjustFlag) > 0 {
-		return adjustFlag[0]
-	}
-	return ""
-}
-
-// klineCutoffKey 把 K 线 day 字段或 end 参数归一为可比较的 "YYYY-MM-DD HH:MM" 键（无法识别返回空串）。
-// 同时支持：
-//   - MAC/东财 day 字段：2026-10-27、2026-10-27 14:35（MAC 分钟线到分钟精度）
-//   - 东财 end 参数：20261027（8 位）、20261027143500（14 位）
-func klineCutoffKey(v string) string {
-	s := strings.TrimSpace(v)
-	if s == "" {
-		return ""
-	}
-	// 形态一：已带分隔符的日期/时间
-	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
-		date := s[:10]
-		if len(s) >= 16 && (s[10] == ' ' || s[10] == 'T') {
-			return date + " " + s[11:16]
-		}
-		return date + " 00:00"
-	}
-	// 形态二：紧凑数字
-	digits := make([]byte, 0, 14)
-	for i := 0; i < len(s) && len(digits) < 14; i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			digits = append(digits, s[i])
-		}
-	}
-	switch len(digits) {
-	case 8:
-		return fmt.Sprintf("%s-%s-%s 00:00", digits[0:4], digits[4:6], digits[6:8])
-	case 14:
-		return fmt.Sprintf("%s-%s-%s %s:%s", digits[0:4], digits[4:6], digits[6:8], digits[8:10], digits[10:12])
-	}
-	return ""
 }

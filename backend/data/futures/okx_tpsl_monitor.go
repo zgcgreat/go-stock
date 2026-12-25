@@ -245,7 +245,7 @@ func okxTPSLMonitorLoop() {
 				res, err := CloseOKXSignalPositionForEnv(simulated, p.InstId, p.PosSide, p.Pos)
 				// 平仓流水：family=tpsl 与开仓（buysell）/反向平仓（reverse）区分，成功失败均记录
 				//（失败按指数退避重试、51169 冻结，不会刷屏）；参考价用持仓标记价。
-				closeRec := okxTPSLCloseRecord(simulated, p, action, roi, line)
+				closeRec := okxTPSLCloseRecord(simulated, p, action, roi, line, okxTPSLOwnerUserID(simulated, p.InstId))
 				if err != nil || res == nil || res.SCode != "0" {
 					msg := ""
 					if err != nil {

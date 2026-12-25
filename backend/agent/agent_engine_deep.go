@@ -160,7 +160,7 @@ func runDeepAgents(ctx context.Context, stockAiAgent *StockAiAgent, messages []*
 		// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 		go autoSaveRecommendRecords(ctx, question, final)
 		SendFinancialFactCheck(ctx, ch, final)
-		archiveAnalysisReport(question, final, DeepAgents)
+		archiveAnalysisReport(ctx, question, final, DeepAgents)
 		triggerPostTaskReflection(question, final, DeepAgents, deepAgentRootDir())
 		triggerPositiveReflection(question, final, DeepAgents, deepAgentRootDir())
 		if memoryService != nil {
@@ -367,7 +367,7 @@ func tryPlanExecute(ctx context.Context, stockAiAgent *StockAiAgent, messages []
 		// 推荐记录自动保存（默认开启，异步执行避免行情拉取阻塞收尾）：见 auto_recommend_saver.go
 		go autoSaveRecommendRecords(ctx, question, final)
 		SendFinancialFactCheck(ctx, ch, final)
-		archiveAnalysisReport(question, final, PlanExecute)
+		archiveAnalysisReport(ctx, question, final, PlanExecute)
 		triggerPostTaskReflection(question, final, PlanExecute, deepAgentRootDir())
 		triggerPositiveReflection(question, final, PlanExecute, deepAgentRootDir())
 		if memoryService != nil {
