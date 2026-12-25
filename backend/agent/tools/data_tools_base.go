@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -519,6 +520,53 @@ func getBaseTools() []tool.BaseTool {
 				return "参数 id 不能为空且必须为正整数", nil
 			}
 			result := assistant.NewPromptTemplateApi().DelPrompt(uint(id), 0)
+			return result, nil
+		},
+	))
+
+	tools = append(tools, NewDataToolWrapperWithCtx(
+		"SavePromptTemplate",
+		"创建或更新提示词模板。id > 0 时为更新已有模板，否则为新建。当用户想保存、创建或修改提示词模板时使用。",
+		map[string]*schema.ParameterInfo{
+			"id": {
+				Type:     "integer",
+				Desc:     "可选，模板 ID。提供时为更新，不提供时为新建",
+				Required: false,
+			},
+			"name": {
+				Type:     "string",
+				Desc:     "模板名称",
+				Required: true,
+			},
+			"content": {
+				Type:     "string",
+				Desc:     "模板内容",
+				Required: true,
+			},
+			"type": {
+				Type:     "string",
+				Desc:     "可选，模板类型（如 system/user）",
+				Required: false,
+			},
+		},
+		func(ctx context.Context, args string) (string, error) {
+			name := gjson.Get(args, "name").String()
+			content := gjson.Get(args, "content").String()
+			if name == "" {
+				return "参数 name 不能为空", nil
+			}
+			if content == "" {
+				return "参数 content 不能为空", nil
+			}
+			template := models.PromptTemplate{
+				Name:    name,
+				Content: content,
+				Type:    gjson.Get(args, "type").String(),
+			}
+			if id := gjson.Get(args, "id").Int(); id > 0 {
+				template.ID = int(id)
+			}
+			result := assistant.NewPromptTemplateApi().AddPrompt(template, agentUserID(ctx))
 			return result, nil
 		},
 	))

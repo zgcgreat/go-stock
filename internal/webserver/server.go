@@ -40,6 +40,8 @@ func NewWebServer(port string) *WebServer {
 	// 注册定时任务调度器回调到 handlers（避免 handlers ↔ webserver 循环导入）
 	handlers.CronSchedulerHooks.AddCronTask = GetScheduler().AddCronTask
 	handlers.CronSchedulerHooks.RemoveCronTask = GetScheduler().RemoveCronTask
+	// 046：将 backend/data.EmitEvent 接入 SSE 事件总线（OKX 公共行情推送）
+	handlers.SetupWebEventSink()
 
 	return server
 }
@@ -117,6 +119,11 @@ func (ws *WebServer) initRouter() {
 			// 045 上游同步：K线订单流/筹码分布 + 关注股票信息（须在 /stocks/:code 通配前注册）
 			protected.GET("/stocks/order-flow", handlers.GetStockOrderFlowHandler)
 			protected.GET("/stocks/order-flow/price-dist", handlers.GetStockOrderFlowPriceDistHandler)
+			// 046 上游同步：订单流盘后日报（只读；执行入口在 globalAdmin）
+			protected.GET("/orderflow/daily/report", handlers.GenerateOrderFlowReportHandler)
+			protected.GET("/orderflow/daily/data", handlers.GetOrderFlowDailyDataHandler)
+			protected.GET("/orderflow/daily/dates", handlers.ListOrderFlowDailyDatesWithStatusHandler)
+			protected.GET("/orderflow/daily/job-status", handlers.GetOrderFlowDailyJobStatusHandler)
 			protected.GET("/stocks/follow-infos", handlers.GetFollowStockInfosHandler)
 			protected.GET("/stocks/:code", handlers.GetStockByCode)
 			protected.GET("/stocks/:code/kline", handlers.GetStockKLine)
@@ -214,6 +221,8 @@ func (ws *WebServer) initRouter() {
 				// （signal_trade_record 无 user_id 维度，模型层也无法按用户过滤），
 				// 普通用户调用会连坐清空全站流水，故必须管理员专属。
 				globalAdmin.DELETE("/signals/trades", handlers.ClearSignalTradeRecordsHandler)
+				// 046：订单流盘后任务为全站级采集/落库操作，仅管理员可触发
+				globalAdmin.POST("/orderflow/daily/run", handlers.RunOrderFlowDailyJobForDateHandler)
 			}
 
 			// 010 同步：全市场信号扫描（进度/命中经 SSE 推送）+ 批量实时行情
@@ -271,6 +280,7 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/stocks/common-kline", handlers.GetStockCommonKLineHandler)
 			protected.GET("/market/latest-trading-day", handlers.GetLatestTradingDayHandler)
 			protected.GET("/market/is-trading-day", handlers.IsTradingDayHandler)
+			protected.GET("/market/us-stock-ranking", handlers.GetUSStockRankingHandler)
 
 			// 004 批3：SSE 事件总线（signalMonitorTick 节拍的 Web 载体）
 			protected.GET("/events/stream", handlers.EventsStreamHandler)
@@ -329,6 +339,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/okx/instruments", handlers.GetOkxInstrumentsHandler)
 			protected.GET("/okx/ticker", handlers.GetOKXTickerHandler)
 			protected.GET("/okx/rankings", handlers.GetOKXRankingsHandler)
+			protected.POST("/okx/ws/subscribe", handlers.SubscribeOKXMarketHandler)
+			protected.POST("/okx/ws/unsubscribe", handlers.UnsubscribeOKXMarketHandler)
 			protected.GET("/okx/wallet", handlers.GetOKXWalletHandler)
 			protected.GET("/okx/positions", handlers.GetOKXPositionListHandler)
 			protected.GET("/okx/positions/tpsl", handlers.GetOKXPositionTPSLHandler)
@@ -480,6 +492,8 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/skills", handlers.GetSkillList)
 			protected.GET("/skills/all", handlers.GetAllSkills)
 			protected.GET("/skills/filesystem", handlers.ListFilesystemSkillsHandler)
+			protected.GET("/skills/filesystem/:dirName/files", handlers.ListSkillFilesHandler)
+			protected.GET("/skills/filesystem/:dirName/file", handlers.ReadSkillFileHandler)
 			protected.GET("/skills/export", handlers.ExportAllSkills)
 			protected.GET("/skills/:id", handlers.GetSkillByID)
 			protected.GET("/skills/:id/export", handlers.ExportSkillByID)
@@ -499,6 +513,8 @@ func (ws *WebServer) initRouter() {
 				skillAdmin.POST("/filesystem/:dirName/disable", handlers.FsSkillDisableHandler)
 				skillAdmin.DELETE("/filesystem/:dirName", handlers.FsSkillDeleteHandler)
 				skillAdmin.PUT("/filesystem/:dirName/description", handlers.FsSkillUpdateDescriptionHandler)
+				skillAdmin.PUT("/filesystem/:dirName/file", handlers.WriteSkillFileHandler)
+				skillAdmin.DELETE("/filesystem/:dirName/file", handlers.DeleteSkillFileHandler)
 			}
 
 			// MCP 服务器管理（全局共享配置，写操作需管理员）
@@ -558,9 +574,11 @@ func (ws *WebServer) initRouter() {
 
 			// 钉钉
 			protected.POST("/dingding/message", handlers.SendDingDingMessage)
+			protected.POST("/dingding/test", handlers.TestDingDingNoticeHandler)
 
 			// 飞书消息推送（用户隔离，与桌面端 SendFeishuMessageByType 对齐）
 			protected.POST("/feishu/message", handlers.SendFeishuMessage)
+			protected.POST("/feishu/test", handlers.TestFeishuNoticeHandler)
 
 			// 赞助
 			protected.GET("/sponsor/info", handlers.GetSponsorInfo)

@@ -71,9 +71,6 @@ var (
 //go:embed data/dict/base.txt
 var baseDict string
 
-//go:embed data/dict/zh/s_1.txt
-var zhDict string
-
 // userDictFile 用户自定义分词词典（可选），落在统一数据目录下，不依赖进程工作目录。
 var userDictFile = apppath.File("dict", "user.txt")
 

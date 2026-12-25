@@ -37,6 +37,7 @@ type reactTurnRouter struct {
 
 	buf      strings.Builder // 当前轮未定性 Content 缓冲（已过 <think> 剥离）
 	bufRunes int
+	bufStart time.Time // 缓冲首分片的时间戳（时间维度乐观直通的计时起点，bufRunes==0 时重置）
 	// inToolTurn：本轮已出现工具调用信号，后续 Content 直接进思考区
 	inToolTurn bool
 	// direct：本轮已乐观转直通，后续 Content 直接进回答区
@@ -50,7 +51,7 @@ type reactTurnRouter struct {
 }
 
 func newReactTurnRouter(send func(*schema.Message), fullResp *strings.Builder) *reactTurnRouter {
-	return &reactTurnRouter{send: send, fullResp: fullResp}
+	return &reactTurnRouter{send: send, fullResp: fullResp, now: time.Now}
 }
 
 // emitThinking 将思考类文本（reasoning_content / <think> 内文 / 工具轮评论）即时发送到思考区。
@@ -96,9 +97,14 @@ func (r *reactTurnRouter) routeOutsideThink(text string) {
 		r.emitAnswer(text)
 		return
 	}
+	if r.bufRunes == 0 {
+		r.bufStart = r.now()
+	}
 	r.buf.WriteString(text)
 	r.bufRunes += utf8.RuneCountInString(text)
-	if r.bufRunes >= optimisticFlushThreshold {
+	// 乐观直通：rune 阈值与时间阈值先到者触发。时间维度解决短回答
+	// （<rune 阈值）在慢速流上「憋到 finish_reason 才整段蹦出」的问题。
+	if r.bufRunes >= optimisticFlushThreshold || r.now().Sub(r.bufStart) >= optimisticFlushDelay {
 		r.flushAnswer()
 	}
 }

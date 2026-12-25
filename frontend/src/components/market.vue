@@ -7,7 +7,6 @@ import {
   GetIndustryRank,
   GetPromptTemplates,
   GetTelegraphList,
-  GetVersionInfo,
   GlobalStockIndexes,
   IsTradingTime,
   IsHKTradingTime,
@@ -40,8 +39,7 @@ import LongTigerRankList from "./LongTigerRankList.vue";
 import LhbHotMoneyDaily from "./LhbHotMoneyDaily.vue";
 import IndustryResearchReportList from "./IndustryResearchReportList.vue";
 import HotStockList from "./HotStockList.vue";
-import BinanceFuturesList from "./BinanceFuturesList.vue";
-import BitgetFuturesList from "./BitgetFuturesList.vue";
+import USStockRankList from "./USStockRankList.vue";
 import HotEvents from "./HotEvents.vue";
 import HotTopics from "./HotTopics.vue";
 import ConceptEventList from "./ConceptEventList.vue";
@@ -86,68 +84,6 @@ const httpProxyEnabled = ref(false)
 const theme = computed(() => {
   return darkTheme ? 'dark' : 'light'
 })
-// Polymarket 预测市场列表
-const polymarketMarkets = ref([
-  {
-    marketSlug: 'will-the-fed-decrease-interest-rates-by-50-bps-after-the-october-2026-meeting-20260617190324029',
-    eventUrl: 'https://polymarket.com/event/fed-decision-in-october-20260617190323537#6qFvCxvE',
-    title: '美联储10月会议后：降息50+个基点',
-    yesPct: '0.15%',
-    noPct: '99.85%'
-  },
-  {
-    marketSlug: 'will-the-fed-decrease-interest-rates-by-25-bps-after-the-october-2026-meeting-20260617190324030',
-    eventUrl: 'https://polymarket.com/event/fed-decision-in-october-20260617190323537#6qFvCxvE',
-    title: '美联储10月会议后：降息25个基点',
-    yesPct: '0.45%',
-    noPct: '99.55%'
-  },
-  {
-    marketSlug: 'will-there-be-no-change-in-fed-interest-rates-after-the-october-2026-meeting-20260617190324031',
-    eventUrl: 'https://polymarket.com/event/fed-decision-in-october-20260617190323537#6qFvCxvE',
-    title: '美联储10月会议后：维持利率不变',
-    yesPct: '83.5%',
-    noPct: '16.5%'
-  },
-  {
-    marketSlug: 'will-the-fed-increase-interest-rates-by-25-bps-after-the-october-2026-meeting-20260617190324032',
-    eventUrl: 'https://polymarket.com/event/fed-decision-in-october-20260617190323537#6qFvCxvE',
-    title: '美联储10月会议后：加息25个基点',
-    yesPct: '15.5%',
-    noPct: '84.5%'
-  },
-  {
-    marketSlug: 'will-the-fed-increase-interest-rates-by-50-bps-after-the-october-2026-meeting-20260617190324033',
-    eventUrl: 'https://polymarket.com/event/fed-decision-in-october-20260617190323537#6qFvCxvE',
-    title: '美联储10月会议后：加息50+个基点',
-    yesPct: '0.35%',
-    noPct: '99.65%'
-  },
-  {
-    marketSlug: 'will-nvidia-be-the-largest-company-in-the-world-by-market-cap-on-december-31-244',
-    eventUrl: 'https://polymarket.com/event/largest-company-end-of-december-2026',
-    title: '问题：截至12月31日，NVIDIA 是否会成为全球市值最大的公司？',
-    yesPct: '56%',
-    noPct: '45%'
-  }
-])
-function polymarketSrc(m) {
-  return `https://embed.polymarket.com/market?market=${m.marketSlug}&theme=${darkTheme.value ? 'dark' : 'light'}&liveactivity=true&height=300`
-}
-function polymarketLdJson(m) {
-  return JSON.stringify({
-    '@context': 'https://schema.org',
-    '@type': 'WebPage',
-    'name': m.title,
-    'description': `Prediction market: 是 ${m.yesPct} · 否 ${m.noPct} on Polymarket.`,
-    'url': m.eventUrl,
-    'publisher': {
-      '@type': 'Organization',
-      'name': 'Polymarket',
-      'url': 'https://polymarket.com'
-    }
-  })
-}
 const aiSummary = ref(``)
 // AI 思考过程（reasoning_content 增量），与正式输出 aiSummary 分离展示，不参与导出/分享/入库
 const aiSummaryThinking = ref("")
@@ -252,26 +188,9 @@ onBeforeMount(() => {
   startTradingTimers();
 
   // 新闻快讯刷新：全天候独立运行，不受交易时段限制（快讯24小时发布）
-  newsInterval.value = setInterval(() => {
-    ReFlesh("财联社电报")
-    ReFlesh("新浪财经")
-    ReFlesh("外媒")
-    ReFlesh("格隆汇")
-  }, 1000 * 10)
+  newsInterval.start()
 
-  tradingCheckInterval.value = setInterval(async () => {
-    const [cn, hk, us] = await Promise.all([
-      IsTradingTime().catch(() => false),
-      IsHKTradingTime().catch(() => false),
-      IsUSTradingTime().catch(() => false)
-    ])
-    const anyTrading = cn || hk || us
-    if (anyTrading && !indexInterval.value) {
-      startTradingTimers()
-    } else if (!anyTrading && indexInterval.value) {
-      stopTradingTimers()
-    }
-  }, 60000)
+  tradingCheckInterval.start()
 })
 
 
@@ -342,7 +261,7 @@ onEvent("tradingViewNews", (data) => {
     foreignNewsList.value.unshift(...data)
   }
 })
-EventsOn("gelonghuiNews", (data) => {
+onEvent("gelonghuiNews", (data) => {
   if (data!=null) {
     for (let i = 0; i < data.length; i++) {
       gelonghuiList.value.pop()
@@ -409,14 +328,6 @@ watch(() => aiSummaryThinking.value, () => {
 let cancelledOldPending = false
 
 const SUMMARY_EVENT = "summaryStockNews"
-
-// 合约行情相关页签（永续合约/美股永续/美股合约）仅在定制版本编译（wails build -tags custom）下显示
-const isCustomBuild = ref(false)
-GetVersionInfo().then(result => {
-  isCustomBuild.value = result.customBuild === true
-}).catch(err => {
-  console.error("GetVersionInfo error:", err)
-})
 
 function abortSummary() {
   if (!isSummaryStreaming.value) return
@@ -1039,15 +950,6 @@ function ReFlesh(source) {
           <n-tab-pane name="美股" tab="美股">
             <HotStockList :market-type="'11'"/>
           </n-tab-pane>
-          <n-tab-pane v-if="!isCustomBuild" name="永续合约" tab="永续合约">
-            <BinanceFuturesList :dark-theme="darkTheme" market="crypto"/>
-          </n-tab-pane>
-          <n-tab-pane v-if="!isCustomBuild" name="美股永续" tab="美股永续">
-            <BinanceFuturesList :dark-theme="darkTheme" market="tradfi"/>
-          </n-tab-pane>
-          <n-tab-pane v-if="!isCustomBuild" name="美股合约" tab="美股合约">
-            <BitgetFuturesList :dark-theme="darkTheme"/>
-          </n-tab-pane>
           <n-tab-pane name="热门话题" tab="热门话题">
             <n-grid :cols="1" :y-gap="10">
               <n-grid-item>
@@ -1070,52 +972,18 @@ function ReFlesh(source) {
               <ConceptEventList />
             </div>
           </n-tab-pane>
-          <n-tab-pane name="PolyMarket预测" tab="PolyMarket预测">
-            <n-grid :cols="2" :x-gap="12" :y-gap="12" responsive="screen" style="--wails-draggable:no-drag">
-              <n-grid-item v-for="m in polymarketMarkets" :key="m.marketSlug">
-                <n-card :title="m.title" size="small" style="height:100%">
-                  <component :is="'script'" type="application/ld+json" v-html="polymarketLdJson(m)"></component>
-                  <div style="display:flex;justify-content:center">
-                    <figure
-                      class="polymarket-embed"
-                      :aria-label="`Polymarket prediction market: ${m.title}`"
-                      style="position:relative;display:inline-block;margin:0"
-                    >
-                      <iframe
-                        :title="`${m.title} — Polymarket Prediction Market`"
-                        :src="polymarketSrc(m)"
-                        width="400"
-                        height="300"
-                        frameborder="0"
-                        allowtransparency="true"
-                      ></iframe>
-                      <a
-                        :href="m.eventUrl"
-                        aria-label="View on Polymarket"
-                        target="_blank"
-                        rel="noopener"
-                        style="position:absolute;top:16px;right:20px;width:120px;height:24px;z-index:10"
-                      ></a>
-                      <figcaption style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
-                        <strong>{{ m.title }}</strong><br>
-                        是 {{ m.yesPct }} · 否 {{ m.noPct }}<br>
-                        <a :href="m.eventUrl">
-                          View full market &amp; trade on Polymarket
-                        </a>
-                      </figcaption>
-                    </figure>
-                  </div>
-                </n-card>
-              </n-grid-item>
-            </n-grid>
-            <n-card title="Polymarket 财经市场" size="small" style="margin-top:12px;--wails-draggable:no-drag">
-              <n-flex justify="center" align="center" :wrap="false" style="gap:12px">
-                <n-text depth="2">polymarket.com 拒绝 iframe 嵌入，点击下方按钮在外部浏览器打开</n-text>
-                <n-button type="info" size="small" @click="OpenURL('https://polymarket.com/zh/finance')">
-                  打开 Polymarket 财经市场
-                </n-button>
-              </n-flex>
-            </n-card>
+        </n-tabs>
+      </n-tab-pane>
+      <n-tab-pane name="美股榜单" tab="美股榜单">
+        <n-tabs type="card" animated>
+          <n-tab-pane name="涨幅榜" tab="涨幅榜">
+            <USStockRankList kind="gainer"/>
+          </n-tab-pane>
+          <n-tab-pane name="跌幅榜" tab="跌幅榜">
+            <USStockRankList kind="loser"/>
+          </n-tab-pane>
+          <n-tab-pane name="活跃榜" tab="活跃榜">
+            <USStockRankList kind="active"/>
           </n-tab-pane>
         </n-tabs>
       </n-tab-pane>

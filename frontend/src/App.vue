@@ -37,7 +37,6 @@ import { GetGroupList } from '../wailsjs/go/main/StockService'
 import { RestartApp } from '../wailsjs/go/main/SystemService'
 import { IsTradingTime, IsHKTradingTime, IsUSTradingTime } from '../wailsjs/go/main/MarketService'
 import { AnalyzeSentiment } from '../wailsjs/go/main/AgentService';
-import FloatingAiAssistant from "./components/FloatingAiAssistant.vue";
 import DanmuChatDrawer from "./components/DanmuChatDrawer.vue";
 import FloatingAgentAssistant from "./components/FloatingAgentAssistant.vue";
 import SignalMonitorPanel from "./components/SignalMonitorPanel.vue";
@@ -66,6 +65,7 @@ function onEvent(name, callback) {
 }
 
 const router = useRouter()
+const route = useRoute()
 const isLoginPage = computed(() => router.currentRoute.value.name === 'login')
 
 const {isWebMode} = useIsWebMode()
@@ -227,6 +227,17 @@ async function refreshEffectiveVip() {
     vipInactiveReason.value = ''
   }
 }
+
+// 订单流日报菜单仅对 VIP2 及以上有效赞助用户可见
+function syncOrderFlowMenuVisibility() {
+  const visible = vipLevel.value >= 2
+  menuOptions.value.forEach((item) => {
+    if (item.key === 'orderFlowDaily') {
+      item.show = visible
+    }
+  })
+}
+watch(vipLevel, syncOrderFlowMenuVisibility)
 
 /**
  * VIP 过期提醒：本地赞助码已到期时弹应用内通知。
@@ -651,6 +662,28 @@ const menuOptions = ref([
                   to: {
                     name: 'market',
                     query: {
+                      name: "美股榜单",
+                    }
+                  },
+                  onClick: () => {
+                    activeKey.value = 'market'
+                    EventsEmit("changeMarketTab", {ID: 0, name: '美股榜单'})
+                  },
+                },
+                {default: () => '美股榜单',}
+            ),
+        key: 'market10_1',
+        icon: renderIcon(TrendingUp),
+      },
+      {
+        label: () =>
+            h(
+                RouterLink,
+                {
+                  href: '#',
+                  to: {
+                    name: 'market',
+                    query: {
                       name: "名站优选",
                     }
                   },
@@ -682,6 +715,22 @@ const menuOptions = ref([
         ),
     key: 'klineAnalysis',
     icon: renderIcon(StatsChartOutline),
+  },
+  {
+    label: () =>
+        h(
+            RouterLink,
+            {
+              to: {name: 'orderFlowDaily'},
+              onClick: () => {
+                activeKey.value = 'orderFlowDaily'
+              },
+            },
+            {default: () => '订单流日报'}
+        ),
+    key: 'orderFlowDaily',
+    show: false,
+    icon: renderIcon(DocumentTextOutline),
   },
   {
     label: () =>
@@ -1198,7 +1247,7 @@ const menuOptions = ref([
     label: () => h("a", {
       href: '#',
       onClick: Hide,
-    }, {default: () => '隐藏至托盘区'}),
+    }, {default: () => '隐藏'}),
     key: 'hide',
     icon: renderIcon(SlideHide24Filled),
   },
@@ -1206,7 +1255,7 @@ const menuOptions = ref([
     label: () => h("a", {
       href: '#',
       onClick: Quit,
-    }, {default: () => '退出程序'}),
+    }, {default: () => '退出'}),
     key: 'exit',
     icon: renderIcon(PowerOutline),
   },
@@ -1274,6 +1323,7 @@ setTimeout(() => {
 
 onBeforeUnmount(() => {
   marketStatusTimer.stop()
+  window.removeEventListener('go-stock-vip-updated', refreshEffectiveVip)
   if (vipExpiryTimer) clearInterval(vipExpiryTimer)
   EventsOff("realtime_profit")
   EventsOff("loadingMsg")
@@ -1384,12 +1434,16 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  // 启动即校验 VIP 状态，控制「订单流日报」菜单可见性（Web/桌面通用）
+  refreshEffectiveVip()
+  window.addEventListener('go-stock-vip-updated', refreshEffectiveVip)
   // Web 模式下跳过桌面端 wailsjs 原生调用
   if (isWebMode.value) {
     loading.value = false
     return
   }
-
+  // 启动时异步同步一次赞助码到广场服务端（静默执行，不阻塞界面；仅桌面端）
+  syncSponsorOnStartup()
   updateMarketStatus()
   marketStatusTimer.start()
   GetConfig().then((res) => {
@@ -1622,6 +1676,7 @@ onMounted(() => {
                    信号监控引擎（kline/signalMonitor.ts）是模块级单例，禁止在 WebLayout 等处二次挂载。
                    旧「AI 资讯摘要助手」（FloatingAiAssistant.vue）按产品决策已下线，文件保留不挂载。 -->
               <FloatingAgentAssistant v-if="!isLoginPage && isAuthenticated" />
+              <DanmuChatDrawer v-if="!isLoginPage && isAuthenticated" />
               <SignalMonitorPanel v-if="!isLoginPage && isAuthenticated" />
 
               <!-- Web 模式：顶部 Tab 导航布局 -->
@@ -1635,37 +1690,38 @@ onMounted(() => {
 
               <!-- 桌面端 Wails 模式：底部水平菜单布局 -->
               <template v-else>
-              <n-flex>
-                <n-grid x-gap="12" :cols="1">
-                  <n-gi>
-                    <n-spin :show="loading">
-                      <template #description>
-                        {{ loadingMsg }}
-                      </template>
-                      <n-marquee :speed="100" style="position: relative;top:0;z-index: 19;width: 100%"
-                                 v-if="(telegraph.length>0)&&(enableNews)">
-                        <n-tag type="warning" v-for="item in telegraph" style="margin-right: 10px">
-                          {{ item }}
-                        </n-tag>
-                      </n-marquee>
-                      <n-scrollbar :style="contentStyle">
-                        <n-skeleton v-if="loading" height="calc(100vh)" />
-                        <RouterView/>
-                      </n-scrollbar>
-                    </n-spin>
-                  </n-gi>
-                  <n-gi style="position: fixed;bottom:0;z-index: 9;width: 100%;">
+                <div class="app-layout">
+                  <n-spin :show="loading" class="app-main">
+                    <template #description>
+                      {{ loadingMsg }}
+                    </template>
+                    <n-marquee :speed="100" class="app-marquee"
+                               v-if="(telegraph.length>0)&&(enableNews)">
+                      <n-tag type="warning" v-for="item in telegraph" style="margin-right: 10px">
+                        {{ item }}
+                      </n-tag>
+                    </n-marquee>
+                    <div class="app-content" :class="{ 'app-content--fixed': route.name === 'klineAnalysis' || route.name === 'agent' }">
+                      <div class="app-route-host">
+                        <n-skeleton v-if="loading" height="100%" />
+                        <div v-else class="app-route-page">
+                          <RouterView/>
+                        </div>
+                      </div>
+                    </div>
+                  </n-spin>
+                  <div class="app-navigation">
                     <n-card size="small" style="--wails-draggable:no-drag">
                       <n-menu style="font-size: 18px;"
                               v-model:value="activeKey"
                               mode="horizontal"
                               :options="menuOptions"
+                              :dropdown-props="{ menuProps: () => ({ style: 'max-height: 60vh; overflow-y: auto;' }) }"
                               responsive
                       />
                     </n-card>
-                  </n-gi>
-                </n-grid>
-              </n-flex>
+                  </div>
+                </div>
               </template>
             </n-watermark>
           </n-dialog-provider>

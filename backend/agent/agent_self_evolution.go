@@ -10,7 +10,7 @@ package agent
 //   - 不阻断主流程：所有文件操作失败仅记录日志，不影响 ChatWithContext
 //   - 容错：文件不存在 / 读取失败 / 写入失败均安全降级
 //   - 全量覆盖铁律：MEMORY.md 修改走 read → write 全量覆盖
-//   - 容量约束：SOUL ≤ 200 行 / MEMORY ≤ 80 行（不主动突破）/ LEARNINGS 每条 ≤ 30 行
+//   - 容量约束：SOUL ≤ 200 行 / MEMORY ≤ 80 行（不主动突破）/ LEARNINGS 注入为每条一行的压缩视图
 //
 // 接入点：
 //   - ChatWithContext（agent_api.go）：sysPrompt += buildSelfEvolutionPrompt(rootDir)
@@ -49,11 +49,16 @@ const (
 	memoryHardLimit    = 80
 	recallMaxQuestions = 5
 
+	// maxLearningsRecords LEARNINGS.md 记录数上限，超过时把最旧记录归档到
+	// .learnings/archive/，防止异常信号风暴把文件刷到 MB 级（历史上曾达 1.7MB/456 条）。
+	maxLearningsRecords = 200
+
 	// selfEvolutionMaxTokens 自进化层注入系统提示词的总预算（token 估算）。
-	// 041 上游同步：超限按 SOUL 减半 → MEMORY 减半 → LEARNINGS 减条 → recall 关闭 渐进截断。
+	// 先把 SOUL/MEMORY/LEARNINGS 收到预算内（收束顺序固定：LEARNINGS→MEMORY→SOUL，
+	// 按价值升序，与本轮召回无关），召回只占用剩下的额度，
+	// 避免不同问题把稳定文件层裁成不同字节。
 	selfEvolutionMaxTokens = 2500
 )
-
 // selfEvolutionMu 保护 .learnings/LEARNINGS.md 与 MEMORY.md 的并发写入。
 // go-stock 通常单会话使用，但飞书机器人等场景可能并发，加锁保险。
 var selfEvolutionMu sync.Mutex
@@ -92,7 +97,7 @@ func seedSoulIfMissing(rootDir string) {
 // 内容来源（任一缺失则跳过该段，不影响其他段）：
 //  1. SOUL.md 全量（进化规则 P0-P6；文件不存在时自动落盘内置种子 soul_seed.md）
 //  2. MEMORY.md 全量（长期记忆 + 工作区 + 进化系统参数）
-//  3. .learnings/LEARNINGS.md 最近 3 条记录
+//  3. .learnings/LEARNINGS.md 最近 3 条记录（压缩为单行注入视图）
 //  4. 历史相关经验：优先用向量检索（SearchRelevant）按当前问题语义召回 Top-K；
 //     向量库未就绪或无结果时降级到 memory/YYYY-MM-DD/ 文件名扫描
 //
@@ -100,6 +105,10 @@ func seedSoulIfMissing(rootDir string) {
 //
 // question 参数：当前用户问题，用于向量检索语义匹配；为空时跳过向量检索，直接走文件名扫描。
 // userID 参数（043 T04）：Web 用户 ID，用于向量召回按用户分片；桌面 userID=0 回落 machineID 口径。
+//
+// 预算封顶：SOUL / MEMORY / LEARNINGS 先按 selfEvolutionMaxTokens 收束，且截断不看本轮召回。
+// 召回只使用剩余额度，避免「召回一长就把 SOUL 改短」导致同一份文件在不同问题上字节不同，
+// 从而打穿前缀缓存。返回值是稳定段 + 召回段，供仍需要整段文本的调用方使用。
 func buildSelfEvolutionPrompt(rootDir, question string, userID uint) string {
 	defer func() {
 		if r := recover(); r != nil {
@@ -114,40 +123,60 @@ func buildSelfEvolutionPrompt(rootDir, question string, userID uint) string {
 		return ""
 	}
 
-	// 041 上游同步：预算封顶（超 selfEvolutionMaxTokens 时渐进截断）。
-	// 安全口径：recall 直接走 loadLastSessionRecall（用户维度检索），
-	// **不摘上游的 recallCacheVal 60s 进程级缓存**——其键仅为归一化问题、无 userID，
-	// 在 Web 多用户场景会跨用户串味（L-70 红线）。
+	// SOUL.md 不存在时先落盘内置种子（幂等，不覆盖用户自定义），再读取。
 	seedSoulIfMissing(rootDir)
-	soul := loadSoul(rootDir)
-	memory := loadMemory(rootDir)
-	recall := loadLastSessionRecall(rootDir, question, userID)
 
-	soulLines, memoryLines := maxSoulLines, maxMemoryLines
-	learnCount := maxRecentLearnings
-	recallEnabled := true
-	text := assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir, recall, recallEnabled)
-	for estimateTokens(text) > selfEvolutionMaxTokens {
-		switch {
-		case soulLines > 40:
-			soulLines /= 2
-		case memoryLines > 20:
-			memoryLines /= 2
-		case learnCount > 1:
-			learnCount--
-		case recallEnabled:
-			recallEnabled = false
-		default:
-			return text
-		}
-		text = assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir, recall, recallEnabled)
-	}
-	return text
+	stable, recall := buildSelfEvolutionParts(rootDir, question, userID)
+	return stable + recall
 }
 
-// assembleSelfEvolutionPrompt 按当前截断参数拼装自进化层文本。
-// soul/memory/recall 为已加载的原文，learnings 按条数动态读取（mtime 缓存，零成本）。
-func assembleSelfEvolutionPrompt(soul string, soulLines int, memory string, memoryLines int, learnCount int, rootDir string, recall string, recallEnabled bool) string {
+// buildSelfEvolutionParts 把自进化层拆成稳定段和本轮召回。
+// 稳定段只依赖文件，相同文件内容下逐字相同；召回按问题变化，调用方应把它放在时间等易变段之后。
+// 安全口径：recall 直接走 loadLastSessionRecall（用户维度检索），
+// 不引入无 userID 键的进程级召回缓存（L-70 跨用户串味红线）。
+func buildSelfEvolutionParts(rootDir, question string, userIDs ...uint) (stable, recall string) {
+	userID := uint(0)
+	if len(userIDs) > 0 {
+		userID = userIDs[0]
+	}
+	if rootDir == "" {
+		rootDir = deepAgentRootDir()
+	}
+	if rootDir == "" || rootDir == "." {
+		return "", ""
+	}
+	seedSoulIfMissing(rootDir)
+
+	soul := loadSoul(rootDir)
+	memory := loadMemory(rootDir)
+	soulLines, memoryLines := maxSoulLines, maxMemoryLines
+	learnCount := maxRecentLearnings
+	stable = assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir)
+	// 超预算时按价值升序收束：先砍 LEARNINGS（auto-reflection 噪音，价值最低），
+	// 再减半 MEMORY，最后才动 SOUL（用户核心规则，最后砍）。
+	// 空内容段不参与收束，避免无意义迭代；全部收束仍超预算时硬截断兜底，
+	// 保证注入量绝不超发（硬截断会破坏段落结构，仅作最后防线）。
+	for estimateTokens(stable) > selfEvolutionMaxTokens {
+		switch {
+		case learnCount > 0:
+			learnCount--
+		case memory != "" && memoryLines > 20:
+			memoryLines /= 2
+		case soul != "" && soulLines > 40:
+			soulLines /= 2
+		default:
+			return truncateToTokens(stable, selfEvolutionMaxTokens), ""
+		}
+		stable = assembleSelfEvolutionPrompt(soul, soulLines, memory, memoryLines, learnCount, rootDir)
+	}
+	leftover := selfEvolutionMaxTokens - estimateTokens(stable)
+	recall = formatRecallSection(loadLastSessionRecall(rootDir, question, userID), leftover)
+	return stable, recall
+}
+
+// assembleSelfEvolutionPrompt 拼装不随问题变化的自进化层（SOUL / MEMORY / LEARNINGS）。
+// learnings 按条数动态读取（mtime 缓存，零成本）。本轮召回不在这里，避免改变稳定前缀。
+func assembleSelfEvolutionPrompt(soul string, soulLines int, memory string, memoryLines int, learnCount int, rootDir string) string {
 	var sb strings.Builder
 	sb.WriteString("\n\n【自我进化层】\n")
 	hasContent := false
@@ -175,20 +204,56 @@ func assembleSelfEvolutionPrompt(soul string, soulLines int, memory string, memo
 		}
 	}
 
-	if recallEnabled && recall != "" {
-		sb.WriteString("## 历史相关经验\n")
-		sb.WriteString(recall)
-		sb.WriteString("\n")
-		hasContent = true
-	}
-
 	if !hasContent {
 		return ""
 	}
 
 	sb.WriteString("\n---\n")
-	sb.WriteString("**自进化约束**：以上规则与记忆必须在下一次行为中调用；不确定→查证（L1/L2/L3）；任务完成后会自动内省；新会话已回顾上次教训。\n")
+	if soul != "" {
+		sb.WriteString("**自进化约束**：以上规则与记忆必须在下一次行为中调用；不确定→查证（L1/L2/L3）；任务完成后会自动内省；新会话已回顾上次教训。\n")
+	} else {
+		// SOUL.md 被用户清空（禁用）时，用一条自包含的最小行动约束兜底，
+		// 不引用已不存在的 L1/L2/L3 分层（引用失效概念同样是对模型的误导）。
+		sb.WriteString("**自进化约束**：行情/财务/新闻等实时事实不确定时，先调用工具查证再回答，不凭记忆编造；以上记忆必须落实到本次回答。\n")
+	}
 	return sb.String()
+}
+
+// formatRecallSection 把本轮召回收进剩余 token 额度。额度不够时整段省略，不回头改稳定段。
+func formatRecallSection(raw string, maxTokens int) string {
+	body := truncateToTokens(raw, maxTokens)
+	if body == "" {
+		return ""
+	}
+	return "\n\n【历史相关经验】\n" + body + "\n"
+}
+
+// truncateToTokens 按 token 估算截断，保留结尾标记。估算已在额度内时原样返回。
+func truncateToTokens(s string, maxTokens int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || maxTokens <= 0 {
+		return ""
+	}
+	if estimateTokens(s) <= maxTokens {
+		return s
+	}
+	const marker = "\n... (已截断)"
+	runes := []rune(s)
+	lo, hi := 0, len(runes)
+	best := 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if estimateTokens(string(runes[:mid])+marker) <= maxTokens {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == 0 {
+		return ""
+	}
+	return string(runes[:best]) + marker
 }
 
 // loadSoul 读取 SOUL.md 全量内容。文件不存在返回空字符串。
@@ -211,10 +276,16 @@ func loadMemory(rootDir string) string {
 	return strings.TrimSpace(content)
 }
 
-// loadRecentLearnings 读取 LEARNINGS.md 末尾 n 条记录。
+// loadRecentLearnings 读取 LEARNINGS.md，按价值过滤后取最近 n 条注入。
 //
-// 记录以 "## [LRN-" 分隔。返回拼接后的字符串（每条已截断到 maxLearningLines 行）。
-// 文件不存在或无记录返回空字符串。
+// 注入铁律：只有对下次分析有行动价值的经验才占注入额度——
+//  1. 复发 ≥ learningMinRecurrenceForInject 的模式（一次性信号多为误报，重演才算真规律）
+//  2. 纯正向风格记录（用户夸一句）不注入：对分析无指导意义，仍保留在文件中供画像统计
+//  3. 手工编辑的非标准记录视为用户主动沉淀的经验，回退原文注入
+//
+// 注入视图只保留对模型有行动价值的字段（记录 ID、触发信号、问题摘要、复发次数），
+// 每条压成一行；记录时间/优先级/病理键/元信息等簿记字段一律丢弃。
+// 文件不存在或无可注入记录返回空字符串。
 // 走文件级 mtime 缓存（sysprompt_cache.go），文件未修改时免读盘。
 func loadRecentLearnings(rootDir string, n int) string {
 	if rootDir == "" || n <= 0 {
@@ -230,19 +301,142 @@ func loadRecentLearnings(rootDir string, n int) string {
 		return ""
 	}
 
-	start := len(records) - n
+	// 价值过滤后再取最近 n 条：低价值记录不占注入额度
+	var injectable []string
+	for _, r := range records {
+		if isInjectableLearning(r) {
+			injectable = append(injectable, r)
+		}
+	}
+	if len(injectable) == 0 {
+		return ""
+	}
+	start := len(injectable) - n
 	if start < 0 {
 		start = 0
 	}
-	recent := records[start:]
 
 	var sb strings.Builder
-	for _, r := range recent {
-		sb.WriteString("---\n")
-		sb.WriteString(truncateLines(r, maxLearningLines))
+	for _, r := range injectable[start:] {
+		line := compactLearningLine(r)
+		if line == "" {
+			line = strings.TrimSpace(truncateLines(r, maxLearningLines))
+		}
+		if line == "" {
+			continue
+		}
+		sb.WriteString("- ")
+		sb.WriteString(line)
 		sb.WriteString("\n")
 	}
 	return sb.String()
+}
+
+// learningMinRecurrenceForInject 经验注入的最低复发次数。
+// 模式级去重后 Recurrence-Count 代表该失败模式真实重演的次数：
+// 复发 1 次多为一次性误报（如客套回复中的"抱歉"），注入对下次分析无增益。
+const learningMinRecurrenceForInject = 2
+
+// isInjectableLearning 判断一条经验是否值得注入系统提示词（价值过滤）。
+func isInjectableLearning(rec string) bool {
+	var signalsRaw string
+	if m := learningSignalsRe.FindStringSubmatch(rec); len(m) == 2 {
+		signalsRaw = m[1]
+	}
+	if signalsRaw == "" {
+		// 非标准结构（手工编辑的经验）→ 交给原文回退注入，用户手写即有价值
+		return true
+	}
+	hasNonPositive := false
+	for _, s := range strings.Split(signalsRaw, ",") {
+		if s = strings.TrimSpace(s); s != "" && s != "positive_satisfaction" {
+			hasNonPositive = true
+		}
+	}
+	if !hasNonPositive {
+		// 纯正向风格记录：对分析无指导意义，不注入
+		return false
+	}
+	if m := learningRecurrenceRe.FindStringSubmatch(rec); len(m) == 2 {
+		cnt, _ := strconv.Atoi(m[1])
+		return cnt >= learningMinRecurrenceForInject
+	}
+	// 无 Recurrence-Count 字段的手工/旧记录 → 注入
+	return true
+}
+
+// learningSignalLabels 触发信号 → 注入用中文短标签，模型无需认识英文信号名即可行动。
+var learningSignalLabels = map[string]string{
+	"uncertainty_overuse":   "不确定表述过多",
+	"error_recovery":        "出现纠错痕迹",
+	"user_emotion":          "用户不满情绪",
+	"long_response_no_tool": "长回复未经工具查证（编造风险）",
+	"positive_satisfaction": "用户认可该输出风格",
+}
+
+var (
+	learningIDRe         = regexp.MustCompile(`## \[(LRN-[^\]]+)\]`)
+	learningSignalsRe    = regexp.MustCompile(`(?m)^- 触发信号: (.+)$`)
+	learningQuestionRe   = regexp.MustCompile(`(?m)^- 问题摘要: (.+)$`)
+	learningRecurrenceRe = regexp.MustCompile(`(?m)^- Recurrence-Count: (\d+)$`)
+)
+
+// compactLearningLine 从一条 LRN 记录提取有效信息拼成单行：
+// [LRN-xxx] 信号: …；问题: …（复发 N 次）。提取不到信号或问题时返回空串
+//（仅有 ID 对模型没有行动价值，交由调用方回退原文注入，兼容手工编辑的记录）。
+func compactLearningLine(rec string) string {
+	var id, question string
+	if m := learningIDRe.FindStringSubmatch(rec); len(m) == 2 {
+		id = m[1]
+	}
+	if m := learningQuestionRe.FindStringSubmatch(rec); len(m) == 2 {
+		question = strings.TrimSpace(m[1])
+	}
+	recurrence := 1
+	if m := learningRecurrenceRe.FindStringSubmatch(rec); len(m) == 2 {
+		if v, err := strconv.Atoi(m[1]); err == nil && v > recurrence {
+			recurrence = v
+		}
+	}
+	var labels []string
+	var rawSignals []string
+	if m := learningSignalsRe.FindStringSubmatch(rec); len(m) == 2 {
+		for _, s := range strings.Split(m[1], ",") {
+			s = strings.TrimSpace(s)
+			if s == "" {
+				continue
+			}
+			rawSignals = append(rawSignals, s)
+			if label := learningSignalLabels[s]; label != "" {
+				labels = append(labels, label)
+			} else {
+				labels = append(labels, s)
+			}
+		}
+	}
+	if len(labels) == 0 && question == "" {
+		return ""
+	}
+
+	var sb strings.Builder
+	if id != "" {
+		sb.WriteString("[" + id + "] ")
+	}
+	if len(labels) > 0 {
+		sb.WriteString("信号: " + strings.Join(labels, "/"))
+		// 附上"下次怎么做"的对策：只有信号没有行动指导的经验不值得注入
+		if lesson := whyLessons[whyFromSignals(rawSignals)]; lesson != "" {
+			sb.WriteString(" → " + lesson)
+		}
+		sb.WriteString("；")
+	}
+	if question != "" {
+		sb.WriteString("问题: " + question + "；")
+	}
+	if recurrence > 1 {
+		sb.WriteString(fmt.Sprintf("已复发 %d 次", recurrence))
+	}
+	return strings.TrimRight(sb.String(), "；")
 }
 
 // splitLearnings 将 LEARNINGS.md 内容按记录分隔符拆分。
@@ -287,9 +481,11 @@ func rebuildLearnings(head string, records []string) string {
 //
 // 无任何历史数据时返回空字符串。
 func loadLastSessionRecall(rootDir, question string, userID uint) string {
-	// 主路径：向量检索（043 T04：userKey 从 machineID 级改为 WebUserKey(userID)，消除跨用户串味）
+	// 主路径：向量检索（043 T04：userKey 从 machineID 级改为 WebUserKey(userID)，消除跨用户串味）。
+	// 超时 3s：本调用在 sysPrompt 组装关键路径上同步执行，embedding 服务正常 <1s；
+	// 10s 的旧超时会在向量服务异常时拖慢首字响应，超时自动降级到文件名扫描 fallback。
 	if strings.TrimSpace(question) != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if recalls := SearchRelevant(ctx, question, recallMaxQuestions, WebUserKey(userID)); len(recalls) > 0 {
 			return FormatMemoryRecall(recalls, recallMaxQuestions)
@@ -430,7 +626,11 @@ func truncateLines(s string, maxLines int) string {
 //
 // 命中任一信号即追加到 .learnings/LEARNINGS.md（LRN 模板）。
 // 命中严重信号（uncertainty_overuse / long_response_no_tool）追加到 MEMORY.md 关键经验段。
-func triggerPostTaskReflection(question, response string, mode Mode, rootDir string) {
+// successfulToolCalls：本轮实际成功执行的工具调用次数（AgentTurnTrace.SuccessfulToolCallCount）。
+// 长回复编造风险信号（long_response_no_tool）只在"确实一次工具都没调用"时才成立；
+// 只要工具真实跑过，回复措辞里有没有"工具/查询/调用"字样都算已查证，
+// 否则深度分析回复几乎必然误报，垃圾经验会刷爆 LEARNINGS.md / MEMORY.md。
+func triggerPostTaskReflection(question, response string, mode Mode, rootDir string, successfulToolCalls int) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.SugaredLogger.Errorf("panic in triggerPostTaskReflection: %v", r)
@@ -448,7 +648,7 @@ func triggerPostTaskReflection(question, response string, mode Mode, rootDir str
 		return
 	}
 
-	signals := detectReflectionSignals(question, response)
+	signals := detectReflectionSignals(question, response, successfulToolCalls)
 	if len(signals) == 0 {
 		return
 	}
@@ -472,8 +672,7 @@ func triggerPostTaskReflection(question, response string, mode Mode, rootDir str
 	// 严重信号（疑似编造数据 / 不确定表述过多）→ 同步到 MEMORY.md 关键经验段。
 	// 仅同步新经验（未命中去重），避免同一教训反复命中关键信号导致 MEMORY.md 重复膨胀。
 	if !merged && containsCriticalSignal(signals) {
-		learning := formatLearning(question, response, mode, signals, 1, time.Now())
-		if err := appendMemoryIfCritical(rootDir, learning); err != nil {
+		if err := appendMemoryIfCritical(rootDir, mode, signals, question); err != nil {
 			logger.SugaredLogger.Errorf("追加 MEMORY.md 关键经验失败: %v", err)
 		} else {
 			logger.SugaredLogger.Infof("已同步严重教训到 MEMORY.md (signals=%v)", signals)
@@ -569,8 +768,8 @@ func recordImplicitFeedback(question, response string, mode Mode, positive bool)
 }
 
 // detectReflectionSignals 检测反思信号，返回触发的信号列表。
-// 输入：用户问题 + AI 回复。检测基于关键词与长度规则，不调 LLM。
-func detectReflectionSignals(question, response string) []string {
+// 输入：用户问题 + AI 回复 + 本轮成功工具调用数。检测基于关键词与长度规则，不调 LLM。
+func detectReflectionSignals(question, response string, successfulToolCalls int) []string {
 	var signals []string
 
 	// 信号1: 不确定表述过多（去噪版）
@@ -600,8 +799,12 @@ func detectReflectionSignals(question, response string) []string {
 		}
 	}
 
-	// 信号4: 长回复但未提及工具/查询（可能编造数据）
-	if len([]rune(response)) > 2000 &&
+	// 信号4: 长回复但确实未查证（编造数据风险）
+	// 用工具调用事实判定，而非回复措辞：只要本轮成功调用了任何工具，长回复即视为已查证。
+	// 旧实现按回复中是否出现"工具/查询/调用"字样判断，深度分析回复几乎不含这些字样，
+	// 导致该信号在每次长分析上误报，垃圾经验刷爆 LEARNINGS.md 与 MEMORY.md。
+	if successfulToolCalls <= 0 &&
+		len([]rune(response)) > 2000 &&
 		!strings.Contains(response, "工具") &&
 		!strings.Contains(response, "查询") &&
 		!strings.Contains(response, "调用") {
@@ -638,10 +841,12 @@ func containsCriticalSignal(signals []string) bool {
 
 // formatLearning 按 LRN 模板格式化一条经验记录。
 // recurrence 为出现次数（新记录为 1，去重合并时由调用方累计）；去重键 Dedup-Key
-// 由 WHERE+WHY+归一化问题生成，供 appendOrMergeLearning 匹配已有记录。
+// 为模式级 WHERE+WHY，供 appendOrMergeLearning 匹配已有记录。
+// 问题摘要压成单行并截断：问题可能携带整段 K 线模板，多行原样写入会把记录撑到数 KB。
 func formatLearning(question, response string, mode Mode, signals []string, recurrence int, now time.Time) string {
 	id := fmt.Sprintf("LRN-%s-%s", now.Format("20060102"), now.Format("150405"))
 	runeLen := len([]rune(response))
+	questionOneLine := strings.Join(strings.Fields(question), " ")
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("\n## [%s] reflection\n\n", id))
@@ -651,7 +856,7 @@ func formatLearning(question, response string, mode Mode, signals []string, recu
 	sb.WriteString("**领域**: 通用\n\n")
 	sb.WriteString("### 摘要\n")
 	sb.WriteString(fmt.Sprintf("任务后反思自动触发，命中信号: %s。问题: %s；回复长度: %d 字符。\n",
-		strings.Join(signals, ", "), truncate(question, 100), runeLen))
+		strings.Join(signals, ", "), truncate(questionOneLine, 100), runeLen))
 	sb.WriteString("\n### 详情\n")
 	sb.WriteString(fmt.Sprintf("- 模式: %s\n", mode))
 	sb.WriteString(fmt.Sprintf("- 触发信号: %s\n", strings.Join(signals, ", ")))
@@ -659,7 +864,7 @@ func formatLearning(question, response string, mode Mode, signals []string, recu
 	for _, s := range signals {
 		sb.WriteString(fmt.Sprintf("  - %s: %s\n", s, signalDescription(s)))
 	}
-	sb.WriteString(fmt.Sprintf("- 问题摘要: %s\n", truncate(question, 200)))
+	sb.WriteString(fmt.Sprintf("- 问题摘要: %s\n", truncate(questionOneLine, 120)))
 	sb.WriteString("\n### 建议行动\n")
 	sb.WriteString("- 后续同类问题注意规避上述信号\n")
 	sb.WriteString("- 如涉及数据准确性，下次务必先调用工具查询，不得凭记忆编造\n")
@@ -674,7 +879,7 @@ func formatLearning(question, response string, mode Mode, signals []string, recu
 	sb.WriteString("- 参见: 无\n")
 	sb.WriteString(fmt.Sprintf("- Pattern-Key: %s\n", id))
 	sb.WriteString(fmt.Sprintf("- Recurrence-Count: %d\n", recurrence))
-	sb.WriteString(fmt.Sprintf("- Dedup-Key: %s\n", computeDedupKey(question, mode, signals)))
+	sb.WriteString(fmt.Sprintf("- Dedup-Key: %s\n", computeDedupKey(mode, signals)))
 	sb.WriteString(fmt.Sprintf("- First-Seen: %s\n", now.Format("2006-01-02")))
 	sb.WriteString(fmt.Sprintf("- Last-Seen: %s\n", now.Format("2006-01-02")))
 	sb.WriteString("- VFM: 50\n")
@@ -686,11 +891,11 @@ func formatLearning(question, response string, mode Mode, signals []string, recu
 func signalDescription(s string) string {
 	switch s {
 	case "uncertainty_overuse":
-		return "回复中不确定表述（可能/大概/应该等）出现 ≥ 2 次，存在知识缺口"
+		return "回复中出现 ≥ 2 种不确定性表述（可能/大概/应该等），存在知识缺口"
 	case "error_recovery":
 		return "回复中包含错误恢复痕迹（抱歉/修正/重新分析等），存在纠错信号"
 	case "user_emotion":
-		return "用户问题中包含情绪词（算了/没事/好的等），可能存在不满"
+		return "用户问题中包含负面情绪词（算了/不用了/不满意等），可能存在不满"
 	case "long_response_no_tool":
 		return "长回复（>2000字）但未提及工具调用，存在编造数据风险"
 	case "positive_satisfaction":
@@ -733,7 +938,7 @@ func whyFromSignals(signals []string) string {
 
 // appendOrMergeLearning 追加或去重合并一条经验到 .learnings/LEARNINGS.md。
 //
-// 去重逻辑：按 Dedup-Key（WHERE + WHY + 归一化问题）查找已有记录，
+// 去重逻辑：按 Dedup-Key（模式级 WHERE + WHY）查找已有记录，
 //   - 命中：累计该记录的 Recurrence-Count 并更新 Last-Seen，返回 merged=true
 //   - 未命中：按 appendLearning 逻辑追加新记录（Recurrence-Count=1），返回 merged=false
 //
@@ -743,7 +948,7 @@ func appendOrMergeLearning(rootDir, question, response string, mode Mode, signal
 	defer selfEvolutionMu.Unlock()
 
 	now := time.Now()
-	dedupKey := computeDedupKey(question, mode, signals)
+	dedupKey := computeDedupKey(mode, signals)
 
 	path := filepath.Join(rootDir, learningsDirName, learningsFileName)
 	dir := filepath.Dir(path)
@@ -779,19 +984,59 @@ func appendOrMergeLearning(rootDir, question, response string, mode Mode, signal
 	if err := appendLearning(path, learning); err != nil {
 		return false, err
 	}
+	pruneLearningsIfNeeded(path)
 	return false, nil
 }
 
-// computeDedupKey 生成经验去重键：WHERE + WHY + 归一化问题。
-// 同一问题（WHERE+WHY 相同）反复触发同一失败信号时合并为一条经验。
-func computeDedupKey(question string, mode Mode, signals []string) string {
-	return whereFromMode(mode) + "|" + whyFromSignals(signals) + "|" + normalizeQuestionForDedup(question)
+// pruneLearningsIfNeeded 当 LEARNINGS.md 记录数超过 maxLearningsRecords 时，
+// 把最旧记录归档到 .learnings/archive/LEARNINGS-pruned-YYYYMMDD.md（追加写），
+// 文件只保留最近 maxLearningsRecords 条。归档失败时不改动原文件（宁大勿丢）。
+// 调用方必须已持有 selfEvolutionMu。记录在文件内按时间先后排列（新记录插在尾部标记前），
+// records[:cut] 即最旧记录。
+func pruneLearningsIfNeeded(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	head, records := splitLearningsHead(string(data))
+	if len(records) <= maxLearningsRecords {
+		return
+	}
+	cut := len(records) - maxLearningsRecords
+	pruned := records[:cut]
+	kept := records[cut:]
+
+	archDir := filepath.Join(filepath.Dir(path), "archive")
+	if err := os.MkdirAll(archDir, 0o755); err != nil {
+		logger.SugaredLogger.Warnf("创建经验归档目录失败，跳过修剪: %v", err)
+		return
+	}
+	archPath := filepath.Join(archDir, fmt.Sprintf("LEARNINGS-pruned-%s.md", time.Now().Format("20060102")))
+	f, err := os.OpenFile(archPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		logger.SugaredLogger.Warnf("打开经验归档文件失败，跳过修剪: %v", err)
+		return
+	}
+	if _, err := f.WriteString(strings.Join(pruned, "")); err != nil {
+		f.Close()
+		logger.SugaredLogger.Warnf("写入经验归档失败，跳过修剪: %v", err)
+		return
+	}
+	f.Close()
+	if err := os.WriteFile(path, []byte(rebuildLearnings(head, kept)), 0o644); err != nil {
+		logger.SugaredLogger.Warnf("修剪后回写 LEARNINGS.md 失败: %v", err)
+		return
+	}
+	logger.SugaredLogger.Infof("LEARNINGS.md 超 %d 条，已归档最旧 %d 条到 %s", maxLearningsRecords, cut, archPath)
 }
 
-// normalizeQuestionForDedup 归一化问题用于去重：去除首尾空白、折叠连续空白、统一小写。
-// 不改变中文内容，仅对 ASCII（如股票代码、英文）做小写归一。
-func normalizeQuestionForDedup(q string) string {
-	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(q)), " "))
+// computeDedupKey 生成经验去重键：WHERE + WHY（模式级）。
+// 同一模式（agent 类型 + 失败根因）反复触发同一失败信号时合并为一条经验，
+// Recurrence-Count 累计。不把问题文本编入键值：旧实现按"归一化问题"去重，
+// 而用户问题几乎各不相同，去重形同虚设，LEARNINGS.md 被同模式记录刷到 MB 级；
+// 且旧键把完整问题（含 K 线数据等数千字符模板）写进 Dedup-Key，单条记录即膨胀数 KB。
+func computeDedupKey(mode Mode, signals []string) string {
+	return whereFromMode(mode) + "|" + whyFromSignals(signals)
 }
 
 // extractDedupKey 从已有经验记录中读取 Dedup-Key（formatLearning 写入的元信息）。
@@ -853,12 +1098,44 @@ func appendLearning(path string, learning string) error {
 	return os.WriteFile(path, []byte(newContent), 0o644)
 }
 
-// appendMemoryIfCritical 将严重教训摘要追加到 MEMORY.md 的"关键经验"段。
+// whyLessons 失败根因（WHY）→ 对策短语。
+// LEARNINGS 注入行与 MEMORY.md 关键经验共用，保证注入的每条经验都带
+// "下次怎么做"的行动指导，而非只报一个信号名（只有信号没有对策的经验不值得注入）。
+var whyLessons = map[string]string{
+	"knowledge_gap":         "先查证补缺，不凭记忆作答",
+	"data_fabrication_risk": "先取数后落笔，关键数字标注来源与时间",
+	"correction":            "纠错后复核根因，避免同类重演",
+	"emotion_misread":       "先确认用户真实意图与情绪再输出",
+	"positive":              "保留该输出风格",
+}
+
+// appendMemoryIfCritical 将严重教训以单行对策条目追加到 MEMORY.md 的"关键经验"段。
 //
+// 条目格式：- [模式] 信号标签 → 对策；示例: 问题摘要 (auto MM-DD)
+// 只写模式级教训与问题示例，不写"回复长度"等簿记信息；同一模式+信号已存在条目时跳过
+//（模式级去重已保证低频，此处兜底防止历史遗留重复行继续膨胀）。
 // 严格遵守 MEMORY.md ≤ 80 行铁律：若已达上限，不追加并记录警告日志。
 // 写入策略：读取全量 → 在 "## 关键经验" 标记后插入摘要 → 全量覆盖。
-func appendMemoryIfCritical(rootDir string, entry string) error {
+func appendMemoryIfCritical(rootDir string, mode Mode, signals []string, question string) error {
 	path := filepath.Join(rootDir, memoryFileName)
+
+	// 取第一个严重信号生成条目（一个模式一行，不逐信号展开）
+	signal := ""
+	for _, s := range signals {
+		if s == "uncertainty_overuse" || s == "long_response_no_tool" {
+			signal = s
+			break
+		}
+	}
+	lesson := whyLessons[whyFromSignals([]string{signal})]
+	if lesson == "" {
+		return nil
+	}
+	label := signal
+	if l := learningSignalLabels[signal]; l != "" {
+		label = l
+	}
+	linePrefix := fmt.Sprintf("- [%s] %s", whereFromMode(mode), label)
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -870,18 +1147,20 @@ func appendMemoryIfCritical(rootDir string, entry string) error {
 	}
 
 	content := string(data)
+
+	// 同模式+信号条目已存在 → 跳过（MEMORY.md 关键经验一段一个模式一条）
+	if strings.Contains(content, linePrefix) {
+		return nil
+	}
+
 	lines := strings.Split(content, "\n")
 	if len(lines) >= memoryHardLimit {
 		logger.SugaredLogger.Warnf("MEMORY.md 已达 %d 行，跳过追加（铁律 ≤80 行）", len(lines))
 		return nil
 	}
 
-	summary := extractLearningSummary(entry)
-	if summary == "" {
-		return nil
-	}
-
-	memoryEntry := fmt.Sprintf("- %s (auto %s)", summary, time.Now().Format("01-02"))
+	memoryEntry := fmt.Sprintf("%s → %s；示例: %s (auto %s)",
+		linePrefix, lesson, truncate(strings.Join(strings.Fields(question), " "), 60), time.Now().Format("01-02"))
 
 	var newContent string
 	if strings.Contains(content, memoryCriticalHead) {
@@ -899,15 +1178,4 @@ func appendMemoryIfCritical(rootDir string, entry string) error {
 	}
 
 	return os.WriteFile(path, []byte(newContent), 0o644)
-}
-
-// extractLearningSummary 从 formatLearning 生成的记录文本中提取摘要行。
-func extractLearningSummary(entry string) string {
-	lines := strings.Split(entry, "\n")
-	for i, l := range lines {
-		if strings.HasPrefix(l, "### 摘要") && i+1 < len(lines) {
-			return strings.TrimSpace(lines[i+1])
-		}
-	}
-	return ""
 }

@@ -3,6 +3,8 @@ package data
 import (
 	"context"
 	"sync"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // @Author spark
@@ -19,6 +21,10 @@ var (
 	// webRuntime Web 服务器运行时标识（Web 入口显式设置；桌面端为 false）。
 	// 用于 DeepAgents shell 默认只读等「仅 Web 多用户环境需要」的收紧策略。
 	webRuntime bool
+
+	// eventSink Web 模式事件出口（由 webserver 注入，转发到 SSE 事件总线）。
+	// 桌面端 appCtx 非空时仍走 Wails runtime.EventsEmit，不经过此出口。
+	eventSink func(event string, payload any)
 )
 
 // SetWebRuntime 由 web/main.go 在启动时调用，标识当前进程为 Web 服务器。
@@ -55,4 +61,27 @@ func EmitStockDataChanged() {
 	ctx := appCtx
 	appCtxMu.RUnlock()
 	SafeEventsEmit(ctx, "stockDataChanged", "")
+}
+
+// SetEventSink 设置 Web 模式事件出口（由 webserver 启动时注入，转发到 SSE 事件总线）。
+func SetEventSink(fn func(event string, payload any)) {
+	appCtxMu.Lock()
+	eventSink = fn
+	appCtxMu.Unlock()
+}
+
+// EmitEvent 向前端推送通用 Wails 事件（同步 emit 保证推送顺序，如行情逐笔推送）。
+// 桌面端走 Wails runtime；Web 端 appCtx 为空时转发到 eventSink（SSE）；两者都未设置时静默跳过。
+func EmitEvent(event string, payload any) {
+	appCtxMu.RLock()
+	ctx := appCtx
+	sink := eventSink
+	appCtxMu.RUnlock()
+	if ctx != nil {
+		runtime.EventsEmit(ctx, event, payload)
+		return
+	}
+	if sink != nil {
+		sink(event, payload)
+	}
 }

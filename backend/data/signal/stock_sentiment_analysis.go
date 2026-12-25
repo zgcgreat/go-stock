@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -27,6 +28,7 @@ const basefreq float64 = 100
 // 金融情感词典，包含股票市场相关的专业词汇
 var (
 	seg gse.Segmenter
+	segMu sync.RWMutex
 
 	// 正面金融词汇及其权重
 	positiveFinanceWords = map[string]float64{
@@ -69,7 +71,7 @@ var (
 	}
 )
 
-// 分词词典（data/dict/base.txt、data/dict/zh/s_1.txt）仍由 data 包 go:embed（embed 只能引用包目录内的文件），
+// 分词词典（data/dict/base.txt）仍由 data 包 go:embed（embed 只能引用包目录内的文件），
 // 内容经 stockdata.SignalBaseDict() 取得。
 
 // userDictFile 用户自定义分词词典（可选），落在统一数据目录下，不依赖进程工作目录。
@@ -92,6 +94,30 @@ func safeReAddToken(name string, freq float64, pos ...string) {
 func safeCalcToken() {
 	defer func() { recover() }()
 	seg.CalcToken()
+
+}
+
+// ensureBaseDictOnce 保证按需兜底加载只执行一次
+var ensureBaseDictOnce sync.Once
+
+// ensureBaseDict 按需同步加载基础分词词典（幂等）。
+// domReady 的新闻拉取协程不等 AutoMigrate 完成即发起情感分析，可能先于
+// InitAnalyzeSentiment（主程序异步执行）执行；gse 在空词典上 Cut 会直接
+// panic（发布版已实际崩溃），这里做启动竞态的同步兜底。
+func ensureBaseDict() {
+	ensureBaseDictOnce.Do(func() {
+		segMu.Lock()
+		defer segMu.Unlock()
+		if seg.Dict != nil {
+			return
+		}
+		if err := seg.LoadDictEmbed(stockdata.SignalBaseDict()); err != nil {
+			logger.SugaredLogger.Error(err.Error())
+		} else {
+			logger.SugaredLogger.Info("加载默认词典成功（按需兜底）")
+		}
+		seg.CalcToken()
+	})
 }
 
 func InitAnalyzeSentiment() {
@@ -491,6 +517,18 @@ func calculateScore(words []string) (float64, int, int) {
 
 // 简单的分词函数，考虑了中文和英文
 func splitWords(text string) []string {
+	segMu.RLock()
+	ready := seg.Dict != nil
+	segMu.RUnlock()
+	if !ready {
+		ensureBaseDict()
+	}
+	segMu.RLock()
+	defer segMu.RUnlock()
+	if seg.Dict == nil {
+		// 兜底加载失败（仅词典内容异常时可能发生），降级为整句处理
+		return []string{text}
+	}
 	return seg.Cut(text, true)
 }
 

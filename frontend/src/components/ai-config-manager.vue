@@ -4,7 +4,9 @@ import {useRouter} from "vue-router";
 import { GetAiConfigs, UpdateAiConfigs, FetchAiModels, FetchAiModelInfo } from '../../wailsjs/go/main/AgentService';
 import {NButton, NSpace, NTag, useMessage} from "naive-ui";
 import {data} from "../../wailsjs/go/models";
-import {ChevronLeftIcon, HelpCircleFilledIcon} from "tdesign-icons-vue-next";
+import {EventsEmit} from "../../wailsjs/runtime";
+import {ChevronBackOutline, HelpCircleOutline} from "@vicons/ionicons5";
+import QRCode from 'qrcode'
 
 const message = useMessage()
 const router = useRouter()
@@ -264,6 +266,25 @@ function isSharedConfig(c) {
   return !!c && !!c.ID && Number(c.userId || 0) === 0
 }
 
+// 单个 AI 配置二维码：移动端扫码读取该配置 JSON（含 apiKey，注意保管）
+const configQR = ref({show: false, img: '', bytes: 0, name: ''})
+
+async function showConfigQR(row) {
+  const json = JSON.stringify(row)
+  const bytes = new TextEncoder().encode(json).length
+  // 二维码容量上限：Version 40 + L 级纠错约 2953 字节，留出余量
+  if (bytes > 2800) {
+    message.error(`该配置 ${bytes} 字节，超出单张二维码容量上限，请精简配置后重试`)
+    return
+  }
+  try {
+    const img = await QRCode.toDataURL(json, {width: 360, margin: 1, errorCorrectionLevel: 'L'})
+    configQR.value = {show: true, img, bytes, name: row.name || '未命名配置'}
+  } catch (e) {
+    message.error('二维码生成失败: ' + (e?.message || e))
+  }
+}
+
 // 表格列定义
 const columns = [
   {title: '配置名称', key: 'name', resizable: true, minWidth: 160},
@@ -318,7 +339,7 @@ const columns = [
   {
     title: '操作',
     key: 'actions',
-    width: 200,
+    width: 256,
     fixed: 'right',
     render(row) {
       const shared = isSharedConfig(row)
@@ -338,6 +359,12 @@ const columns = [
           title: shared ? '复制为你的私有配置' : '',
           onClick: () => openCopyDrawer(row)
         }, () => '复制'),
+        h(NButton, {
+          size: 'small',
+          type: 'warning',
+          ghost: true,
+          onClick: () => showConfigQR(row)
+        }, () => '二维码'),
         h(NButton, {
           size: 'small',
           type: 'error',
@@ -409,7 +436,7 @@ onMounted(() => {
             <n-space align="center" size="small">
               <n-button quaternary circle size="tiny" @click="goBackToSettings" title="返回基础设置">
                 <template #icon>
-                  <n-icon><ChevronLeftIcon/></n-icon>
+                  <n-icon><ChevronBackOutline/></n-icon>
                 </template>
               </n-button>
               <n-tag type="primary" :bordered="false">AI模型服务配置</n-tag>
@@ -452,6 +479,19 @@ onMounted(() => {
       </n-space>
     </n-form>
 
+    <!-- 单个 AI 配置二维码 -->
+    <n-modal v-model:show="configQR.show" preset="card" :title="`配置二维码 - ${configQR.name}`" style="width: 480px">
+      <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
+        二维码内容为该模型服务配置 JSON 明文（含 apiKey），请勿在不可信场合展示。
+      </n-alert>
+      <div style="display: flex; justify-content: center; padding-bottom: 12px">
+        <img :src="configQR.img" alt="配置二维码" style="width: 360px; height: 360px"/>
+      </div>
+      <n-text depth="3" style="display: block; text-align: center">
+        使用手机扫码工具读取，得到该配置的 JSON 文本（{{ configQR.bytes }} 字节）。
+      </n-text>
+    </n-modal>
+
     <!-- 编辑/新增抽屉 -->
     <n-drawer v-model:show="drawerVisible" :width="640" placement="right">
       <n-drawer-content :title="drawerTitle" closable>
@@ -474,7 +514,27 @@ onMounted(() => {
             <n-input type="password" v-model:value="editingConfig.apiKey" placeholder="apiKey"
                      clearable show-password-on="click"/>
           </n-form-item>
-          <n-form-item label="模型名称" required>
+          <n-form-item label="模型类型" required>
+            <n-radio-group v-model:value="editingConfig.modelType">
+              <n-radio-button value="chat">文本对话</n-radio-button>
+              <n-radio-button value="embedding">向量模型</n-radio-button>
+            </n-radio-group>
+            <n-tooltip placement="top">
+              <template #trigger>
+                <n-icon color="#0e7a0d" size="18" style="margin-left: 6px; cursor: help">
+                  <HelpCircleOutline/>
+                </n-icon>
+              </template>
+              <n-gradient-text :type="'warning'">
+                <div style="max-width: 380px;text-align: left">
+                  同一提供商的对话与向量接口地址可能不同，故拆分为独立条目。<br>
+                  <b>文本对话</b>：用于 Agent 对话（/v1/chat/completions）<br>
+                  <b>向量模型</b>：用于知识库向量检索（/v1/embeddings），模型名称即向量模型名
+                </div>
+              </n-gradient-text>
+            </n-tooltip>
+          </n-form-item>
+          <n-form-item :label="editingConfig.modelType === 'embedding' ? '向量模型名称' : '模型名称'" required>
             <n-select
               v-model:value="editingConfig.modelName"
               :options="editingConfig._modelOptions || []"
@@ -492,6 +552,28 @@ onMounted(() => {
           <n-form-item label="MaxTokens">
             <n-input-number v-model:value="editingConfig.maxTokens" style="width: 100%;"/>
           </n-form-item>
+          <n-form-item>
+            <template #label>
+              <n-space align="center" :size="4">
+                <span>上下文窗口</span>
+                <n-tooltip placement="top">
+                  <template #trigger>
+                    <n-icon color="#0e7a0d" size="18" style="cursor: help">
+                      <HelpCircleOutline/>
+                    </n-icon>
+                  </template>
+                  <n-gradient-text :type="'warning'">
+                    <div style="max-width: 400px;text-align: left">
+                      模型上下文窗口大小（输入+输出总容量）。由模型信息自动获取，也可手动填写。<br>
+                      用于摘要中间件和消息压缩的 token 预算计算。<br>
+                      留空(0)时按内置模型表/MaxTokens/默认值自动推导。
+                    </div>
+                  </n-gradient-text>
+                </n-tooltip>
+              </n-space>
+            </template>
+            <n-input-number v-model:value="editingConfig.contextWindow" style="width: 100%;"/>
+          </n-form-item>
           <n-form-item label="Timeout(秒)">
             <n-input-number :min="60" :step="1" v-model:value="editingConfig.timeOut" style="width: 100%;"/>
           </n-form-item>
@@ -501,7 +583,7 @@ onMounted(() => {
               <n-tooltip placement="top">
                 <template #trigger>
                   <n-icon color="#0e7a0d" size="20">
-                    <HelpCircleFilledIcon/>
+                    <HelpCircleOutline/>
                   </n-icon>
                 </template>
                 <n-gradient-text :type="'warning'">
@@ -514,11 +596,73 @@ onMounted(() => {
               </n-tooltip>
             </n-space>
           </n-form-item>
+          <n-form-item label="视觉理解">
+            <n-space align="center">
+              <n-switch v-model:value="editingConfig.supportVision"/>
+              <n-tooltip placement="top">
+                <template #trigger>
+                  <n-icon color="#0e7a0d" size="20" style="cursor: help">
+                    <HelpCircleOutline/>
+                  </n-icon>
+                </template>
+                <n-gradient-text :type="'warning'">
+                  <div style="max-width: 400px;text-align: left">
+                    标识模型是否支持图片输入（视觉理解）：<br>
+                    开启后 AI 助手对话中可上传/粘贴图片或输入图片链接（仅文本对话模型有效）。<br>
+                    适用于 DeepSeek-Vision、GLM-4V、Qwen-VL、GPT-4o 等多模态模型。<br>
+                    普通纯文本模型请保持关闭，否则请求会报错（This model does not support image）
+                  </div>
+                </n-gradient-text>
+              </n-tooltip>
+            </n-space>
+          </n-form-item>
           <n-form-item label="http代理">
             <n-switch v-model:value="editingConfig.httpProxyEnabled"/>
           </n-form-item>
           <n-form-item v-if="editingConfig.httpProxyEnabled" label="http代理地址">
             <n-input v-model:value="editingConfig.httpProxy" placeholder="http代理地址" clearable/>
+          </n-form-item>
+          <n-form-item label="自定义Header">
+            <n-space vertical style="width: 100%" :size="8">
+              <n-space align="center" :size="4">
+                <n-button size="small" dashed @click="addHeaderPair">+ 添加Header</n-button>
+                <n-button size="small" dashed @click="fillCodeBuddyHeaders" type="primary">
+                  一键填充 CodeBuddy Proxy
+                </n-button>
+                <n-tooltip placement="top">
+                  <template #trigger>
+                    <n-icon color="#0e7a0d" size="20" style="cursor: help">
+                      <HelpCircleOutline/>
+                    </n-icon>
+                  </template>
+                  <n-gradient-text :type="'warning'">
+                    <div v-pre style="max-width: 400px;text-align: left">
+                      自定义 HTTP 请求头，用于对接需携带额外 Header 的代理/网关（如腾讯云 CodeBuddy Proxy）。<br>
+                      Authorization: Bearer 由 apiKey 字段自动提供，无需手动添加。<br>
+                      值支持模板变量：<b>{{sessionId}}</b>（会话ID，空时自动生成UUID）、<b>{{uuid}}</b>（每次请求生成新UUID）
+                    </div>
+                  </n-gradient-text>
+                </n-tooltip>
+              </n-space>
+              <div v-if="!headerPairs.length" style="color: #999; font-size: 13px; padding: 4px 0">
+                暂无自定义 Header，点击上方按钮添加
+              </div>
+              <div v-for="(pair, index) in headerPairs" :key="index" style="display: flex; gap: 8px; align-items: center;">
+                <n-input
+                  v-model:value="pair.key"
+                  placeholder="Header 名称（如 x-team-id）"
+                  style="width: 180px; flex-shrink: 0"
+                  size="small"
+                />
+                <n-input
+                  v-model:value="pair.value"
+                  placeholder="Header 值（可输入 {{sessionId}} 或 {{uuid}}）"
+                  style="flex: 1"
+                  size="small"
+                />
+                <n-button size="small" quaternary type="error" @click="removeHeaderPair(index)">删除</n-button>
+              </div>
+            </n-space>
           </n-form-item>
         </n-form>
         <template #footer>

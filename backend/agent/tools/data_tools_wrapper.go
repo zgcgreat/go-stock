@@ -238,8 +238,8 @@ func injectRecommendMeta(toolName, argsJSON string, meta AgentMeta) string {
 	apply := func(rec *models.AiRecommendStocks) {
 		rec.ModelName = meta.ModelName
 		rec.ConfigName = meta.ConfigName
-		rec.SystemPrompt = meta.SystemPrompt
-		rec.UserPrompt = meta.UserPrompt
+		rec.SystemPrompt = models.TruncatePromptSnapshot(meta.SystemPrompt)
+		rec.UserPrompt = models.TruncatePromptSnapshot(meta.UserPrompt)
 		rec.SysPromptId = meta.SysPromptId
 		rec.UserPromptId = meta.UserPromptId
 		rec.PromptHash = meta.SysPromptHash
@@ -373,6 +373,11 @@ func GetAllDataTools() []tool.BaseTool {
 				return data.OKXRankingsToMarkdown(kind, data.GetOKXRankings(kind, limit)), nil
 			},
 		))
+		// Bitget 美股永续合约（RWA）：与 OpenAI 直连同名工具复用 data 层 Markdown 函数
+		tools = append(tools, GetBitgetFuturesTools()...)
+
+		// OKX（欧易）交易：账户/持仓/订单 + 下单/撤单，需在设置页配置凭证
+		tools = append(tools, GetOKXTools()...)
 
 		tools = append(tools, NewDataToolWrapper(
 			"GetExchangeAnnouncements",
@@ -1534,6 +1539,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Type:     "array",
 				Desc:     "可选，多只股票代码列表",
 				Required: false,
+				ElemInfo: &schema.ParameterInfo{Type: "string"},
 			},
 		},
 		func(args string) (string, error) {
@@ -1594,6 +1600,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Type:     "array",
 				Desc:     "可选，多只股票代码列表",
 				Required: false,
+				ElemInfo: &schema.ParameterInfo{Type: "string"},
 			},
 			"kLineType": {
 				Type:     "string",
@@ -1659,6 +1666,7 @@ func GetAllDataTools() []tool.BaseTool {
 				Type:     "array",
 				Desc:     "可选，多只股票代码列表",
 				Required: false,
+				ElemInfo: &schema.ParameterInfo{Type: "string"},
 			},
 			"kLineType": {
 				Type:     "string",
@@ -6386,7 +6394,7 @@ func GetAllDataTools() []tool.BaseTool {
 		"BatchMoveStocksToGroup",
 		"批量将多只股票加入同一分组（按分组名查找/创建，幂等）。美股代码 us 前缀自动归一化。",
 		map[string]*schema.ParameterInfo{
-			"stockCodes": {Type: "array", Desc: "股票代码列表", Required: true},
+			"stockCodes": {Type: "array", Desc: "股票代码列表", Required: true, ElemInfo: &schema.ParameterInfo{Type: "string"}},
 			"groupName":  {Type: "string", Desc: "分组名称，不存在则自动创建", Required: true},
 		},
 		func(ctx context.Context, args string) (string, error) {
@@ -6521,7 +6529,7 @@ func GetAllDataTools() []tool.BaseTool {
 		"BatchAddStocksToConcept",
 		"批量为多只股票打上同一概念标签（按概念名查找/去重创建，幂等）。",
 		map[string]*schema.ParameterInfo{
-			"stockCodes":  {Type: "array", Desc: "股票代码列表", Required: true},
+			"stockCodes":  {Type: "array", Desc: "股票代码列表", Required: true, ElemInfo: &schema.ParameterInfo{Type: "string"}},
 			"conceptName": {Type: "string", Desc: "概念名称，不存在则自动去重创建", Required: true},
 		},
 		func(ctx context.Context, args string) (string, error) {
@@ -6586,7 +6594,18 @@ func GetAllDataTools() []tool.BaseTool {
 		"ReorganizeStockGroups",
 		"批量重新整理多只股票的分组归属（一次操作多只股票、多个分组）。可选先清除各股票的现有分组归属再加入新分组。assignments 每项为 {stockCode, groupName}。",
 		map[string]*schema.ParameterInfo{
-			"assignments":   {Type: "array", Desc: "归属分配列表，每项含 stockCode 和 groupName", Required: true},
+			"assignments": {
+				Type:     "array",
+				Desc:     "归属分配列表，每项含 stockCode 和 groupName",
+				Required: true,
+				ElemInfo: &schema.ParameterInfo{
+					Type: "object",
+					SubParams: map[string]*schema.ParameterInfo{
+						"stockCode": {Type: "string", Desc: "股票代码", Required: true},
+						"groupName": {Type: "string", Desc: "分组名称，不存在则自动创建", Required: true},
+					},
+				},
+			},
 			"clearExisting": {Type: "boolean", Desc: "可选，是否先清除各股票现有的全部分组归属，默认 false", Required: false},
 		},
 		func(ctx context.Context, args string) (string, error) {

@@ -12,6 +12,10 @@ import (
 	"go-stock/backend/agent"
 	"go-stock/backend/agent/tools"
 	"go-stock/backend/data"
+	emapi "go-stock/backend/data/eastmoney"
+	newsapi "go-stock/backend/data/news"
+	signalapi "go-stock/backend/data/signal"
+	stockapi "go-stock/backend/data/stock"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/machineid"
@@ -1167,14 +1171,17 @@ func (a *App) domReady(ctx context.Context) {
 // 因此启动后也会补跑一次，与凌晨低峰清理形成双保险。
 func cleanHistoricalData() {
 	defer PanicHandler()
-	bk := data.NewBKFundFlowApi().CleanOldData(3)
-	concept := data.NewConceptFundFlowApi().CleanOldData(3)
-	telegraph, links := data.NewMarketNewsApi().CleanOldTelegraph(30)
-	policy := data.NewPolicyNewsApi().CleanOldPolicyNews(30)
-	words, sentiments := data.CleanOldSentimentAnalyzes(30)
+	bk := emapi.NewBKFundFlowApi().CleanOldData(3)
+	concept := emapi.NewConceptFundFlowApi().CleanOldData(3)
+	telegraph, links := newsapi.NewMarketNewsApi().CleanOldTelegraph(30)
+	policy := newsapi.NewPolicyNewsApi().CleanOldPolicyNews(30)
+	words, sentiments := signalapi.CleanOldSentimentAnalyzes(30)
+	// 异动历史 SQLite 侧清理：DuckDB 已全量保留且读取已切换，SQLite 仅是双写中转层；
+	// 内部带防呆（DuckDB 未就绪或行数少于 SQLite 时自动跳过）
+	changeHist := stockapi.NewStockChangeHistoryService().CleanSQLiteHistory(30)
 	logger.SugaredLogger.Infof(
-		"历史数据清理完成：bk_fund_flow=%d, concept_fund_flow=%d, telegraph=%d(标签%d), policy_news=%d, word_analyzes=%d, sentiment_result_analyzes=%d",
-		bk, concept, telegraph, links, policy, words, sentiments)
+		"历史数据清理完成：bk_fund_flow=%d, concept_fund_flow=%d, telegraph=%d(标签%d), policy_news=%d, word_analyzes=%d, sentiment_result_analyzes=%d, change_history_sqlite=%d",
+		bk, concept, telegraph, links, policy, words, sentiments, changeHist)
 }
 
 func syncAllStockInfo(ctx context.Context) {

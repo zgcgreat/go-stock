@@ -10,6 +10,7 @@ import (
 	"go-stock/backend/logger"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -56,7 +57,7 @@ func NewStockAiAgentApi() *StockAiAgent {
 func (receiver StockAiAgent) newStockAiAgent(ctx *context.Context, aiConfigId int, thinkingMode bool, question string, agentMode string, sysPromptHint string, userID uint) (agent *StockAiAgent, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			logger.SugaredLogger.Errorf("panic in newStockAiAgent: %v", r)
+			logger.SugaredLogger.Errorf("panic in newStockAiAgent: %v\n%s", r, debug.Stack())
 			agent = nil
 			err = fmt.Errorf("Agent 初始化异常(panic): %v", r)
 		}
@@ -230,7 +231,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				logger.SugaredLogger.Errorf("panic in ChatWithContext: %v", r)
+				logger.SugaredLogger.Errorf("panic in ChatWithContext: %v\n%s", r, debug.Stack())
 				ch <- &schema.Message{
 					Role:    schema.Assistant,
 					Content: fmt.Sprintf("❌ 内部错误: %v", r),
@@ -318,13 +319,16 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 		// 静态前缀 byte 级稳定；易变内容（时间/自进化层/项目指令/用户偏好/会话状态）统一放末尾。
 		// 安全口径：用户偏好必须走 loadUserProfileFor(req.UserID)，不得退回无参版本。
 		// ============================================================
-		runtimeSections := buildAgentTimeContext()
-		// 注入自进化层：SOUL.md（进化规则）+ MEMORY.md（长期记忆）+ 最近 LEARNINGS + 历史相关经验。
-		// 历史相关经验优先走向量检索（按当前问题语义召回 Top-K），向量库未就绪时降级到文件名扫描。
-		runtimeSections += buildSelfEvolutionPrompt(deepAgentRootDir(), question, req.UserID)
-		// 项目级指令 + 用户偏好（按 userID 隔离）均可能为空。
+		// ---- 运行时后缀：稳定段在前，易变段在后，保证前缀缓存能盖住文件层 ----
+		// 稳定：项目指令、用户偏好、SOUL/MEMORY/LEARNINGS（与问题、时钟无关）。
+		// 易变：当前时间与大盘、按问题召回。会话标的在后面单独追加。
+		evolution, recall := buildSelfEvolutionParts(deepAgentRootDir(), question, req.UserID)
+		runtimeSections := ""
 		runtimeSections += loadProjectInstructions("")
 		runtimeSections += loadUserProfileFor(req.UserID)
+		runtimeSections += evolution
+		runtimeSections += buildAgentTimeContext()
+		runtimeSections += recall
 
 		// 回测判定基于静态规则段 + 运行时段（不含 RecommendSave 自身），与重组前语义等价。
 		staticRulesOnly := strategyPrompt + staticRulesHead + staticRulesCompliance +
@@ -470,7 +474,7 @@ func (receiver StockAiAgent) ChatWithContext(ctx context.Context, req ChatReques
 		}
 		// 用户提示词模板 ID：前端把选中模板内容原样作为 question 下发，此处按内容
 		// 前缀反查并快照，供「提示词模板 → 回测」统计归因使用（含定时任务等无前端参数的路径）。
-		metaUserPromptId := matchUserPromptTemplateID(question)
+		metaUserPromptId := matchUserPromptTemplateID(question, req.UserID)
 		ctx = tools.WithAgentMeta(ctx, tools.AgentMeta{
 			UserID:           req.UserID,
 			ModelName:        actualModelName,
@@ -563,23 +567,10 @@ const optimisticFlushDelay = 400 * time.Millisecond
 // <think> 剥离：部分 OpenAI 兼容中转会把思考内容以 <think>...</think> 内嵌在 Content
 // 返回（而非独立 reasoning_content 字段）。状态机跨分片剥离，内文一律作为
 // ReasoningContent 即时发送；流结束时仍未闭合的按思考处理。
-func matchUserPromptTemplateID(userPrompt string) int {
-	p := strings.TrimSpace(userPrompt)
-	if p == "" {
-		return 0
+func matchUserPromptTemplateID(userPrompt string, userIDs ...uint) int {
+	userID := uint(0)
+	if len(userIDs) > 0 {
+		userID = userIDs[0]
 	}
-	bestID, bestLen := 0, 0
-	for _, t := range loadPromptTemplatesCached(0) {
-		if t.Type != promptTemplateTypeUser {
-			continue
-		}
-		c := strings.TrimSpace(t.Content)
-		if len(c) < minUserTemplateMatchLen || len(c) <= bestLen {
-			continue
-		}
-		if strings.HasPrefix(p, c) {
-			bestID, bestLen = t.ID, len(c)
-		}
-	}
-	return bestID
+	return matchTemplateIDByContent(userPrompt, promptTemplateTypeUser, minUserTemplateMatchLen, userID)
 }

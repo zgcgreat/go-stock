@@ -161,6 +161,20 @@
                 />
               </div>
             </div>
+            <!-- 044 产物卡片：代码块 / 数据表格，可折叠 + 复制 -->
+            <div v-if="group.assistantMsg.artifacts && group.assistantMsg.artifacts.length > 0" class="msg-artifacts-wrapper">
+              <div v-for="(art, ai) in group.assistantMsg.artifacts" :key="ai" class="msg-artifact">
+                <div class="msg-artifact-header" @click="emit('toggle-reasoning', 'a-' + group.assistantIndex + '-' + ai)">
+                  <NIcon :component="reasoningMap['a-' + group.assistantIndex + '-' + ai] ? ChevronDownOutline : ChevronForwardOutline" size="14" />
+                  <span class="msg-artifact-title">{{ art.kind === 'table' ? '📋' : '💾' }} {{ art.title }}</span>
+                  <span class="msg-artifact-lines">{{ art.lines }} 行</span>
+                  <button type="button" class="msg-artifact-copy" title="复制产物内容" @click.stop="copyArtifactText(art)">复制</button>
+                </div>
+                <div v-show="reasoningMap['a-' + group.assistantIndex + '-' + ai]" class="msg-artifact-body">
+                  <pre>{{ art.body }}</pre>
+                </div>
+              </div>
+            </div>
             <AsyncMdPreview
               :theme="theme"
               :style="{ textAlign: 'left' }"
@@ -199,7 +213,7 @@
                 复制
               </NButton>
               <!-- 引用追问（参考 ChatGPT quote reply）：把本轮回答摘要注入输入框，针对该结论继续提问 -->
-              <NButton quaternary size="tiny" class="msg-quote-btn" title="引用本轮回答继续追问" @click="emit('quote')">
+              <NButton v-if="!simpleMode" quaternary size="tiny" class="msg-quote-btn" title="引用本轮回答继续追问" @click="emit('quote')">
                 <template #icon>
                   <NIcon :component="ChatbubbleEllipsesOutline" />
                 </template>
@@ -209,6 +223,7 @@
               <NButton v-if="!group.assistantMsg.feedback" quaternary size="tiny" class="msg-feedback-btn" title="这个回答没用" @click="emit('open-feedback')">👎</NButton>
               <span v-else class="msg-feedback-done">{{ group.assistantMsg.feedback === 1 ? '👍' : '👎' }}</span>
               <NButton
+                v-if="!simpleMode"
                 quaternary
                 size="tiny"
                 class="msg-export-img-btn"
@@ -222,14 +237,14 @@
                 导出图
               </NButton>
               <!-- 导出 Markdown（复用 App.ExportSessionMarkdown 保存对话框）：单轮问答另存为 .md -->
-              <NButton quaternary size="tiny" class="msg-export-md-btn" title="导出本次分析为 Markdown 文件" @click="emit('export-md')">
+              <NButton v-if="!simpleMode" quaternary size="tiny" class="msg-export-md-btn" title="导出本次分析为 Markdown 文件" @click="emit('export-md')">
                 <template #icon>
                   <NIcon :component="DocumentTextOutline" />
                 </template>
                 导出MD
               </NButton>
               <!-- 分享目标下拉：社区网站（提示词广场）或弹幕聊天室，选择结果经 share 事件上抛宿主 -->
-              <NDropdown trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => emit('share', key)">
+              <NDropdown v-if="!simpleMode" trigger="click" :options="shareTargetOptions" :z-index="10010" @select="(key) => emit('share', key)">
                 <NButton quaternary size="tiny" class="msg-share-btn" :loading="shareLoading">
                   <template #icon>
                     <NIcon :component="ShareSocialOutline" />
@@ -337,7 +352,9 @@ const props = defineProps({
   /** 可选模型列表（换模型重试菜单）：[{ label, value }]；为空或仅 1 项时隐藏菜单 */
   modelOptions: { type: Array, default: () => [] },
   /** 当前选中模型 id（菜单中打勾标识） */
-  currentModelId: { type: [Number, String], default: null }
+  currentModelId: { type: [Number, String], default: null },
+  /** 精简模式：隐藏依赖宿主能力的操作按钮（引用追问/导出图片/导出MD/分享），供 agent-chat 等宿主复用 */
+  simpleMode: { type: Boolean, default: false }
 })
 
 // 分享目标下拉选项：community=社区网站（提示词广场），danmu=弹幕聊天室
@@ -442,6 +459,20 @@ function toolCardsRunning(item) {
 function runningToolName(item) {
   const c = (item.toolCards || []).find(c => c.status === 'running')
   return c ? `正在调用 ${c.name}` : ''
+}
+function copyArtifactText(art) {
+  const text = art?.body || ''
+  if (!text) return
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {})
+  } else {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    document.body.appendChild(ta)
+    ta.select()
+    try { document.execCommand('copy') } catch (e) {}
+    document.body.removeChild(ta)
+  }
 }
 </script>
 

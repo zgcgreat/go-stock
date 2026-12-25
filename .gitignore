@@ -125,8 +125,6 @@ dist-[0-9]*/
 tmp-dist-*/
 dist-w5tmp/
 dist-*tmp/
-ai-assistant-web/data/*.db*
-ai-assistant-web/static/
 *.exe
 /build/bin/*
 frontend/package.json.md5

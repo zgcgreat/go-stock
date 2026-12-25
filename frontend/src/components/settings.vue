@@ -14,14 +14,31 @@ import {
   FetchAiModelInfo,
   GetContractProxy,
   SetContractProxy,
-  PromptPlazaRequest
+  PromptPlazaRequest,
+  GetVersionInfo,
+  GetEffectiveSponsorVip,
+  GetMachineId,
+  UpdateAiConfigs,
+  TestDingDingNotice,
+  TestFeishuNotice,
+  StartFeishuBot,
+  StopFeishuBot,
+  GetFeishuBotStatus,
+  GetLocalAPIStatus,
+  SetLocalAPIEnabled,
+  SetLocalAPIWriteEnabled,
+  SetLocalAPIDomains,
+  RegenerateLocalAPIToken,
+  EventsEmit,
+  data,
+  models,
 } from "../services/wails-bridge.js";
-// 044 运行时修复：设置页广场账号块（模板已并入但脚本块丢失），补导入与实现
 import PlazaAuthModal from './plazaAuthModal.vue'
 import {NTag, NTooltip, NIcon, useMessage, useDialog} from "naive-ui";
-import {EventsEmit} from "../services/wails-bridge.js";
-import {HelpCircleFilledIcon, HelpIcon} from "tdesign-icons-vue-next";
+import {HelpCircleOutline} from "@vicons/ionicons5";
 import {useIsWebMode} from '../composables/useResponsive'
+import { syncSponsorCode } from '../utils/syncSponsorCode.mjs'
+import QRCode from 'qrcode'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -126,7 +143,7 @@ const HelpTip = defineComponent({
         size: 14,
         color: '#8a8a8a',
         style: 'cursor:help;vertical-align:-2px;margin-left:3px;'
-      }, () => h(HelpCircleFilledIcon)),
+      }, () => h(HelpCircleOutline)),
       default: () => h('div', { style: 'max-width:380px;text-align:left;line-height:1.7;font-size:12px;' },
         (Array.isArray(props.lines) ? props.lines : [props.lines]).map(l => h('div', l)))
     })
@@ -607,6 +624,65 @@ async function fetchModelInfo(aiConfig, modelName) {
   }
 }
 
+// 配置二维码：将配置 JSON 生成为二维码，移动端扫码即可读取
+const configQR = reactive({show: false, img: '', bytes: 0, title: ''})
+
+async function showConfigQR(payload, title) {
+  const json = JSON.stringify(payload)
+  const bytes = new TextEncoder().encode(json).length
+  // 二维码容量上限：Version 40 + L 级纠错约 2953 字节，留出余量
+  if (bytes > 2800) {
+    message.error(`配置内容 ${bytes} 字节，超出单张二维码容量上限，请精简配置后重试`)
+    return
+  }
+  try {
+    configQR.img = await QRCode.toDataURL(json, {width: 360, margin: 1, errorCorrectionLevel: 'L'})
+    configQR.bytes = bytes
+    configQR.title = title
+    configQR.show = true
+  } catch (e) {
+    message.error('二维码生成失败: ' + (e?.message || e))
+  }
+}
+
+// 基础配置二维码：常规选项 + 数据源密钥 + 社区账号
+function generateBasicConfigQR() {
+  const basic = {
+    updateBasicInfoOnStart: formValue.value.updateBasicInfoOnStart,
+    darkTheme: formValue.value.darkTheme,
+    enableFund: formValue.value.enableFund,
+    enableContracts: formValue.value.enableContracts,
+    refreshInterval: formValue.value.refreshInterval,
+    updateChannel: formValue.value.updateChannel,
+    browserPath: formValue.value.browserPath,
+    qgqpBId: formValue.value.qgqpBId,
+    iwencaiApiKey: formValue.value.iwencaiApiKey,
+    emApiKey: formValue.value.emApiKey,
+    deepSeekSearchApiKey: formValue.value.deepSeekSearchApiKey,
+    finCalApiKey: formValue.value.finCalApiKey,
+    tushareToken: formValue.value.tushareToken,
+    promptPlazaApiBase: formValue.value.promptPlazaApiBase,
+    sponsorCode: formValue.value.sponsorCode,
+  }
+  showConfigQR(basic, '基础配置二维码')
+}
+
+// 消息通知配置二维码：提醒开关 + 钉钉/飞书推送 + 飞书应用机器人（status 为运行状态，不导出）
+function generateNotifyConfigQR() {
+  const fv = formValue.value
+  showConfigQR({
+    dingPush: fv.dingPush,
+    feishuPush: fv.feishuPush,
+    localPush: fv.localPush,
+    feishuBot: {...fv.feishuBot, status: undefined},
+    enableDanmu: fv.enableDanmu,
+    enableNews: fv.enableNews,
+    enablePushNews: fv.enablePushNews,
+    tdxUnusualNotify: fv.tdxUnusualNotify,
+    enableOnlyPushRedNews: fv.enableOnlyPushRedNews,
+  }, '消息通知配置二维码')
+}
+
 onMounted(() => {
   loadContractProxy()
   GetConfig().then(res => {
@@ -735,8 +811,10 @@ onMounted(() => {
     formValue.value.enableAgent = res.enableAgent;
     formValue.value.qgqpBId = res.qgqpBId;
     formValue.value.updateChannel = res.updateChannel || 'release';
-    // 运行状态不在配置里，加载完配置后向后端查询真实状态
-    refreshFeishuBotStatus(true)
+    // 运行状态不在配置里，加载完配置后向后端查询真实状态（Web 端不支持飞书应用机器人）
+    if (!isWebMode.value) {
+      refreshFeishuBotStatus(true)
+    }
     // 广场服务地址与可选域名白名单均由后端下发；为空时后端按默认地址处理
     formValue.value.promptPlazaApiBase = res.promptPlazaApiBase || '';
     promptPlazaApiOptions.value = res.promptPlazaApiOptions?.length
@@ -753,8 +831,10 @@ onMounted(() => {
   })
 
   fetchPlazaUser()
-  loadLocalApiStatus()
-  feishuBotStatusTimer = setInterval(() => refreshFeishuBotStatus(true), 2000)
+  if (!isWebMode.value) {
+    loadLocalApiStatus()
+    feishuBotStatusTimer = setInterval(() => refreshFeishuBotStatus(true), 2000)
+  }
 })
 onBeforeUnmount(() => {
   message.destroyAll()
@@ -1119,6 +1199,8 @@ async function saveConfig() {
   }
   message.success(res)
   EventsEmit("updateSettings", config)
+  // 通知主界面刷新 VIP 状态（控制订单流日报等 VIP 专属菜单可见性）
+  window.dispatchEvent(new CustomEvent('go-stock-vip-updated'))
 
   if (!config.sponsorCode?.trim()) return
   try {
@@ -1169,6 +1251,12 @@ function sendTestNotice() {
 }
 
 function sendFeishuTestNotice() {
+  const robot = (formValue.value.feishuPush.feishuRobot || '').trim()
+  if (!robot) {
+    message.warning('请先填写飞书机器人地址')
+    return
+  }
+  const secret = (formValue.value.feishuPush.feishuSecret || '').trim()
   let markdown = "### go-stock 飞书测试\n" + new Date()
   // 与后端 buildFeishuAtMarks 一致：all(@所有人) / users(@指定成员) / none(不@)
   const atMode = formValue.value.feishuPush.atMode || 'all'
@@ -1583,6 +1671,10 @@ function deletePrompt(ID) {
                        v-model:value="formValue.finCalApiKey" clearable/>
             </n-form-item-gi>
 
+            <n-gi :span="24" style="text-align: right">
+              <n-button size="small" @click="generateBasicConfigQR">基础配置二维码</n-button>
+            </n-gi>
+
           </n-grid>
           <div class="basic-fit-bottom">
             <n-divider title-placement="left">社区账号</n-divider>
@@ -1726,7 +1818,8 @@ function deletePrompt(ID) {
               </n-form-item-gi>
             </template>
 
-            <n-gi :span="24">
+            <template v-if="!isWebMode">
+<n-gi :span="24">
               <n-divider title-placement="left">飞书应用机器人</n-divider>
             </n-gi>
             <n-gi :span="24">
@@ -1832,6 +1925,11 @@ function deletePrompt(ID) {
                 </n-collapse>
               </n-gi>
             </template>
+
+            </template>
+            <n-gi :span="24" style="text-align: right">
+              <n-button size="small" @click="generateNotifyConfigQR">消息通知二维码</n-button>
+            </n-gi>
           </n-grid>
         </n-tab-pane>
 
@@ -1903,7 +2001,7 @@ function deletePrompt(ID) {
               <n-gi :span="24">
                 <n-alert type="info" :bordered="false">
                   <n-space align="center">
-                    <n-text>模型服务在独立页面管理（共 {{ formValue.openAI.aiConfigs?.length || 0 }} 个配置）</n-text>
+                    <n-text>模型服务在独立页面管理（共 {{ formValue.openAI.aiConfigs?.length || 0 }} 个配置，可在管理页为单个配置生成二维码）</n-text>
                     <n-button type="primary" size="small" tag="a" @click="goAiConfigs">前往管理</n-button>
                   </n-space>
                 </n-alert>
@@ -2389,7 +2487,7 @@ function deletePrompt(ID) {
           </n-grid>
         </n-tab-pane>
 
-        <n-tab-pane name="localapi" tab="本地接口" display-directive="show">
+        <n-tab-pane v-if="!isWebMode" name="localapi" tab="本地接口" display-directive="show">
         <!-- 开关即时生效，不参与底部「保存设置」 -->
           <n-grid :cols="24" :x-gap="20" :y-gap="8" style="text-align: left">
             <n-gi :span="24">
@@ -2600,6 +2698,19 @@ function deletePrompt(ID) {
     :api-base="formValue.promptPlazaApiBase"
     @logged-in="onPlazaLoggedIn"
   />
+
+  <!-- 配置二维码：移动端扫码读取配置 JSON（含 apiKey/赞助码等敏感信息） -->
+  <n-modal v-model:show="configQR.show" preset="card" :title="configQR.title" style="width: 480px">
+    <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
+      二维码内容为配置 JSON 明文（含 apiKey、赞助码等敏感信息），请勿在不可信场合展示；扫描后请及时关闭。
+    </n-alert>
+    <div style="display: flex; justify-content: center; padding-bottom: 12px">
+      <img :src="configQR.img" alt="配置二维码" style="width: 360px; height: 360px"/>
+    </div>
+    <n-text depth="3" style="display: block; text-align: center">
+      使用手机扫码工具读取，得到配置 JSON 文本（{{ configQR.bytes }} 字节），可粘贴到其他设备或应用导入。
+    </n-text>
+  </n-modal>
 </template>
 
 <style scoped>

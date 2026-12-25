@@ -5117,6 +5117,187 @@ export function SaveNewsAIMarkdown(title, markdown) {
   if (isWailsMode()) return window.go.main.App.SaveNewsAIMarkdown(title, markdown);
   return Promise.resolve(''); // Web 端由浏览器下载处理
 }
+// ========== 046 上游同步：订单流日报 / 美股榜单 / 技能文件 / 通知测试 / OKX WS ==========
+
+export function GenerateOrderFlowReport(date, boards) {
+  if (isWailsMode()) return window.go.main.App.GenerateOrderFlowReport(date, boards);
+  return apiService.client.get('/orderflow/daily/report', {
+    params: { date, boards: (boards || []).join(',') },
+    headers: getAuthHeaders(),
+  }).then(res => (res.data?.code === 0 ? (res.data.data || null) : null)).catch(() => null);
+}
+
+export function GetOrderFlowDailyData(date) {
+  if (isWailsMode()) return window.go.main.App.GetOrderFlowDailyData(date);
+  return apiService.client.get('/orderflow/daily/data', {
+    params: { date },
+    headers: getAuthHeaders(),
+  }).then(extractApiData).catch(() => []);
+}
+
+export function ListOrderFlowDailyDatesWithStatus() {
+  if (isWailsMode()) return window.go.main.App.ListOrderFlowDailyDatesWithStatus();
+  return apiService.client.get('/orderflow/daily/dates', { headers: getAuthHeaders() })
+    .then(extractApiData).catch(() => []);
+}
+
+export function GetOrderFlowDailyJobStatus() {
+  if (isWailsMode()) return window.go.main.App.GetOrderFlowDailyJobStatus();
+  return apiService.client.get('/orderflow/daily/job-status', { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? (res.data.data || null) : null)).catch(() => null);
+}
+
+export function RunOrderFlowDailyJobForDate(date, boards) {
+  if (isWailsMode()) return window.go.main.App.RunOrderFlowDailyJobForDate(date, boards);
+  return apiService.client.post('/orderflow/daily/run', { date, boards: boards || [] }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? (res.data.data ?? '') : (res.data?.message || '')))
+    .catch(err => err.response?.data?.message || err.message || '执行失败');
+}
+
+export function GetUSStockRanking(kind, limit) {
+  if (isWailsMode()) return window.go.main.App.GetUSStockRanking(kind, limit);
+  return apiService.client.get('/market/us-stock-ranking', {
+    params: { kind, limit: limit || 50 },
+    headers: getAuthHeaders(),
+  }).then(extractApiData).catch(() => []);
+}
+
+export function ListSkillFiles(dirName) {
+  if (isWailsMode()) return window.go.main.App.ListSkillFiles(dirName);
+  return apiService.client.get(`/skills/filesystem/${encodeURIComponent(dirName)}/files`, { headers: getAuthHeaders() })
+    .then(extractApiData).then(list => (Array.isArray(list) ? list : [])).catch(() => []);
+}
+
+export function ReadSkillFile(dirName, filePath) {
+  if (isWailsMode()) return window.go.main.App.ReadSkillFile(dirName, filePath);
+  return apiService.client.get(`/skills/filesystem/${encodeURIComponent(dirName)}/file`, {
+    params: { path: filePath },
+    headers: getAuthHeaders(),
+  }).then(res => (res.data?.code === 0 ? (res.data.data ?? '') : '')).catch(() => '');
+}
+
+export function WriteSkillFile(dirName, filePath, content) {
+  if (isWailsMode()) return window.go.main.App.WriteSkillFile(dirName, filePath, content);
+  return apiService.client.put(`/skills/filesystem/${encodeURIComponent(dirName)}/file`, { path: filePath, content }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? (res.data.data || res.data.message || '保存成功') : (res.data?.message || '保存失败')))
+    .catch(err => err.response?.data?.message || err.message || '保存失败');
+}
+
+export function DeleteSkillFile(dirName, filePath) {
+  if (isWailsMode()) return window.go.main.App.DeleteSkillFile(dirName, filePath);
+  return apiService.client.delete(`/skills/filesystem/${encodeURIComponent(dirName)}/file`, {
+    params: { path: filePath },
+    headers: getAuthHeaders(),
+  }).then(res => (res.data?.code === 0 ? (res.data.data || res.data.message || '删除成功') : (res.data?.message || '删除失败')))
+    .catch(err => err.response?.data?.message || err.message || '删除失败');
+}
+
+export function ImportSkillPackage() {
+  if (isWailsMode()) return window.go.main.App.ImportSkillPackage();
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.zip'
+    input.onchange = async () => {
+      const file = input.files && input.files[0]
+      if (!file) { resolve('未选择文件'); return }
+      try {
+        const buf = await file.arrayBuffer()
+        const bytes = new Uint8Array(buf)
+        let binary = ''
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+        const res = await apiService.client.post('/skills/filesystem/import', { contentBase64: btoa(binary) }, { headers: getAuthHeaders() })
+        resolve(res.data?.message || (res.data?.code === 0 ? '导入成功' : '导入失败'))
+      } catch (e) {
+        resolve('导入失败: ' + (e?.message || e))
+      }
+    }
+    input.click()
+  })
+}
+
+export function TestDingDingNotice(message, dingRobot) {
+  if (isWailsMode()) return window.go.main.App.TestDingDingNotice(message, dingRobot);
+  return apiService.client.post('/dingding/test', { message, dingRobot }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? (res.data.data || res.data.message || '发送成功') : (res.data?.message || '发送失败')))
+    .catch(() => '发送失败');
+}
+
+export function TestFeishuNotice(message, feishuRobot, feishuSecret) {
+  if (isWailsMode()) return window.go.main.App.TestFeishuNotice(message, feishuRobot, feishuSecret);
+  return apiService.client.post('/feishu/test', { message, feishuRobot, feishuSecret }, { headers: getAuthHeaders() })
+    .then(res => (res.data?.code === 0 ? (res.data.data || res.data.message || '发送成功') : (res.data?.message || '发送失败')))
+    .catch(() => '发送失败');
+}
+
+export function StartFeishuBot() {
+  if (isWailsMode()) return window.go.main.App.StartFeishuBot();
+  return Promise.resolve('Web 端不支持飞书应用机器人，请在桌面端使用');
+}
+
+export function StopFeishuBot() {
+  if (isWailsMode()) return window.go.main.App.StopFeishuBot();
+  return Promise.resolve('Web 端不支持飞书应用机器人，请在桌面端使用');
+}
+
+export function GetFeishuBotStatus() {
+  if (isWailsMode()) return window.go.main.App.GetFeishuBotStatus();
+  return Promise.resolve('stopped');
+}
+
+export function GetLocalAPIStatus() {
+  if (isWailsMode()) return window.go.main.App.GetLocalAPIStatus();
+  return Promise.resolve({ running: false, enabled: false, writeEnabled: false, baseUrl: '', mcpUrl: '', tools: [] });
+}
+
+export function SetLocalAPIEnabled(...args) {
+  if (isWailsMode()) return window.go.main.App.SetLocalAPIEnabled(...args);
+  return Promise.resolve('Web 端不支持本地接口');
+}
+
+export function SetLocalAPIWriteEnabled(...args) {
+  if (isWailsMode()) return window.go.main.App.SetLocalAPIWriteEnabled(...args);
+  return Promise.resolve('Web 端不支持本地接口');
+}
+
+export function SetLocalAPIDomains(...args) {
+  if (isWailsMode()) return window.go.main.App.SetLocalAPIDomains(...args);
+  return Promise.resolve('Web 端不支持本地接口');
+}
+
+export function RegenerateLocalAPIToken() {
+  if (isWailsMode()) return window.go.main.App.RegenerateLocalAPIToken();
+  return Promise.resolve('Web 端不支持本地接口');
+}
+
+export function SubscribeOKXMarket(channel, instId) {
+  if (isWailsMode()) return window.go.main.App.SubscribeOKXMarket(channel, instId);
+  return apiService.client.post('/okx/ws/subscribe', { channel, instId }, { headers: getAuthHeaders() })
+    .then(() => true).catch(() => false);
+}
+
+export function UnsubscribeOKXMarket(channel, instId) {
+  if (isWailsMode()) return window.go.main.App.UnsubscribeOKXMarket(channel, instId);
+  return apiService.client.post('/okx/ws/unsubscribe', { channel, instId }, { headers: getAuthHeaders() })
+    .then(() => true).catch(() => false);
+}
+
+export function SubscribeOKXPrivate(simulated) {
+  if (isWailsMode()) return window.go.main.App.SubscribeOKXPrivate(simulated);
+  return Promise.resolve(false);
+}
+
+export function UnsubscribeOKXPrivate(simulated) {
+  if (isWailsMode()) return window.go.main.App.UnsubscribeOKXPrivate(simulated);
+  return Promise.resolve(false);
+}
+
+class SettingConfig {
+  constructor(obj = {}) { Object.assign(this, obj) }
+}
+class AIConfig {
+  constructor(obj = {}) { Object.assign(this, obj) }
+}
 // Wails 生成的 models 命名空间：Web 端以空对象降级（仅类型用途）
 export const models = {};
-export const data = {};
+export const data = { SettingConfig, AIConfig };

@@ -202,6 +202,9 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetYYBLHBDetail":        GroupNewsResearch,
 	"GetActiveCapitalDetail": GroupNewsResearch,
 
+	// 通达信 ICFQS 每日复盘：与龙虎榜/复盘类资讯同组
+	"GetICFQSDailyReview": GroupNewsResearch,
+
 	// 通达信 ICFQS：主题投资与轮动
 	"GetTopicRotation": GroupMarket,
 	"GetHotTopics":     GroupMarket,
@@ -216,7 +219,16 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetMACSymbolInfo":    GroupMarket,
 	"GetTdxMinuteTrend":   GroupMarket,
 
-	// 041 批次：通达信主力异动事件查询与统计分析（本地 tdx_unusual_events 表，含北交所）
+	// 通达信第二批工具：多日分时/主题投资/商品现货归市场组
+	"GetMACMultiDayTickChart": GroupMarket,
+	"GetTopicList":            GroupMarket,
+	"SearchTopic":             GroupMarket,
+	"GetTopicDetail":          GroupMarket,
+	"GetTopicEvents":          GroupMarket,
+	"GetTdxGoodsQuotesList":   GroupMarket,
+
+	// 通达信主力异动事件查询与统计分析（本地 tdx_unusual_events 表，含北交所）；
+	// GroupMarket 关键词已含「异动/异动类型/异动统计」等，可直接触达。
 	"QueryTdxUnusualEvents": GroupMarket,
 
 	"AnalyzeTdxUnusualMarketPulse":   GroupMarket,
@@ -296,6 +308,17 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetIndustryValuation":    GroupStockAnalysis,
 	"GetStockCallAuction":     GroupStockAnalysis,
 
+	// 订单流时段热力图（本地缓存统计）：个股盘口分析能力，归入个股分析组。
+	// 该组属 coreResearchGroups 常驻组，任何非闲聊问题均可见。
+	"GetOrderFlowHeatmap":     GroupStockAnalysis,
+	"GetOrderFlowDailyReport": GroupStockAnalysis,
+	"GetStockOrderFlowReport": GroupStockAnalysis,
+
+	// 通达信第二批工具（gotdx 20261214）：MAC 盘口/成交分布/竞价归个股分析组
+	"GetMACDeepQuote":     GroupStockAnalysis,
+	"GetTdxVolumeProfile": GroupStockAnalysis,
+	"GetTdxAuctionDetail": GroupStockAnalysis,
+
 	"ListPromptTemplates":  GroupBase,
 	"GetPromptTemplate":    GroupBase,
 	"SavePromptTemplate":   GroupBase,
@@ -334,9 +357,16 @@ var toolGroupMap = map[string]ToolGroup{
 	"GetBinanceFuturesKLine":       GroupCrypto,
 	"GetBinanceFuturesDerivatives": GroupCrypto,
 
+	// Bitget 美股永续合约（RWA）：与币安永续同属加密组
+	"GetBitgetFuturesMarket":      GroupCrypto,
+	"GetBitgetFuturesKLine":       GroupCrypto,
+	"GetBitgetFuturesDerivatives": GroupCrypto,
+
 	// OKX（欧易）交易：与币安同属加密组，关键词触发（OKX/欧易/下单等）；
 	// 未配置凭证时 IsToolKeyConfigured 会整体过滤。
 	"GetOKXAccount":   GroupCrypto,
+	"GetOKXRankings":          GroupCrypto,
+	"GetExchangeAnnouncements": GroupCrypto,
 	"GetOKXPositions": GroupCrypto,
 	"GetOKXOrders":    GroupCrypto,
 	"PlaceOKXOrder":   GroupCrypto,

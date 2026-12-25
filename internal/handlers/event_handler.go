@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -145,4 +146,20 @@ func BroadcastEventToUser(userID uint, msg string) {
 		default:
 		}
 	}
+}
+
+// SetupWebEventSink 将 backend/data.EmitEvent 接入 Web SSE 事件总线（Web 模式）。
+// 仅转发公共行情事件 okxMarketPush；okxPrivatePush 含账户/持仓信息，Web 多用户下不广播，
+// 前端私有频道订阅在桥接层降级为 no-op，由 REST 轮询兜底。
+func SetupWebEventSink() {
+	data.SetEventSink(func(event string, payload any) {
+		if event != "okxMarketPush" {
+			return
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		BroadcastEvent(fmt.Sprintf("event: %s\ndata: %s\n\n", event, b))
+	})
 }

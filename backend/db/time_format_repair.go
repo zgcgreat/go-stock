@@ -25,6 +25,8 @@ package db
 //   - 时区偏移通配任意 ±HHMM（覆盖不同机器时区的用户），不只 +0800。
 
 import (
+	"gorm.io/gorm"
+
 	"go-stock/backend/logger"
 )
 
@@ -43,8 +45,12 @@ const (
 // 扫描所有含 created_at / updated_at 的用户表，把两种 time.Time.String() 格式
 // 污染值统一改写为 "…±HH:MM"。修复统计写入日志。
 func RepairLegacyTimeFormatRows() {
+	dao := Dao
+	if dao == nil {
+		return
+	}
 	var tables []string
-	if err := Dao.Raw("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tables).Error; err != nil {
+	if err := dao.Raw("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tables).Error; err != nil {
 		logger.SugaredLogger.Warnf("时间格式修复: 读取表清单失败: %v", err)
 		return
 	}
@@ -53,7 +59,7 @@ func RepairLegacyTimeFormatRows() {
 	var touchedFields int
 	for _, table := range tables {
 		var columns []string
-		if err := Dao.Raw(`SELECT name FROM pragma_table_info(?)`, table).Scan(&columns).Error; err != nil {
+		if err := dao.Raw(`SELECT name FROM pragma_table_info(?)`, table).Scan(&columns).Error; err != nil {
 			continue
 		}
 		for _, col := range columns {
@@ -61,7 +67,7 @@ func RepairLegacyTimeFormatRows() {
 				continue
 			}
 			// 表名/列名来自 sqlite_master 自身元数据，非用户输入，可安全拼接。
-			if repaired := repairTimeColumn(table, col); repaired > 0 {
+			if repaired := repairTimeColumn(dao, table, col); repaired > 0 {
 				logger.SugaredLogger.Infof("时间格式修复: %s.%s 已修复 %d 行", table, col, repaired)
 				totalRepaired += repaired
 				touchedFields++
@@ -77,14 +83,14 @@ func RepairLegacyTimeFormatRows() {
 // repairTimeColumn 修复单个表列的两种污染格式，返回修复行数。
 // 先修带时区名的 10 字符后缀（" +0800 CST"），再修无时区名的 6 字符后缀（" +0800"），
 // 两者的 GLOB 结尾互不重叠（变体 2 结尾必须以数字收尾），顺序无关。
-func repairTimeColumn(table, col string) int64 {
+func repairTimeColumn(dao *gorm.DB, table, col string) int64 {
 	repaired := int64(0)
 
 	// 变体 1："… +HHMM NAME"（末 10 字符）→ "…+HH:MM"
 	var cnt1 int64
-	if err := Dao.Raw(`SELECT count(*) FROM "` + table + `" WHERE "` + col + `" GLOB ?`,
+	if err := dao.Raw(`SELECT count(*) FROM "` + table + `" WHERE "` + col + `" GLOB ?`,
 		legacyGlobNamed).Scan(&cnt1).Error; err == nil && cnt1 > 0 {
-		err := Dao.Exec(`UPDATE "` + table + `" SET "` + col + `" = ` +
+		err := dao.Exec(`UPDATE "` + table + `" SET "` + col + `" = ` +
 			// 裁掉末 10 字符 " +HHMM NAME"，重排为 +HH:MM（substr 为 1-based）：
 			// 末 10 字符布局 [L-9]=' ' [L-8]=符号 [L-7..L-6]=HH [L-5..L-4]=MM [L-3]=' ' [L-2..L]=NAME
 			`substr("` + col + `", 1, length("` + col + `") - 10) || substr("` + col + `", length("` + col + `") - 8, 1) || substr("` + col + `", length("` + col + `") - 7, 2) || ':' || substr("` + col + `", length("` + col + `") - 5, 2) ` +
@@ -99,9 +105,9 @@ func repairTimeColumn(table, col string) int64 {
 
 	// 变体 2："… +HHMM"（末 6 字符）→ "…+HH:MM"
 	var cnt2 int64
-	if err := Dao.Raw(`SELECT count(*) FROM "` + table + `" WHERE "` + col + `" GLOB ?`,
+	if err := dao.Raw(`SELECT count(*) FROM "` + table + `" WHERE "` + col + `" GLOB ?`,
 		legacyGlobNumeric).Scan(&cnt2).Error; err == nil && cnt2 > 0 {
-		err := Dao.Exec(`UPDATE "` + table + `" SET "` + col + `" = ` +
+		err := dao.Exec(`UPDATE "` + table + `" SET "` + col + `" = ` +
 			// 裁掉末 6 字符 " +HHMM"，重排为 +HH:MM（substr 为 1-based）：
 			// 末 6 字符布局 [L-5]=' ' [L-4]=符号 [L-3..L-2]=HH [L-1..L]=MM
 			`substr("` + col + `", 1, length("` + col + `") - 6) || substr("` + col + `", length("` + col + `") - 4, 1) || substr("` + col + `", length("` + col + `") - 3, 2) || ':' || substr("` + col + `", length("` + col + `") - 1, 2) ` +

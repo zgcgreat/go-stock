@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	stockdata "go-stock/backend/data"
+	data "go-stock/backend/data"
 	"go-stock/backend/data/assistant"
 	llmapi "go-stock/backend/data/llm"
 	"go-stock/backend/models"
@@ -31,7 +31,7 @@ import (
 // fail-closed：角色查询失败按非管理员处理。
 func mcpWriteGuard(ctx context.Context, op string) (string, error) {
 	userID := agentUserID(ctx)
-	if !stockdata.IsUserAdmin(userID) {
+	if !data.IsUserAdmin(userID) {
 		return fmt.Sprintf("无权执行 %s：MCP 服务器与技能是全局共享配置，仅管理员可修改", op), nil
 	}
 	return "", nil
