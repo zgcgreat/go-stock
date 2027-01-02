@@ -15,8 +15,10 @@ const props = defineProps({
   states: { type: Object, required: true },
   divergenceSource: { type: String, default: 'rsi' },
   temaTurnAlertSound: { type: Boolean, default: false },
+  hullTurnAlertSound: { type: Boolean, default: false },
   buySellScoreLabel: { type: String, default: '' },
   buySellAlertSound: { type: Boolean, default: false },
+  smcAlertSound: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -24,8 +26,11 @@ const emit = defineEmits([
   'toggle-indicator',
   'cycle-divergence-source',
   'toggle-tema-sound',
+  'toggle-hull-sound',
   'cycle-buysell-score',
   'toggle-buysell-sound',
+  'open-smc-settings',
+  'toggle-smc-sound',
 ])
 
 const sections = computed(() => [
@@ -40,6 +45,8 @@ const sections = computed(() => [
       { key: 'limitLines', label: '涨跌停', tipKey: 'limitLines', visible: !props.isCrypto },
       { key: 'kama', label: 'KAMA', tipKey: 'kama' },
       { key: 'supertrend', label: 'STrend', tipKey: 'supertrend' },
+      { key: 'chandelier', label: 'Chand', tipKey: 'chandelier' },
+      { key: 'ssl', label: 'SSL', tipKey: 'ssl' },
       { key: 'ichimoku', label: 'Ichi', tipKey: 'ichimoku' },
       { key: 'aroon', label: 'Aroon', tipKey: 'aroon' },
       { key: 'dema', label: 'DEMA', tipKey: 'dema' },
@@ -48,6 +55,7 @@ const sections = computed(() => [
       { key: 'hullMA', label: 'Hull', tipKey: 'hullMA' },
       { key: 'tema', label: 'TEMA', tipKey: 'tema' },
       { key: 'temaSlope', label: 'TEMA斜率', tipKey: 'temaSlope' },
+      { key: 'autoFib', label: '自动Fib', tipKey: 'autoFib' },
     ],
   },
   {
@@ -61,6 +69,8 @@ const sections = computed(() => [
       { key: 'atr', label: 'ATR', tipKey: 'atr' },
       { key: 'avgAmp', label: '均幅', tipKey: 'avgAmp' },
       { key: 'ttmSqueeze', label: 'TTM', tipKey: 'ttmSqueeze' },
+      { key: 'bollStats', label: '%B', tipKey: 'bollStats' },
+      { key: 'natr', label: 'NATR', tipKey: 'natr' },
     ],
   },
   {
@@ -77,12 +87,18 @@ const sections = computed(() => [
       { key: 'massIndex', label: 'Mass', tipKey: 'massIndex' },
       { key: 'coppock', label: 'Coppck', tipKey: 'coppock' },
       { key: 'temaTurn', label: 'TEMA转折', tipKey: 'temaTurn', compound: 'temaTurn' },
-      { key: 'smc', label: 'SMC', tipKey: 'smc' },
+      { key: 'hullTurn', label: 'Hull转折', tipKey: 'hullTurn', compound: 'hullTurn' },
+      { key: 'smc', label: 'SMC', tipKey: 'smc', compound: 'smc' },
+      { key: 'fvg', label: 'FVG', tipKey: 'fvg' },
+      { key: 'srChannel', label: 'SR通道', tipKey: 'srChannel' },
+      { key: 'liquidity', label: '流动性', tipKey: 'liquidity' },
+      { key: 'vixFix', label: 'VixFix', tipKey: 'vixFix' },
       { key: 'fractal', label: 'Fractal', tipKey: 'fractal' },
       { key: 'zigzag', label: 'ZigZag', tipKey: 'zigzag' },
       { key: 'sar', label: 'SAR', tipKey: 'sar' },
       { key: 'bias', label: 'BIAS', tipKey: 'bias' },
       { key: 'candlePatterns', label: '形态', tipKey: 'candlePatterns' },
+      { key: 'gaps', label: '缺口', tipKey: 'gaps' },
     ],
   },
   {
@@ -102,6 +118,9 @@ const sections = computed(() => [
       { key: 'trixSlope', label: 'TRIX斜率', tipKey: 'trixSlope' },
       { key: 'roc', label: 'ROC', tipKey: 'roc' },
       { key: 'smi', label: 'SMI', tipKey: 'smi' },
+      { key: 'fisher', label: 'Fisher', tipKey: 'fisher' },
+      { key: 'waveTrend', label: 'WT', tipKey: 'waveTrend' },
+      { key: 'qqe', label: 'QQE', tipKey: 'qqe' },
     ],
   },
   {
@@ -111,6 +130,11 @@ const sections = computed(() => [
     items: [
       { key: 'obv', label: 'OBV', tipKey: 'obv' },
       { key: 'vwap', label: 'VWAP', tipKey: 'vwap' },
+      { key: 'sessionVwap', label: '分时VWAP', tipKey: 'sessionVwap' },
+      { key: 'anchoredVwap', label: '锚定VWAP', tipKey: 'anchoredVwap' },
+      { key: 'volMa', label: '量均线', tipKey: 'volMa' },
+      { key: 'turnover', label: '换手', tipKey: 'turnover', visible: !props.isCrypto },
+      { key: 'openRange', label: '开盘区间', tipKey: 'openRange' },
       { key: 'mfi', label: 'MFI', tipKey: 'mfi' },
       { key: 'cmf', label: 'CMF', tipKey: 'cmf' },
       { key: 'forceIndex', label: 'FI', tipKey: 'forceIndex' },
@@ -123,6 +147,8 @@ const sections = computed(() => [
       { key: 'chipProfit', label: '获利盘', tipKey: 'chipProfit' },
       { key: 'orderFlow', label: '订单流', tipKey: 'orderFlow', visible: props.showOrderFlowButton },
       { key: 'chipDist', label: '筹码', tipKey: 'chipDist', visible: props.showChipDistButton },
+      { key: 'funding', label: '资金费率', tipKey: 'funding', visible: props.isCrypto },
+      { key: 'openInterest', label: '持仓量', tipKey: 'openInterest', visible: props.isCrypto },
     ],
   },
   {
@@ -206,6 +232,16 @@ function divergenceLabel(src) {
                       {{ temaTurnAlertSound ? '音开' : '音关' }}
                     </NButton>
 
+                    <NButton
+                      v-if="item.compound === 'hullTurn' && states.hullTurn"
+                      size="tiny"
+                      quaternary
+                      class="lw-kline-sidebar__subbtn"
+                      @click="emit('toggle-hull-sound')"
+                    >
+                      {{ hullTurnAlertSound ? '音开' : '音关' }}
+                    </NButton>
+
                     <template v-if="item.compound === 'buySell' && states.buySell">
                       <NButton
                         size="tiny"
@@ -222,6 +258,25 @@ function divergenceLabel(src) {
                         @click="emit('toggle-buysell-sound')"
                       >
                         {{ buySellAlertSound ? '音开' : '音关' }}
+                      </NButton>
+                    </template>
+
+                    <template v-if="item.compound === 'smc' && states.smc">
+                      <NButton
+                        size="tiny"
+                        quaternary
+                        class="lw-kline-sidebar__subbtn"
+                        @click="emit('open-smc-settings')"
+                      >
+                        参数
+                      </NButton>
+                      <NButton
+                        size="tiny"
+                        quaternary
+                        class="lw-kline-sidebar__subbtn"
+                        @click="emit('toggle-smc-sound')"
+                      >
+                        {{ smcAlertSound ? '音开' : '音关' }}
                       </NButton>
                     </template>
                   </NFlex>

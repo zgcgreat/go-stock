@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
- "net"
- "net/http"
- "net/url"
- "os"
- "path/filepath"
- "strconv"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +19,8 @@ import (
 
 	"go-stock/backend/agent"
 	"go-stock/backend/data"
+	httpclient "go-stock/backend/data/httpclient"
+	llmapi "go-stock/backend/data/llm"
 	"go-stock/backend/db"
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
@@ -727,34 +729,34 @@ func SendDingDingMessage(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "用户配置不存在"})
 		return
 	}
- result := data.NewDingDingAPI().SendToDingDingWithConfig(title, msg, cfg.DingPushEnable, cfg.DingRobot)
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
+	result := data.NewDingDingAPI().SendToDingDingWithConfig(title, msg, cfg.DingPushEnable, cfg.DingRobot)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
 // SendFeishuMessage 发送飞书消息（Web端用户隔离，读取当前用户配置）
 func SendFeishuMessage(c *gin.Context) {
- var req struct {
- Message   string `json:"message"`
- StockCode string `json:"stockCode"`
- MsgType   int    `json:"msgType"`
- }
- if err := c.ShouldBindJSON(&req); err != nil {
- c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
- return
- }
- msg := req.Message
- if msg == "" {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": "消息为空，跳过发送"})
- return
- }
- userID, _ := middleware.GetUserIDFromContext(c)
- cfg := data.GetSettingConfigByUserID(userID)
- if cfg == nil || cfg.Settings == nil {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "用户配置不存在"})
- return
- }
- result := data.NewFeishuAPI().SendFeishuMessageWithConfig(msg, cfg.FeishuPushEnable, cfg.FeishuRobot)
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
+	var req struct {
+		Message   string `json:"message"`
+		StockCode string `json:"stockCode"`
+		MsgType   int    `json:"msgType"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
+		return
+	}
+	msg := req.Message
+	if msg == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": "消息为空，跳过发送"})
+		return
+	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	cfg := data.GetSettingConfigByUserID(userID)
+	if cfg == nil || cfg.Settings == nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "用户配置不存在"})
+		return
+	}
+	result := data.NewFeishuAPI().SendFeishuMessageWithConfig(msg, cfg.FeishuPushEnable, cfg.FeishuRobot)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
 // CheckFrequentTrading 检查频繁交易
@@ -809,122 +811,249 @@ func isPrivateIP(ip net.IP) bool {
 	return security.IsPrivateIP(ip)
 }
 
-// FetchAiModels 获取AI模型列表
-func FetchAiModels(c *gin.Context) {
-	baseUrl := strings.TrimSpace(c.Query("baseUrl"))
-	apiKey := strings.TrimSpace(c.Query("apiKey"))
+// ===== AI 模型服务「配置页探测」端点（048 上游同步）=====
+//
+// 上游 AgentService 的 FetchAiModels / FetchAiModelInfo / TestAiAPI 在 048 同步中扩展了
+// 自定义 Header（extraHeaders）与该配置自身的 HTTP 代理（httpProxyEnabled / httpProxy）；
+// Web 端不引入 Wails 绑定，故在 handler 层按同一口径实现，前端经 wails-bridge.js 映射到
+// GET /ai/models 、GET /ai/model-info 、POST /ai/test 。
+//
+// 与桌面端的差异（Web 端必须保留）：
+//   - baseUrl 走 SSRF 校验（桌面端是本机用户输入，Web 端是多用户远程输入）；
+//   - 响应沿用既有 AiModelInfo JSON 结构，避免影响旧调用方。
 
-	if baseUrl == "" || apiKey == "" {
-		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []string{}})
-		return
+// resolveWebAIConfigProxy 解析配置页测试/拉取模型时应使用的代理地址。
+// 与对话请求一致：仅当该 AI 配置开启 HTTP 代理且填写了地址时走代理，不回退全局爬虫代理。
+func resolveWebAIConfigProxy(httpProxyEnabled bool, httpProxy string) string {
+	if !httpProxyEnabled {
+		return ""
 	}
+	return strings.TrimSpace(httpProxy)
+}
 
-	// SSRF 防护: 验证 URL 格式和协议
+// isWebProxyURL 校验代理地址格式，避免把畸形值塞进 http.Transport。
+func isWebProxyURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return true
+	}
+	return false
+}
+
+func newWebAIConfigFetchClient(baseUrl string, httpProxyEnabled bool, httpProxy string) *resty.Client {
+	client := httpclient.CreateProxiedHTTPClient(30*time.Second, resolveWebAIConfigProxy(httpProxyEnabled, httpProxy))
+	client.SetBaseURL(baseUrl)
+	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
+	return client
+}
+
+// validateWebAIProbeTarget 统一校验 baseUrl / 代理设置；通过时返回空串。
+func validateWebAIProbeTarget(baseUrl string, proxyEnabled bool, proxy string) string {
 	parsedURL, err := url.Parse(baseUrl)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "baseUrl 必须是 http 或 https 协议"})
-		return
+		return "baseUrl 必须是 http 或 https 协议"
 	}
 	// 阻止访问内网地址（解析真实 IP 后校验，覆盖全部保留段，防 DNS 重绑定）
 	if isSSRFBlockedHost(parsedURL.Hostname()) {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "不允许访问内网地址"})
-		return
+		return "不允许访问内网地址"
 	}
+	if proxyEnabled && strings.TrimSpace(proxy) == "" {
+		return "已启用 HTTP 代理，请填写代理地址"
+	}
+	if !isWebProxyURL(proxy) {
+		return "HTTP 代理地址格式不正确"
+	}
+	return ""
+}
 
+// fetchWebAiModels 拉取 /models 列表（OpenAI 兼容接口）。
+func fetchWebAiModels(baseUrl, apiKey, extraHeaders string, httpProxyEnabled bool, httpProxy string) ([]string, error) {
 	type modelItem struct {
 		ID string `json:"id"`
 	}
 	var respData struct {
 		Data []modelItem `json:"data"`
 	}
-
-	client := resty.New()
-	client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
-	client.SetBaseURL(baseUrl)
-	client.SetHeader("Authorization", "Bearer "+apiKey)
-	client.SetHeader("Content-Type", "application/json")
-
-	resp, err := client.R().SetResult(&respData).Get("/models")
+	client := newWebAIConfigFetchClient(baseUrl, httpProxyEnabled, httpProxy)
+	req := client.R().
+		SetHeader("Authorization", "Bearer "+apiKey).
+		SetHeader("Content-Type", "application/json").
+		SetResult(&respData)
+	if extra := llmapi.BuildExtraHeaders(extraHeaders, ""); len(extra) > 0 {
+		req = req.SetHeaders(extra)
+	}
+	resp, err := req.Get("/models")
 	if err != nil {
 		logger.SugaredLogger.Errorf("FetchAiModels error: %v", err)
-		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []string{}})
-		return
+		return []string{}, err
 	}
 	if resp.IsError() {
 		logger.SugaredLogger.Errorf("FetchAiModels http error: %s", resp.Status())
-		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []string{}})
-		return
+		return []string{}, fmt.Errorf("HTTP %s", resp.Status())
 	}
-
 	modelsList := make([]string, 0, len(respData.Data))
 	for _, m := range respData.Data {
 		if strings.TrimSpace(m.ID) != "" {
 			modelsList = append(modelsList, m.ID)
 		}
 	}
+	return modelsList, nil
+}
+
+// FetchAiModels 获取AI模型列表
+// GET /ai/models?baseUrl=&apiKey=&extraHeaders=&httpProxyEnabled=&httpProxy=
+func FetchAiModels(c *gin.Context) {
+	baseUrl := strings.TrimSpace(c.Query("baseUrl"))
+	apiKey := strings.TrimSpace(c.Query("apiKey"))
+	extraHeaders := c.Query("extraHeaders")
+	proxyEnabled := c.Query("httpProxyEnabled") == "true" || c.Query("httpProxyEnabled") == "1"
+	proxy := strings.TrimSpace(c.Query("httpProxy"))
+
+	if baseUrl == "" || apiKey == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []string{}})
+		return
+	}
+	if msg := validateWebAIProbeTarget(baseUrl, proxyEnabled, proxy); msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": msg})
+		return
+	}
+
+	modelsList, err := fetchWebAiModels(baseUrl, apiKey, extraHeaders, proxyEnabled, proxy)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []string{}})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": modelsList})
 }
 
-// AiModelInfo 模型信息
-type AiModelInfo struct {
-	ModelName string `json:"modelName"`
-	MaxTokens int    `json:"maxTokens"`
-	Source    string `json:"source"`
+// TestAiAPI 测试模型服务接口连通性：POST /ai/test
+// body: {baseUrl, apiKey, extraHeaders, httpProxyEnabled, httpProxy}
+func TestAiAPI(c *gin.Context) {
+	var req struct {
+		BaseURL          string `json:"baseUrl"`
+		APIKey           string `json:"apiKey"`
+		ExtraHeaders     string `json:"extraHeaders"`
+		HTTPProxyEnabled bool   `json:"httpProxyEnabled"`
+		HTTPProxy        string `json:"httpProxy"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "请求格式错误: " + err.Error()})
+		return
+	}
+	baseUrl := strings.TrimSpace(req.BaseURL)
+	apiKey := strings.TrimSpace(req.APIKey)
+	proxy := strings.TrimSpace(req.HTTPProxy)
+
+	if baseUrl == "" || apiKey == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": "请先填写接口地址和 apiKey"})
+		return
+	}
+	if msg := validateWebAIProbeTarget(baseUrl, req.HTTPProxyEnabled, proxy); msg != "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": "测试失败：" + msg})
+		return
+	}
+
+	proxyHint := "直连"
+	if proxyURL := resolveWebAIConfigProxy(req.HTTPProxyEnabled, proxy); proxyURL != "" {
+		proxyHint = "代理 " + proxyURL
+	}
+	modelsList, err := fetchWebAiModels(baseUrl, apiKey, req.ExtraHeaders, req.HTTPProxyEnabled, proxy)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success",
+			"data": fmt.Sprintf("测试失败（%s）：%v", proxyHint, err)})
+		return
+	}
+	if len(modelsList) == 0 {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success",
+			"data": fmt.Sprintf("接口已连通（%s），但未返回可用模型", proxyHint)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success",
+		"data": fmt.Sprintf("测试成功（%s）：获取到 %d 个模型", proxyHint, len(modelsList))})
 }
 
-// FetchAiModelInfo 获取单个AI模型的最大Token信息（与桌面端 App.FetchAiModelInfo 逻辑一致）
+// AiModelInfo 模型信息（ContextWindow 与桌面端 AiModelInfo 对齐）
+type AiModelInfo struct {
+	ModelName     string `json:"modelName"`
+	MaxTokens     int    `json:"maxTokens"`
+	ContextWindow int    `json:"contextWindow"`
+	Source        string `json:"source"`
+}
+
+// FetchAiModelInfo 获取单个AI模型的上下文窗口与最大输出Token
+// GET /ai/model-info?baseUrl=&apiKey=&modelName=&extraHeaders=&httpProxyEnabled=&httpProxy=
 func FetchAiModelInfo(c *gin.Context) {
 	baseUrl := strings.TrimSpace(c.Query("baseUrl"))
 	apiKey := strings.TrimSpace(c.Query("apiKey"))
 	modelName := strings.TrimSpace(c.Query("modelName"))
+	extraHeaders := c.Query("extraHeaders")
+	proxyEnabled := c.Query("httpProxyEnabled") == "true" || c.Query("httpProxyEnabled") == "1"
+	proxy := strings.TrimSpace(c.Query("httpProxy"))
 
 	info := &AiModelInfo{ModelName: modelName}
 
-	if apiKey != "" && baseUrl != "" && modelName != "" {
-		// SSRF 防护: 验证 URL 格式和协议
-		parsedURL, err := url.Parse(baseUrl)
-		if err == nil && (parsedURL.Scheme == "http" || parsedURL.Scheme == "https") {
-			// 阻止访问内网地址（解析真实 IP 后校验）
-			if !isSSRFBlockedHost(parsedURL.Hostname()) {
+	if apiKey != "" && baseUrl != "" && modelName != "" && validateWebAIProbeTarget(baseUrl, proxyEnabled, proxy) == "" {
+		type modelDetail struct {
+			ID             string `json:"id"`
+			MaxContextLen  int    `json:"max_context_length"`
+			ContextLength  int    `json:"context_length"`
+			MaxOutputTok   int    `json:"max_output_tokens"`
+			MaxTokensField int    `json:"max_tokens"`
+		}
+		var detail modelDetail
 
-				type modelDetail struct {
-					ID             string `json:"id"`
-					MaxContextLen  int    `json:"max_context_length"`
-					ContextLength  int    `json:"context_length"`
-					MaxOutputTok   int    `json:"max_output_tokens"`
-					MaxTokensField int    `json:"max_tokens"`
-				}
-				var detail modelDetail
-
-				client := resty.New()
-				client.SetRedirectPolicy(resty.NoRedirectPolicy()) // 禁止跟随 302，防止绕过 SSRF 校验
-				client.SetBaseURL(baseUrl)
-				client.SetHeader("Authorization", "Bearer "+apiKey)
-				client.SetHeader("Content-Type", "application/json")
-
-				resp, err := client.R().SetResult(&detail).Get("/models/" + modelName)
-				if err == nil && !resp.IsError() && detail.ID != "" {
-					switch {
-					case detail.MaxContextLen > 0:
-						info.MaxTokens = detail.MaxContextLen
-						info.Source = "api"
-					case detail.ContextLength > 0:
-						info.MaxTokens = detail.ContextLength
-						info.Source = "api"
-					case detail.MaxOutputTok > 0:
-						info.MaxTokens = detail.MaxOutputTok
-						info.Source = "api"
-					case detail.MaxTokensField > 0:
-						info.MaxTokens = detail.MaxTokensField
-						info.Source = "api"
-					}
-				}
+		client := newWebAIConfigFetchClient(baseUrl, proxyEnabled, proxy)
+		req := client.R().
+			SetHeader("Authorization", "Bearer "+apiKey).
+			SetHeader("Content-Type", "application/json").
+			SetResult(&detail)
+		if extra := llmapi.BuildExtraHeaders(extraHeaders, ""); len(extra) > 0 {
+			req = req.SetHeaders(extra)
+		}
+		resp, err := req.Get("/models/" + modelName)
+		if err == nil && !resp.IsError() && detail.ID != "" {
+			// 上下文窗口：优先 max_context_length，其次 context_length
+			if detail.MaxContextLen > 0 {
+				info.ContextWindow = detail.MaxContextLen
+				info.Source = "api"
+			} else if detail.ContextLength > 0 {
+				info.ContextWindow = detail.ContextLength
+				info.Source = "api"
+			}
+			// 输出上限：优先 max_output_tokens，其次 max_tokens
+			if detail.MaxOutputTok > 0 {
+				info.MaxTokens = detail.MaxOutputTok
+				info.Source = "api"
+			} else if detail.MaxTokensField > 0 {
+				info.MaxTokens = detail.MaxTokensField
+				info.Source = "api"
 			}
 		}
 	}
 
+	// 兜底：内置模型表补全未获取到的字段（与桌面端 agent.GetBuiltinModel* 同口径）
+	if info.ContextWindow == 0 {
+		if cw := agent.GetBuiltinModelContextWindow(modelName); cw > 0 {
+			info.ContextWindow = cw
+			if info.Source == "" {
+				info.Source = "builtin"
+			}
+		}
+	}
 	if info.MaxTokens == 0 {
-		if maxTokens := getWebBuiltinModelMaxTokens(modelName); maxTokens > 0 {
+		if mo := agent.GetBuiltinModelMaxOutput(modelName); mo > 0 {
+			info.MaxTokens = mo
+			if info.Source == "" {
+				info.Source = "builtin"
+			}
+		} else if maxTokens := getWebBuiltinModelMaxTokens(modelName); maxTokens > 0 {
 			info.MaxTokens = maxTokens
 			info.Source = "builtin"
 		}
@@ -2254,123 +2383,123 @@ func ChatWithAgentKBQAHandler(c *gin.Context) {
 // Web端用户画像：agent 自动学习模块未启用，画像文本持久化到 user_settings 表（按用户隔离）
 
 const (
- user_profile_text_key         = "user_profile_text"
- user_profile_enabled_key      = "user_profile_enabled"
- user_profile_updated_at_key   = "user_profile_updated_at"
+	user_profile_text_key       = "user_profile_text"
+	user_profile_enabled_key    = "user_profile_enabled"
+	user_profile_updated_at_key = "user_profile_updated_at"
 )
 
 func readUserProfileValue(userID uint, key string) (string, error) {
- var s UserSetting
- if err := db.Dao.Where("user_id = ? AND `key` = ?", userID, key).First(&s).Error; err != nil {
- return "", err
- }
- return s.Value, nil
+	var s UserSetting
+	if err := db.Dao.Where("user_id = ? AND `key` = ?", userID, key).First(&s).Error; err != nil {
+		return "", err
+	}
+	return s.Value, nil
 }
 
 func writeUserProfileValue(userID uint, key string, value string) error {
- if _, err := readUserProfileValue(userID, key); err == nil {
- if err := db.Dao.Model(&UserSetting{}).Where("user_id = ? AND `key` = ?", userID, key).Update("value", value).Error; err != nil {
- return err
- }
- return nil
- }
- s := UserSetting{UserID: userID, Type: "profile", Key: key, Value: value}
- if result := db.Dao.Where(UserSetting{UserID: userID, Key: key}).FirstOrCreate(&s); result.Error != nil {
- return result.Error
- }
- return nil
+	if _, err := readUserProfileValue(userID, key); err == nil {
+		if err := db.Dao.Model(&UserSetting{}).Where("user_id = ? AND `key` = ?", userID, key).Update("value", value).Error; err != nil {
+			return err
+		}
+		return nil
+	}
+	s := UserSetting{UserID: userID, Type: "profile", Key: key, Value: value}
+	if result := db.Dao.Where(UserSetting{UserID: userID, Key: key}).FirstOrCreate(&s); result.Error != nil {
+		return result.Error
+	}
+	return nil
 }
 
 // GetUserProfileHandler 获取用户画像文本（Web端持久化存储）
 func GetUserProfileHandler(c *gin.Context) {
- userID, _ := middleware.GetUserIDFromContext(c)
- v, err := readUserProfileValue(userID, user_profile_text_key)
- if err != nil || v == "" {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": nil})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": v})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	v, err := readUserProfileValue(userID, user_profile_text_key)
+	if err != nil || v == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": nil})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": v})
 }
 
 // SaveUserProfileHandler 保存用户画像文本（Web端持久化存储）
 func SaveUserProfileHandler(c *gin.Context) {
- var body struct {
- Profile string `json:"profile"`
- }
- raw, _ := io.ReadAll(c.Request.Body)
- if err := json.Unmarshal(raw, &body); err != nil || strings.TrimSpace(body.Profile) == "" {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "画像内容为空"})
- return
- }
- userID, _ := middleware.GetUserIDFromContext(c)
- now := time.Now().Format("2006-01-02 15:04:05")
- if err := writeUserProfileValue(userID, user_profile_text_key, body.Profile); err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "保存失败: " + err.Error()})
- return
- }
- _ = writeUserProfileValue(userID, user_profile_updated_at_key, now)
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
+	var body struct {
+		Profile string `json:"profile"`
+	}
+	raw, _ := io.ReadAll(c.Request.Body)
+	if err := json.Unmarshal(raw, &body); err != nil || strings.TrimSpace(body.Profile) == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "画像内容为空"})
+		return
+	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	now := time.Now().Format("2006-01-02 15:04:05")
+	if err := writeUserProfileValue(userID, user_profile_text_key, body.Profile); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "保存失败: " + err.Error()})
+		return
+	}
+	_ = writeUserProfileValue(userID, user_profile_updated_at_key, now)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
 }
 
 func GetUserProfileEnabled(c *gin.Context) {
- userID, _ := middleware.GetUserIDFromContext(c)
- v, err := readUserProfileValue(userID, user_profile_enabled_key)
- if err != nil || v == "false" {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": false})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": true})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	v, err := readUserProfileValue(userID, user_profile_enabled_key)
+	if err != nil || v == "false" {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": false})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": true})
 }
 
 func SetUserProfileEnabled(c *gin.Context) {
- var req struct {
- Enabled bool `json:"enabled"`
- }
- if err := c.ShouldBindJSON(&req); err != nil {
- c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
- return
- }
- userID, _ := middleware.GetUserIDFromContext(c)
- if err := writeUserProfileValue(userID, user_profile_enabled_key, fmt.Sprintf("%t", req.Enabled)); err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "设置失败: " + err.Error()})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "message": "参数错误: " + err.Error()})
+		return
+	}
+	userID, _ := middleware.GetUserIDFromContext(c)
+	if err := writeUserProfileValue(userID, user_profile_enabled_key, fmt.Sprintf("%t", req.Enabled)); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "设置失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
 }
 
 func GetUserProfileUpdatedAt(c *gin.Context) {
- userID, _ := middleware.GetUserIDFromContext(c)
- v, err := readUserProfileValue(userID, user_profile_updated_at_key)
- if err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": ""})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": v})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	v, err := readUserProfileValue(userID, user_profile_updated_at_key)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": ""})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": v})
 }
 
 // RelearnUserProfile 重新学习用户画像（Web端：agent 模块未启用，返回当前已存储的画像文本）
 func RelearnUserProfile(c *gin.Context) {
- userID, _ := middleware.GetUserIDFromContext(c)
- v, err := readUserProfileValue(userID, user_profile_text_key)
- if err != nil || v == "" {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "暂无可重学的画像数据，请先保存用户画像"})
- return
- }
- if err := writeUserProfileValue(userID, user_profile_updated_at_key, time.Now().Format("2006-01-02 15:04:05")); err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "更新时间写入失败: " + err.Error()})
- return
- }
- c.JSON(http.StatusOK, v)
+	userID, _ := middleware.GetUserIDFromContext(c)
+	v, err := readUserProfileValue(userID, user_profile_text_key)
+	if err != nil || v == "" {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "暂无可重学的画像数据，请先保存用户画像"})
+		return
+	}
+	if err := writeUserProfileValue(userID, user_profile_updated_at_key, time.Now().Format("2006-01-02 15:04:05")); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "更新时间写入失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, v)
 }
 
 // ClearUserProfile 清空用户画像（Web端）
 func ClearUserProfile(c *gin.Context) {
- userID, _ := middleware.GetUserIDFromContext(c)
- if err := db.Dao.Where("user_id = ? AND `key` IN ?", userID, []string{user_profile_text_key, user_profile_updated_at_key}).Delete(&UserSetting{}).Error; err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 1, "message": "清空失败: " + err.Error()})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
+	userID, _ := middleware.GetUserIDFromContext(c)
+	if err := db.Dao.Where("user_id = ? AND `key` IN ?", userID, []string{user_profile_text_key, user_profile_updated_at_key}).Delete(&UserSetting{}).Error; err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1, "message": "清空失败: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success"})
 }
 
 // GetAgentFeedbackStats 反馈统计（Web 端隔离读路径，026 批次 F1）
@@ -2416,36 +2545,36 @@ func ListAgentFeedbackPaged(c *gin.Context) {
 
 // GetUserManual 获取用户手册（Web端：读取 docs/go-stock使用手册.md，兼容多种工作目录）
 func GetUserManual(c *gin.Context) {
- rel := filepath.Join("docs", "go-stock使用手册.md")
- candidates := []string{rel}
- if wd, err := os.Getwd(); err == nil {
- // Web 服务器可能在项目根目录或 frontend/dist 下启动，两种布局都兼容
- candidates = append(candidates, filepath.Join(wd, "..", rel), filepath.Join(wd, "../../docs/go-stock使用手册.md"))
- }
- for _, p := range candidates {
- content, err := os.ReadFile(p)
- if err == nil && len(content) > 0 {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": string(content)})
- return
- }
- }
- c.JSON(http.StatusNotFound, gin.H{"code": 1, "message": "用户手册文件未找到"})
+	rel := filepath.Join("docs", "go-stock使用手册.md")
+	candidates := []string{rel}
+	if wd, err := os.Getwd(); err == nil {
+		// Web 服务器可能在项目根目录或 frontend/dist 下启动，两种布局都兼容
+		candidates = append(candidates, filepath.Join(wd, "..", rel), filepath.Join(wd, "../../docs/go-stock使用手册.md"))
+	}
+	for _, p := range candidates {
+		content, err := os.ReadFile(p)
+		if err == nil && len(content) > 0 {
+			c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": string(content)})
+			return
+		}
+	}
+	c.JSON(http.StatusNotFound, gin.H{"code": 1, "message": "用户手册文件未找到"})
 }
 
 // GetDailyDimensionStatsHandler 按维度(股票/行业/概念/异动类型)的每日异动趋势（Web端对齐桌面端 GetDailyDimensionStats）
 func GetDailyDimensionStatsHandler(c *gin.Context) {
- dimension := c.Query("dimension")
- name := c.Query("name")
- days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
- if days <= 0 {
- days = 30
- }
- result, err := data.NewStockChangeHistoryService().GetDailyDimensionStats(dimension, name, days)
- if err != nil {
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []data.DailyDimensionStats{}})
- return
- }
- c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
+	dimension := c.Query("dimension")
+	name := c.Query("name")
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
+	if days <= 0 {
+		days = 30
+	}
+	result, err := data.NewStockChangeHistoryService().GetDailyDimensionStats(dimension, name, days)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": []data.DailyDimensionStats{}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success", "data": result})
 }
 
 // GetTypeStatsByDateHandler 指定日期按异动类型的统计（Web端对齐桌面端 GetTypeStatsByDate）

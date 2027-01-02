@@ -20,6 +20,7 @@ import { GetOKXTradingOverview, GetOkxInstruments } from '../../wailsjs/go/main/
 import { GetSignalTradePage, ClearSignalTradeRecords } from '../../wailsjs/go/main/MonitorService'
 import StockLightweightKlineChart from './StockLightweightKlineChart.vue'
 import MarketSignalScanPanel from './MarketSignalScanPanel.vue'
+import WaveTrendScanPanel from './WaveTrendScanPanel.vue'
 // MASS 预警扫描入口已移除（组件保留，需要时恢复 tab 与此处引用即可）：import MassZoneScanPanel from './MassZoneScanPanel.vue'
 import MassBacktestPanel from './MassBacktestPanel.vue'
 import { useEdgeTriggerDrag } from './useEdgeTriggerDrag'
@@ -31,7 +32,7 @@ import { BUY_SELL_MAX_SCORE, BUY_SELL_ROUTES, BUY_SELL_ROUTE_GROUPS } from './kl
 import { alertSpeechAvailable, primeAlertSpeech, speakAlertText } from './kline/alertSound'
 import { KLINE_MODAL_CONTENT_STYLE, KLINE_MODAL_STYLE, useKlineModalFit } from './kline/useKlineModalFit'
 import {
-  SIGNAL_CHANNEL_OPTIONS, SIGNAL_FAMILY_OPTIONS, SIGNAL_INTERVAL_OPTIONS, SIGNAL_POOL_LIMIT,
+  SIGNAL_CHANNEL_OPTIONS, familyOptionsFor, SIGNAL_INTERVAL_OPTIONS, SIGNAL_POOL_LIMIT,
   SIGNAL_STATS_PRESETS, SCAN_INTERVAL_OPTIONS, applySignalScanTick, canUseSignalMonitor, formatSignalTime, formatSignalTriggerTime, persistMonitorSettings,
   stockMonitor, okxMonitor, okxLiveMonitor, bnMonitor, bnLiveMonitor, startSignalMonitors,
 } from './kline/signalMonitor'
@@ -43,7 +44,7 @@ const isCustomBuild = ref(false)
 /** 当前页签：stock / okx / okxLive / bn / bnLive，五套引擎实例互不影响 */
 const activeTab = ref('stock')
 // 全市场扫描类页签（无监控实例 mon）：买卖点扫描 + MASS 预警扫描 + MASS 策略回测
-const isScanTab = computed(() => activeTab.value === 'marketScan' || activeTab.value === 'massScan' || activeTab.value === 'massBacktest')
+const isScanTab = computed(() => activeTab.value === 'marketScan' || activeTab.value === 'waveTrendScan' || activeTab.value === 'massScan' || activeTab.value === 'massBacktest')
 const monitors = { stock: stockMonitor, okx: okxMonitor, okxLive: okxLiveMonitor, bn: bnMonitor, bnLive: bnLiveMonitor }
 const mon = computed(() => monitors[activeTab.value])
 /** OKX 双页签（模拟盘池/实盘池）共用的展示判断 */
@@ -255,6 +256,7 @@ const sourceText = computed(() => {
   const st = mon.value.state
   if (!st.pool.length) return '监控池为空，请先添加标的'
   if (!st.enabled) return `已配置 ${st.pool.length} 只，监控未开启`
+  if (st.lastMarketClosed) return `休市中 · ${st.pool.length} 只`
   return `监控中 · ${st.pool.length} 只`
 })
 
@@ -265,12 +267,21 @@ const lastTickText = computed(() => {
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   const ss = String(d.getSeconds()).padStart(2, '0')
-  return `${hh}:${mm}:${ss}${st.lastTickCount ? ` · 命中 ${st.lastTickCount} 条` : ''}`
+  const cover = st.lastTickTotal
+    ? ` · 扫描 ${st.lastTickScanned}/${st.lastTickTotal}`
+    : ''
+  const skip = st.lastTickSkip ? ` · 跳过 ${st.lastTickSkip}` : ''
+  return `${hh}:${mm}:${ss}${cover}${st.lastTickCount ? ` · 命中 ${st.lastTickCount} 条` : ''}${skip}`
 })
+
+const familyOptions = computed(() => familyOptionsFor(mon.value?.id || activeTab.value))
+const statsFamilyOptions = computed(() => familyOptions.value.map((o) => ({ label: o.label, value: o.value })))
 
 function labelOf(s) {
   if (s.family === 'tema') return s.kind === 'buy' ? 'T确买' : 'T确卖'
   if (s.family === 'hull') return s.kind === 'buy' ? 'H确买' : 'H确卖'
+  const extra = { orb: '开盘区间', svwap: '分时VWAP', gap: '缺口', fisher: 'Fisher', funding: '资金费率', oi: '持仓量' }
+  if (extra[s.family]) return `${extra[s.family]}${s.kind === 'buy' ? '买' : '卖'}`
   return s.kind === 'buy' ? '买点' : '卖点'
 }
 
@@ -570,7 +581,8 @@ async function scanNow() {
   }
   await m.runSignalTick('manual')
   if (m.state.lastError) message.error(`扫描异常：${m.state.lastError}`)
-  else if (!m.state.lastTickCount) message.info('本轮未发现新信号')
+  else if (m.state.lastMarketClosed) message.info('对应市场休市，本轮未扫描')
+  else if (!m.state.lastTickCount) message.info(m.state.lastTickSkip ? `本轮未发现新信号（${m.state.lastTickSkip}）` : '本轮未发现新信号')
 }
 
 /**
@@ -838,6 +850,7 @@ onBeforeUnmount(() => {
             <NTabPane v-if="!isCustomBuild" name="bn" tab="币安模拟盘池" />
             <NTabPane v-if="!isCustomBuild" name="bnLive" tab="币安实盘池" />
             <NTabPane name="marketScan" tab="全市场扫描" />
+            <NTabPane name="waveTrendScan" tab="WaveTrend极值" />
             <!-- MASS 预警扫描入口已移除（组件保留，需要时恢复此行即可）：<NTabPane name="massScan" tab="MASS预警扫描" /> -->
             <!-- 隐藏 MASS 策略回测入口（组件保留，需要时恢复此行即可）：<NTabPane name="massBacktest" tab="MASS策略回测" /> -->
           </NTabs>
@@ -846,6 +859,7 @@ onBeforeUnmount(() => {
         <NScrollbar class="panel-body">
           <!-- 全市场扫描类页签：独立组件，不依赖上面三套监控实例 -->
           <MarketSignalScanPanel v-if="activeTab === 'marketScan'" />
+          <WaveTrendScanPanel v-else-if="activeTab === 'waveTrendScan'" />
           <!-- MASS 预警扫描入口已移除：<MassZoneScanPanel v-else-if="activeTab === 'massScan'" /> -->
           <MassBacktestPanel v-else-if="activeTab === 'massBacktest'" />
           <template v-else>
@@ -857,9 +871,10 @@ onBeforeUnmount(() => {
                   <template #trigger>
                     <NText depth="3" style="font-size: 12px; cursor: help;">窗口最小化也会持续提醒</NText>
                   </template>
-                  节拍由 Go 侧每 60 秒派发（窗口最小化时浏览器会节流前端定时器）；
+                  节拍由 Go 侧按当前扫描间隔派发，当前这套监控为 {{ mon.state.scanIntervalSec }} 秒（窗口最小化时浏览器会节流前端定时器）；
                   关闭窗口即退出应用，后台监控随之停止。
-                  {{ isTradeTab ? '加密合约 7x24 交易，不受交易时段限制。' : '' }}
+                  提醒、落库和自动交易只在 K 线收盘后确认，图上箭头仍可显示形成中的信号。
+                  {{ isTradeTab ? '加密合约 7x24 交易，不受交易时段限制。' : '股票池按每只标的所属市场的交易时段分别扫描。' }}
                 </NTooltip>
               </NFlex>
               <NSwitch :value="mon.state.enabled" @update:value="onToggleMonitor" />
@@ -938,6 +953,7 @@ onBeforeUnmount(() => {
                 <NText depth="3" style="font-size: 12px;">灵敏度</NText>
                 <!-- 任一/全部组合模式下算法内部绕过分数门槛，灵敏度选择器禁用避免误导 -->
                 <NSelect v-model:value="mon.state.minScore" :options="scoreOptions" :disabled="mon.state.buySellCombMode !== 'score'" :z-index="10002" style="width: 100%;" />
+                <NText depth="3" style="font-size: 12px;">本池单独保存，模拟盘和实盘可以设成不同档</NText>
               </div>
               <div class="field">
                 <NText depth="3" style="font-size: 12px;">扫描周期</NText>
@@ -952,13 +968,13 @@ onBeforeUnmount(() => {
             </NFlex>
             <NCheckboxGroup v-model:value="mon.state.families" style="margin-top: 8px;">
               <NFlex :size="14">
-                <NCheckbox v-for="o in SIGNAL_FAMILY_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+                <NCheckbox v-for="o in familyOptions" :key="o.value" :value="o.value" :label="o.label" />
               </NFlex>
             </NCheckboxGroup>
             <!-- 买卖点指标组合：勾选 buysell 族后出现；三套实例各自独立配置与持久化 -->
             <template v-if="mon.state.families.includes('buysell')">
               <div class="field" style="margin-top: 8px;">
-                <NText depth="3" style="font-size: 12px;">买卖点指标组合（留空 = 全部 15 路）</NText>
+                <NText depth="3" style="font-size: 12px;">买卖点指标组合（留空 = 全部 15 路；WaveTrend 须单独勾选）</NText>
                 <NSelect
                   :value="mon.state.buySellRoutes || []"
                   multiple
@@ -982,7 +998,8 @@ onBeforeUnmount(() => {
                 </NRadioGroup>
                 <NText depth="3" style="font-size: 12px;">
                   任一/全部模式下灵敏度门槛不参与判定；「全部命中」需所选指标在共振窗口内齐备，选得越多信号越稀疏。
-                  自动交易端（OKX）对任一/全部模式放行分数门槛，按你勾选的指标组合直接执行
+                  自动交易端对任一/全部模式放行分数门槛，按你勾选的指标组合直接执行。
+                  要用 WaveTrend(10,21,4) 极值交叉做买卖点：只勾选「WT超卖金叉 / WT超买死叉」，组合模式选「任一路命中」。自动交易开仓还要顺 MA144，逆势信号只平仓、不开新仓。
                 </NText>
               </div>
             </template>
@@ -1037,10 +1054,10 @@ onBeforeUnmount(() => {
                   <template #trigger>
                     <NText depth="3" style="font-size: 12px; cursor: help;">按买卖点操作</NText>
                   </template>
-                  口径：买点开仓、卖点平仓逐笔配对（只算买卖点，TEMA 转折不参与）。
-                  每笔按信号所在 K 线的收盘价满仓计算，累计收益为各笔收益率之和。
-                  加密标的按自动交易语义：卖点开空、买点平空开多，空单跌了才算盈利。
-                  区间内平仓的卖点会回看区间之前最多 120 天的买点来配对；区间内开仓、还没等到卖点的记为「持仓中」，不计入胜率。
+                  口径：买点开仓、卖点平仓逐笔配对。默认只算买卖点；切到其他提醒族时按同一套规则单独配对，不和买卖点混在一起。
+                  每笔按信号所在 K 线的收盘价满仓计算，累计收益为各笔收益率之和，不含手续费和滑点。
+                  加密标的按自动交易语义：卖点开空、买点平空开多，空单跌了才算盈利；即使没有打开自动交易，统计仍按这个翻转口径。
+                  模拟盘与实盘分开统计。区间内平仓的卖点会回看区间之前最多 120 天的买点来配对；区间内开仓、还没等到卖点的记为「持仓中」，不计入胜率。
                   区间按信号的 K 线时间统计。
                 </NTooltip>
               </NFlex>
@@ -1049,6 +1066,14 @@ onBeforeUnmount(() => {
 
             <div v-show="!collapseStats">
             <NFlex :size="6" align="center" style="margin-top: 6px;">
+              <NSelect
+                :value="mon.state.statsFamily || 'buysell'"
+                :options="statsFamilyOptions"
+                size="tiny"
+                :z-index="10002"
+                style="width: 150px;"
+                @update:value="(v) => mon.setStatsFamily(v)"
+              />
               <NButton
                 v-for="p in SIGNAL_STATS_PRESETS"
                 :key="p.value"

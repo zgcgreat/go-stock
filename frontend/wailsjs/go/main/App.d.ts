@@ -76,7 +76,7 @@ export function CheckUpdate(arg1:number):Promise<void>;
 
 export function ClearAgentFeedback():Promise<void>;
 
-export function ClearSignalRecords(arg1:string):Promise<string>;
+export function ClearSignalRecords(arg1:string,arg2:string):Promise<string>;
 
 export function ClearSignalTradeRecords(arg1:string,arg2:string):Promise<string>;
 
@@ -178,9 +178,9 @@ export function ExportTableToXLSX(arg1:string,arg2:data.ExportTableData):Promise
 
 export function ExportTradingRecordTemplate():Promise<string>;
 
-export function FetchAiModelInfo(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.AiModelInfo>;
+export function FetchAiModelInfo(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean,arg6:string):Promise<main.AiModelInfo>;
 
-export function FetchAiModels(arg1:string,arg2:string,arg3:string):Promise<Array<string>>;
+export function FetchAiModels(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:string):Promise<Array<string>>;
 
 export function FetchAndSaveMarketStatistic():Promise<void>;
 
@@ -454,6 +454,8 @@ export function GetOKXAccountConfigVMEnv(arg1:boolean):Promise<futures.OKXAccoun
 
 export function GetOKXCandleList(arg1:string,arg2:string,arg3:number):Promise<Array<futures.OKXCandle>>;
 
+export function GetOKXDerivatives(arg1:string,arg2:string,arg3:number):Promise<futures.OKXDerivativesBundle>;
+
 export function GetOKXFillsHistory(arg1:string,arg2:string,arg3:number):Promise<Array<futures.OKXTradeFill>>;
 
 export function GetOKXFillsHistoryEnv(arg1:boolean,arg2:string,arg3:string,arg4:number):Promise<Array<futures.OKXTradeFill>>;
@@ -627,6 +629,8 @@ export function GetUserProfileSnapshot():Promise<agent.UserProfileSnapshot>;
 export function GetUserProfileUpdatedAt():Promise<string>;
 
 export function GetVersionInfo():Promise<models.VersionInfo>;
+
+export function GetWaveTrendScanStatus():Promise<data.WaveTrendScanProgress>;
 
 export function GetfundList(arg1:string):Promise<Array<data.FundBasic>>;
 
@@ -870,6 +874,8 @@ export function StartMassBacktest(arg1:data.MassBacktestRequest):Promise<void>;
 
 export function StartMassZoneScan(arg1:data.MassZoneScanRequest):Promise<void>;
 
+export function StartWaveTrendScan(arg1:data.WaveTrendScanRequest):Promise<void>;
+
 export function StockNotice(arg1:string):Promise<Array<any>>;
 
 export function StockResearchReport(arg1:string):Promise<Array<any>>;
@@ -881,6 +887,8 @@ export function StopMarketSignalScan():Promise<void>;
 export function StopMassBacktest():Promise<void>;
 
 export function StopMassZoneScan():Promise<void>;
+
+export function StopWaveTrendScan():Promise<void>;
 
 export function SubmitAgentFeedback(arg1:models.AgentFeedback):Promise<void>;
 
@@ -895,6 +903,8 @@ export function SubscribeOKXMarket(arg1:string,arg2:string):Promise<void>;
 export function SubscribeOKXPrivate(arg1:boolean):Promise<void>;
 
 export function SummaryStockNews(arg1:string,arg2:number,arg3:any,arg4:boolean,arg5:boolean,arg6:string,arg7:string,arg8:string):Promise<void>;
+
+export function TestAiAPI(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:string):Promise<string>;
 
 export function TestDingDingNotice(arg1:string,arg2:string):Promise<string>;
 

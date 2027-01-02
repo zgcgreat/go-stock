@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"go-stock/backend/data"
+	futures "go-stock/backend/data/futures"
 )
 
 // 005 批5a：合约行情（币安 USDT-M 永续 / Bitget 美股永续）Web 端点。
@@ -127,6 +128,21 @@ func GetBinanceFundingRateHistoryHandler(c *gin.Context) {
 	limit := queryInt(c, "limit", 100)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success",
 		"data": data.NewBinanceFuturesApi().GetFundingRateHistory(symbol, limit)})
+}
+
+// GetOKXDerivativesHandler OKX 永续衍生指标（资金费率历史 + 持仓量历史）：
+// GET /contracts/okx/derivatives?symbol=&period=&limit=
+// 048 上游同步：对齐 App.GetOKXDerivatives(symbol, period, limit)（数据源为公开接口，无需隔离）。
+func GetOKXDerivativesHandler(c *gin.Context) {
+	symbol := strings.TrimSpace(c.Query("symbol"))
+	if symbol == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"code": -1, "message": "缺少 symbol 参数"})
+		return
+	}
+	period := c.DefaultQuery("period", "1h")
+	limit := queryInt(c, "limit", 100)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "success",
+		"data": futures.GetOKXDerivatives(symbol, period, limit)})
 }
 
 // GetBitgetFuturesSymbolsHandler Bitget 美股永续品种列表：GET /contracts/bitget/symbols

@@ -212,6 +212,9 @@ func (ws *WebServer) initRouter() {
 				globalAdmin.POST("/signals/mass/zone-scan/stop", handlers.StopMassZoneScanHandler)
 				globalAdmin.POST("/signals/mass/backtest/start", handlers.StartMassBacktestHandler)
 				globalAdmin.POST("/signals/mass/backtest/stop", handlers.StopMassBacktestHandler)
+				// 048 上游同步：WaveTrend 极值全市场扫描（同为进程内全局单例，写操作仅管理员）
+				globalAdmin.POST("/signals/wave-trend/scan/start", handlers.StartWaveTrendScanHandler)
+				globalAdmin.POST("/signals/wave-trend/scan/stop", handlers.StopWaveTrendScanHandler)
 				globalAdmin.POST("/signals/notify", handlers.NotifySignalHandler)
 				globalAdmin.POST("/contracts/proxy", handlers.SetContractProxyHandler)
 				globalAdmin.POST("/plaza/sync", handlers.SyncPlazaData)
@@ -230,6 +233,7 @@ func (ws *WebServer) initRouter() {
 			// 017 批次：MASS 扫描/回测进度快照（只读，protected）
 			protected.GET("/signals/mass/zone-scan/status", handlers.GetMassZoneScanStatusHandler)
 			protected.GET("/signals/mass/backtest/status", handlers.GetMassBacktestStatusHandler)
+			protected.GET("/signals/wave-trend/scan/status", handlers.GetWaveTrendScanStatusHandler)
 			// 016 方案 C：命中结果进程内回放（切换页签/刷新后重建列表），只读故放 protected
 			protected.GET("/signals/market-scan/hits", handlers.GetMarketSignalScanHitsHandler)
 			protected.GET("/stocks/realtime-quotes", handlers.GetStocksRealtimeQuotesHandler)
@@ -297,6 +301,7 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/contracts/bitget/symbols", handlers.GetBitgetFuturesSymbolsHandler)
 			protected.GET("/contracts/bitget/ticker", handlers.GetBitgetFuturesTickerHandler)
 			protected.GET("/contracts/bitget/derivatives", handlers.GetBitgetFuturesDerivativesHandler)
+			protected.GET("/contracts/okx/derivatives", handlers.GetOKXDerivativesHandler)
 			protected.GET("/contracts/bitget/funding-rate", handlers.GetBitgetFundingRateHistoryHandler)
 
 			// 044 上游同步：币安合约交易面板（读行情/持仓/委托对全员开放，
@@ -594,6 +599,7 @@ func (ws *WebServer) initRouter() {
 			protected.GET("/market/hot-words", handlers.GetHotWords)
 			protected.GET("/ai/models", handlers.FetchAiModels)
 			protected.GET("/ai/model-info", handlers.FetchAiModelInfo)
+			protected.POST("/ai/test", handlers.TestAiAPI)
 			protected.GET("/trades/check-frequent", handlers.CheckFrequentTrading)
 
 			// 市场统计

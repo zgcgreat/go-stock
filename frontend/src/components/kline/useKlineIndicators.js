@@ -45,6 +45,9 @@ export function useKlineIndicators(deps) {
     showChipProfit, showMtfScore,
     showFalseBreak, showRsiSwing, showExhaustion, showDoubleReversal,
     showOrderFlow,
+    showSessionVwap, showAnchoredVwap, showVolMa, showTurnover, showOpenRange, showAutoFib,
+    showBollStats, showNatr, showGaps, showFisher, showWaveTrend, showChandelier,
+    showSSL, showVixFix, showQQE, showFunding, showOpenInterest,
   } = flags
 
   const ind = {}
@@ -80,6 +83,10 @@ export function useKlineIndicators(deps) {
     'signalRatioBullish', 'signalRatioBearish', 'signalRatioNet', 'weisWave',
     'bias6Line', 'bias12Line', 'bias24Line', 'rsLine', 'rsEmaLine', 'chipProfitLine', 'mtfHist',
     'orderFlowBuy', 'orderFlowSell', 'orderFlowCum', 'orderFlowBp',
+    'turnoverLine', 'bollPctB', 'bollBandwidth', 'natrLine', 'fisherLine', 'fisherTrigger',
+    'waveTrend1', 'waveTrend2',
+    'vixFixHist', 'vixFixUpper', 'qqeLine', 'qqeTrail',
+    'fundingLine', 'openInterestLine',
   ]
 
   function tearDownAllSubPanes() {
@@ -95,6 +102,11 @@ export function useKlineIndicators(deps) {
   }
 
   function resetAllIndicatorSeries() {
+    const candle = getCandleSeries()
+    for (const handle of ind.autoFibLines || []) {
+      try { candle?.removePriceLine(handle) } catch { /* ignore */ }
+    }
+    delete ind.autoFibLines
     for (const k of Object.keys(ind)) {
       ind[k] = removeSeriesSafe(ind[k])
     }
@@ -127,6 +139,8 @@ export function useKlineIndicators(deps) {
     rsBenchCloseMap,
     getOrderFlowResult,
     getOrderFlowDerived,
+    fundingPoints: deps.fundingPoints,
+    oiPoints: deps.oiPoints,
   })
 
   function syncReversalMarkers(bars) {
@@ -197,6 +211,15 @@ export function useKlineIndicators(deps) {
     // 多周期共振仅日K（→周线）/周K（→月线）可用
     if (showMtfScore.value && (activeKlt.value === '101' || activeKlt.value === '102')) subs.push('mtfScore')
     if (showWeisWave.value) subs.push('weisWave')
+    if (showTurnover.value && !deps.isCryptoCode?.()) subs.push('turnover')
+    if (showBollStats.value) subs.push('bollStats')
+    if (showNatr.value) subs.push('natr')
+    if (showFisher.value) subs.push('fisher')
+    if (showWaveTrend.value) subs.push('waveTrend')
+    if (showVixFix.value) subs.push('vixFix')
+    if (showQQE.value) subs.push('qqe')
+    if (showFunding.value && deps.isCryptoCode?.()) subs.push('funding')
+    if (showOpenInterest.value && deps.isCryptoCode?.()) subs.push('openInterest')
     // 订单流窗格（已有聚合数据时）：排在所有副图指标最后
     if (showOrderFlow.value && (getOrderFlowResult()?.buckets || []).length) subs.push('orderFlow')
     if (subs.length === 0) return
@@ -234,6 +257,8 @@ export function useKlineIndicators(deps) {
     showKAMA,
     showKeltner,
     showSupertrend,
+    showChandelier,
+    showSSL,
     showIchimoku,
     showSAR,
     showDonchian,
@@ -248,6 +273,8 @@ export function useKlineIndicators(deps) {
     showTEMA,
     showSMC,
     showCandlePatterns,
+    showSessionVwap, showAnchoredVwap, showVolMa, showOpenRange, showAutoFib, showGaps,
+    activeKlt,
     syncSubPaneIndicators,
   })
 

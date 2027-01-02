@@ -77,6 +77,32 @@ type MarketSignalScanRequest struct {
 	Klt        string   `json:"klt"`        // 周期（101=日K，5/15/30/60=分时…）
 	MinScore   int      `json:"minScore"`   // 灵敏度档：4=灵敏 6=标准 7=严格（与前端 BUY_SELL_SCORE_OPTIONS 一致）
 	RecentDays int      `json:"recentDays"` // 只保留最近 N 个交易日内的信号
+	// Routes 参与共振的路由。空 = 全部 15 路加日K扩展维度，与旧扫描一致。
+	Routes []string `json:"routes"`
+	// CombMode score / any / all，空按 score。
+	CombMode string `json:"combMode"`
+}
+
+// WaveTrendScanRequest 全市场 WaveTrend 极值扫描请求
+type WaveTrendScanRequest struct {
+	Markets   []string `json:"markets"`   // 市场范围：SH/SZ/BJ 任意组合；空=全部
+	Boards    []string `json:"boards"`    // 板块细分：main/gem/star/bj 任意组合；空=全部
+	Klt       string   `json:"klt"`       // K线周期：101=日K 1/5/15/30/60=分钟 102=周K；空=日K
+	Side      string   `json:"side"`      // both / oversold / overbought；空=both
+	Level     float64  `json:"level"`     // 极值阈值，默认 53；60 为极端区
+	CrossOnly bool     `json:"crossOnly"` // true=只保留极值区内刚发生的金叉/死叉
+}
+
+// WaveTrendScanProgress 扫描进度快照
+type WaveTrendScanProgress struct {
+	Running    bool   `json:"running"`
+	Total      int    `json:"total"`
+	Scanned    int    `json:"scanned"`
+	Hits       int    `json:"hits"`
+	Current    string `json:"current"`
+	StartedAt  int64  `json:"startedAt"`
+	FinishedAt int64  `json:"finishedAt"`
+	Error      string `json:"error"`
 }
 
 // MarketSignalHit 单条扫描命中
@@ -257,6 +283,9 @@ func (s *marketSignalScanner) run(ctx context.Context, req MarketSignalScanReque
 	if req.MinScore != 4 && req.MinScore != 6 && req.MinScore != 7 {
 		req.MinScore = 6
 	}
+	if req.CombMode != "any" && req.CombMode != "all" {
+		req.CombMode = "score"
+	}
 	if req.RecentDays < 1 {
 		req.RecentDays = 1
 	}
@@ -377,7 +406,10 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st TdxStockBasic, klt
 	if bars == nil || len(*bars) < marketScanMinBars {
 		return // 根数不足（新股/长期停牌）：门控会静默失效，不出信号
 	}
-	rows := *bars
+	rows := dropFormingMarketRows(*bars, klt, time.Now())
+	if len(rows) < marketScanMinBars-1 {
+		return
+	}
 	n := len(rows)
 
 	highs := make([]float64, n)
@@ -416,6 +448,8 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st TdxStockBasic, klt
 		Opens:         opens,
 		Amounts:       amounts,
 		TurnoverRates: turnovers,
+		Routes:        req.Routes,
+		Mode:          req.CombMode,
 	}
 	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
@@ -481,4 +515,49 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st TdxStockBasic, klt
 	}
 	emitHit("buy", buys)
 	emitHit("sell", sells)
+}
+
+// dropFormingMarketRows 去掉尚未收盘的最后一根。通达信分钟线按收盘时刻标注；日线在 15:00 前视为未收盘。
+func dropFormingMarketRows(rows []KLineData, klt string, now time.Time) []KLineData {
+	if len(rows) == 0 {
+		return rows
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	now = now.In(cst)
+	last := rows[len(rows)-1]
+	day := strings.TrimSpace(last.Day)
+	intraday := klt == "1" || klt == "5" || klt == "15" || klt == "30" || klt == "60"
+	if intraday {
+		if t, err := time.ParseInLocation("2006-01-02 15:04", day, cst); err == nil && now.Before(t) {
+			return rows[:len(rows)-1]
+		}
+		return rows
+	}
+	ymd := day
+	if len(ymd) >= 10 {
+		ymd = ymd[:10]
+	}
+	today := now.Format("2006-01-02")
+	if ymd < today {
+		return rows
+	}
+	closed := now.Hour() > 15 || (now.Hour() == 15 && now.Minute() >= 0)
+	if klt == "101" && closed && ymd == today {
+		return rows
+	}
+	// 周线日期是当周最后一个交易日。周五 15:00 后、以及周六周日，这根周线已经收盘。
+	if klt == "102" {
+		if ymd < today {
+			return rows
+		}
+		weekday := now.Weekday()
+		if ymd == today && (weekday == time.Saturday || weekday == time.Sunday || (weekday == time.Friday && closed)) {
+			return rows
+		}
+		return rows[:len(rows)-1]
+	}
+	if ymd == today || ymd > today {
+		return rows[:len(rows)-1]
+	}
+	return rows
 }

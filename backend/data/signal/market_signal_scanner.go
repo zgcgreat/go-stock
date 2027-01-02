@@ -113,8 +113,8 @@ type MarketSignalScanCallbacks struct {
 
 // marketSignalScanner 全市场扫描器单例
 type marketSignalScanner struct {
-	hitBuf []MarketSignalHit
-	hitHead int
+	hitBuf   []MarketSignalHit
+	hitHead  int
 	hitCount int
 	hitTotal int
 	batchSeq int // 045: 批次序号（与 progress.BatchID 对齐）
@@ -239,6 +239,9 @@ func (s *marketSignalScanner) run(ctx context.Context, req stockdata.MarketSigna
 	if req.MinScore != 4 && req.MinScore != 6 && req.MinScore != 7 {
 		req.MinScore = 6
 	}
+	if req.CombMode != "any" && req.CombMode != "all" {
+		req.CombMode = "score"
+	}
 	if req.RecentDays < 1 {
 		req.RecentDays = 1
 	}
@@ -358,7 +361,10 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	if bars == nil || len(*bars) < marketScanMinBars {
 		return // 根数不足（新股/长期停牌）：门控会静默失效，不出信号
 	}
-	rows := *bars
+	rows := dropFormingMarketRows(*bars, klt, time.Now())
+	if len(rows) < marketScanMinBars-1 {
+		return
+	}
 	n := len(rows)
 
 	highs := make([]float64, n)
@@ -397,6 +403,8 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 		Opens:         opens,
 		Amounts:       amounts,
 		TurnoverRates: turnovers,
+		Routes:        req.Routes,
+		Mode:          req.CombMode,
 	}
 	buys, sells := BuySellPointsValues(highs, lows, closes, vols, opts)
 
@@ -465,3 +473,47 @@ func (s *marketSignalScanner) scanOne(ctx context.Context, st stockdata.TdxStock
 	emitHit("sell", sells)
 }
 
+// dropFormingMarketRows 去掉尚未收盘的最后一根。通达信分钟线按收盘时刻标注；日线在 15:00 前视为未收盘。
+func dropFormingMarketRows(rows []stockdata.KLineData, klt string, now time.Time) []stockdata.KLineData {
+	if len(rows) == 0 {
+		return rows
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	now = now.In(cst)
+	last := rows[len(rows)-1]
+	day := strings.TrimSpace(last.Day)
+	intraday := klt == "1" || klt == "5" || klt == "15" || klt == "30" || klt == "60"
+	if intraday {
+		if t, err := time.ParseInLocation("2006-01-02 15:04", day, cst); err == nil && now.Before(t) {
+			return rows[:len(rows)-1]
+		}
+		return rows
+	}
+	ymd := day
+	if len(ymd) >= 10 {
+		ymd = ymd[:10]
+	}
+	today := now.Format("2006-01-02")
+	if ymd < today {
+		return rows
+	}
+	closed := now.Hour() > 15 || (now.Hour() == 15 && now.Minute() >= 0)
+	if klt == "101" && closed && ymd == today {
+		return rows
+	}
+	// 周线日期是当周最后一个交易日。周五 15:00 后、以及周六周日，这根周线已经收盘。
+	if klt == "102" {
+		if ymd < today {
+			return rows
+		}
+		weekday := now.Weekday()
+		if ymd == today && (weekday == time.Saturday || weekday == time.Sunday || (weekday == time.Friday && closed)) {
+			return rows
+		}
+		return rows[:len(rows)-1]
+	}
+	if ymd == today || ymd > today {
+		return rows[:len(rows)-1]
+	}
+	return rows
+}

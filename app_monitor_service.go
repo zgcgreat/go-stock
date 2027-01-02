@@ -80,6 +80,35 @@ func (s *MonitorService) GetMassZoneScanStatus() data.MassZoneScanProgress {
 	return signalapi.GetMassZoneScanStatus()
 }
 
+// StartWaveTrendScan 启动全市场 WaveTrend(10,21,4) 极值扫描。
+// 筛出最新已收盘 K 线 WT1 落在 ±level 以外的股票，事件推送：
+//   - waveTrendScanProgress：进度快照
+//   - waveTrendScanHit：单条命中
+func (s *MonitorService) StartWaveTrendScan(req data.WaveTrendScanRequest) error {
+	return signalapi.StartWaveTrendScan(req, signalapi.WaveTrendScanCallbacks{
+		OnProgress: func(p data.WaveTrendScanProgress) {
+			if s.app.ctx != nil {
+				runtime.EventsEmit(s.app.ctx, "waveTrendScanProgress", p)
+			}
+		},
+		OnHit: func(h signalapi.WaveTrendHit) {
+			if s.app.ctx != nil {
+				runtime.EventsEmit(s.app.ctx, "waveTrendScanHit", h)
+			}
+		},
+	})
+}
+
+// StopWaveTrendScan 停止全市场 WaveTrend 极值扫描
+func (s *MonitorService) StopWaveTrendScan() {
+	signalapi.StopWaveTrendScan()
+}
+
+// GetWaveTrendScanStatus 查询全市场 WaveTrend 极值扫描进度快照
+func (s *MonitorService) GetWaveTrendScanStatus() data.WaveTrendScanProgress {
+	return signalapi.GetWaveTrendScanStatus()
+}
+
 // StartMassBacktest 启动 MASS 反转策略全市场回测（通达信数据源，日K）。
 // 「凸起首日收盘买入」为固定入场，9 种卖出策略并行模拟，事件推送：
 //   - massBacktestProgress：进度快照（Go 侧 300ms 节流）
@@ -313,8 +342,8 @@ func (s *MonitorService) GetSignalRecordPage(query models.SignalRecordQuery) mod
 // 定制版本（-tags custom）不含 OKX 功能，前端不展示该页签，这里直接返回空页。
 // ClearSignalTradeRecords 清空 OKX 信号自动交易流水；env 为「模拟盘」/「实盘」时只清该环境。
 // 定制版本（-tags custom）不含 OKX 功能，直接返回成功（无可清数据）。
-func (s *MonitorService) ClearSignalRecords(source string) string {
-	if err := signalapi.NewSignalRecordService().ClearSignalRecords(source, 0); err != nil {
+func (s *MonitorService) ClearSignalRecords(source string, env string) string {
+	if err := signalapi.NewSignalRecordService().ClearSignalRecords(source, env, 0); err != nil {
 		logger.SugaredLogger.Errorf("ClearSignalRecords error:%s", err.Error())
 		return err.Error()
 	}

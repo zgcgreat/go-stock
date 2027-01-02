@@ -1,7 +1,7 @@
 <script setup>
 import {computed, h, onMounted, ref} from "vue";
 import {useRouter} from "vue-router";
-import { GetAiConfigs, UpdateAiConfigs, FetchAiModels, FetchAiModelInfo } from '../../wailsjs/go/main/AgentService';
+import { GetAiConfigs, UpdateAiConfigs, FetchAiModels, FetchAiModelInfo, TestAiAPI } from '../../wailsjs/go/main/AgentService';
 import {NButton, NSpace, NTag, useMessage} from "naive-ui";
 import {data} from "../../wailsjs/go/models";
 import {EventsEmit} from "../../wailsjs/runtime";
@@ -38,6 +38,51 @@ const editingIndex = ref(-1) // -1 表示新增/复制
 const editingConfig = ref(null)
 // 抽屉模式：add 新增 / copy 复制 / edit 编辑
 const drawerMode = ref('add')
+
+// 自定义 Header 键值对编辑器
+const headerPairs = ref([])
+// 模板变量快捷选项
+const headerVarOptions = [
+  { label: '{{sessionId}} — 会话ID（空时自动生成UUID）', value: '{{sessionId}}' },
+  { label: '{{uuid}} — 每次请求生成新UUID', value: '{{uuid}}' },
+]
+
+function syncHeaderPairsFromConfig() {
+  const raw = editingConfig.value?.extraHeaders
+  if (!raw) { headerPairs.value = []; return }
+  try {
+    const obj = JSON.parse(raw)
+    headerPairs.value = Object.entries(obj).map(([k, v]) => ({ key: k, value: v }))
+  } catch {
+    headerPairs.value = []
+  }
+}
+
+function syncHeaderPairsToConfig() {
+  const pairs = headerPairs.value.filter(p => p.key && p.key.trim())
+  if (!pairs.length) { editingConfig.value.extraHeaders = ''; return }
+  const obj = {}
+  pairs.forEach(p => { obj[p.key.trim()] = p.value || '' })
+  editingConfig.value.extraHeaders = JSON.stringify(obj)
+}
+
+function addHeaderPair() {
+  headerPairs.value.push({ key: '', value: '' })
+}
+
+function removeHeaderPair(index) {
+  headerPairs.value.splice(index, 1)
+}
+
+// 一键填充腾讯云 CodeBuddy Proxy 常用 Header
+function fillCodeBuddyHeaders() {
+  headerPairs.value = [
+    { key: 'x-team-id', value: '' },
+    { key: 'x-agent-id', value: '' },
+    { key: 'x-task-id', value: '{{uuid}}' },
+    { key: 'x-conversation-id', value: '{{sessionId}}' },
+  ]
+}
 // 抽屉标题（根据模式动态切换）
 const drawerTitle = computed(() => {
   if (drawerMode.value === 'copy') return '复制新建AI配置'
@@ -100,6 +145,8 @@ const aiPlatformOptions = [
   {label: 'Google Gemini (原生 https://generativelanguage.googleapis.com)', value: 'https://generativelanguage.googleapis.com'},
   {label: 'ModelScope魔搭 (https://api-inference.modelscope.cn/v1)', value: 'https://api-inference.modelscope.cn/v1'},
   {label: 'Groq (https://api.groq.com/openai/v1)', value: 'https://api.groq.com/openai/v1'},
+  {label: 'xAI (https://api.x.ai/v1)', value: 'https://api.x.ai/v1'},
+  {label: 'xAI Grok (https://api.grok.com/v1)', value: 'https://api.grok.com/v1'},
   {label: 'OpenAI (https://api.openai.com/v1)', value: 'https://api.openai.com/v1'},
   {label: 'Azure OpenAI (https://YOUR_RESOURCE.openai.azure.com/openai/v1)', value: 'https://YOUR_RESOURCE.openai.azure.com/openai/v1'},
   {label: 'OpenRouter (https://openrouter.ai/api/v1)', value: 'https://openrouter.ai/api/v1'},
@@ -147,17 +194,66 @@ function onModelNameChange(aiConfig, newModelName) {
   fetchModelInfo(aiConfig, newModelName)
 }
 
+function syncEditingHeaders(aiConfig) {
+  if (aiConfig === editingConfig.value) {
+    syncHeaderPairsToConfig()
+  }
+}
+
+async function fetchModelInfo(aiConfig, modelName) {
+  if (!modelName || !aiConfig.baseUrl) return
+  syncEditingHeaders(aiConfig)
+  try {
+    const info = await FetchAiModelInfo(
+      aiConfig.baseUrl,
+      aiConfig.apiKey || '',
+      modelName,
+      aiConfig.extraHeaders || '',
+      !!aiConfig.httpProxyEnabled,
+      aiConfig.httpProxy || ''
+    )
+    if (info) {
+      const sourceLabel = info.source === 'api' ? 'API' : '内置数据'
+      const parts = []
+      if (info.contextWindow > 0) {
+        aiConfig.contextWindow = info.contextWindow
+        parts.push(`上下文窗口=${info.contextWindow}`)
+      }
+      if (info.maxTokens > 0) {
+        aiConfig.maxTokens = info.maxTokens
+        parts.push(`输出上限=${info.maxTokens}`)
+      }
+      if (parts.length) {
+        message.success(`已自动设置 ${modelName} 的 ${parts.join('，')}（来源：${sourceLabel}）`)
+      }
+    }
+  } catch (e) {
+    console.error('FetchAiModelInfo error', e)
+  }
+}
+
 async function fetchAiModels(aiConfig) {
   if (!aiConfig.baseUrl || !aiConfig.apiKey) {
     message.warning('请先填写接口地址和 apiKey')
     return
   }
+  if (aiConfig.httpProxyEnabled && !(aiConfig.httpProxy || '').trim()) {
+    message.warning('已启用 HTTP 代理，请填写代理地址')
+    return
+  }
   if (aiConfig._loadingModels) {
     return
   }
+  syncEditingHeaders(aiConfig)
   aiConfig._loadingModels = true
   try {
-    const list = await FetchAiModels(aiConfig.baseUrl, aiConfig.apiKey)
+    const list = await FetchAiModels(
+      aiConfig.baseUrl,
+      aiConfig.apiKey,
+      aiConfig.extraHeaders || '',
+      !!aiConfig.httpProxyEnabled,
+      aiConfig.httpProxy || ''
+    )
     const options = (list || []).map(id => ({label: id, value: id}))
     aiConfig._modelOptions = options
     if (!aiConfig.modelName && options.length > 0) {
@@ -165,27 +261,51 @@ async function fetchAiModels(aiConfig) {
       onModelNameChange(aiConfig, aiConfig.modelName)
     }
     if (!options.length) {
-      message.warning('未从接口获取到可用模型，请检查地址和 apiKey')
+      message.warning('未从接口获取到可用模型，请检查地址、apiKey 和代理设置')
     }
   } catch (e) {
     console.error('FetchAiModels error', e)
-    message.error('获取模型列表失败，请检查接口地址和 apiKey')
+    message.error('获取模型列表失败，请检查接口地址、apiKey 和代理设置')
   } finally {
     aiConfig._loadingModels = false
   }
 }
 
-async function fetchModelInfo(aiConfig, modelName) {
-  if (!modelName || !aiConfig.baseUrl) return
+async function testAiApi(aiConfig) {
+  if (!aiConfig.baseUrl || !aiConfig.apiKey) {
+    message.warning('请先填写接口地址和 apiKey')
+    return
+  }
+  if (aiConfig.httpProxyEnabled && !(aiConfig.httpProxy || '').trim()) {
+    message.warning('已启用 HTTP 代理，请填写代理地址')
+    return
+  }
+  if (aiConfig._testingApi) {
+    return
+  }
+  syncEditingHeaders(aiConfig)
+  aiConfig._testingApi = true
   try {
-    const info = await FetchAiModelInfo(aiConfig.baseUrl, aiConfig.apiKey || '', modelName)
-    if (info && info.maxTokens > 0) {
-      aiConfig.maxTokens = info.maxTokens
-      const sourceLabel = info.source === 'api' ? 'API' : '内置数据'
-      message.success(`已自动设置 ${modelName} 的 MaxTokens 为 ${info.maxTokens}（来源：${sourceLabel}）`)
+    const result = await TestAiAPI(
+      aiConfig.baseUrl,
+      aiConfig.apiKey,
+      aiConfig.extraHeaders || '',
+      !!aiConfig.httpProxyEnabled,
+      aiConfig.httpProxy || ''
+    )
+    if ((result || '').startsWith('测试成功')) {
+      message.success(result)
+      await fetchAiModels(aiConfig)
+    } else if ((result || '').startsWith('接口已连通')) {
+      message.warning(result)
+    } else {
+      message.error(result || '测试失败')
     }
   } catch (e) {
-    console.error('FetchAiModelInfo error', e)
+    console.error('TestAiAPI error', e)
+    message.error('测试接口失败，请检查接口地址、apiKey 和代理设置')
+  } finally {
+    aiConfig._testingApi = false
   }
 }
 
@@ -201,11 +321,15 @@ function openAddDrawer() {
     modelType: 'chat',
     temperature: 0.1,
     maxTokens: 8192,
+    contextWindow: 0,
     timeOut: 6000,
     httpProxy: "",
     httpProxyEnabled: false,
     thinking: true,
+    supportVision: false,
+    extraHeaders: "",
   })
+  syncHeaderPairsFromConfig()
   drawerVisible.value = true
 }
 
@@ -220,6 +344,7 @@ function openCopyDrawer(row) {
   delete copy._modelOptions
   delete copy._loadingModels
   editingConfig.value = copy
+  syncHeaderPairsFromConfig()
   drawerVisible.value = true
 }
 
@@ -229,6 +354,7 @@ function openEditDrawer(row) {
   drawerMode.value = 'edit'
   // 深拷贝避免直接修改原对象
   editingConfig.value = JSON.parse(JSON.stringify(row))
+  syncHeaderPairsFromConfig()
   drawerVisible.value = true
 }
 
@@ -239,6 +365,7 @@ function applyDrawerConfig() {
     message.warning('名称/接口地址/apiKey/模型名称未填写完整')
     return
   }
+  syncHeaderPairsToConfig()
   if (editingIndex.value === -1) {
     aiConfigs.value.push(c)
   } else {
@@ -253,17 +380,6 @@ function removeConfig(row) {
   if (idx >= 0) {
     aiConfigs.value.splice(idx, 1)
   }
-}
-
-// 共享配置判定（022 批次：私有才隔离 / 共享只存一份）
-//
-// user_id = 0 的 AI 配置是**实例级共享配置**：所有用户都能看到、都能选用，
-// 但物理上只存一份，任何单个用户都不能改写或删除它。
-// 需要自己的版本时用「复制」派生一条私有配置（私有配置只有本人能改能删）。
-//
-// 注意：本地新建（尚未保存）的配置没有 ID，也不会被误判为共享。
-function isSharedConfig(c) {
-  return !!c && !!c.ID && Number(c.userId || 0) === 0
 }
 
 // 单个 AI 配置二维码：移动端扫码读取该配置 JSON（含 apiKey，注意保管）
@@ -283,6 +399,17 @@ async function showConfigQR(row) {
   } catch (e) {
     message.error('二维码生成失败: ' + (e?.message || e))
   }
+}
+
+// 共享配置判定（022 批次：私有才隔离 / 共享只存一份）
+//
+// user_id = 0 的 AI 配置是**实例级共享配置**：所有用户都能看到、都能选用，
+// 但物理上只存一份，任何单个用户都不能改写或删除它。
+// 需要自己的版本时用「复制」派生一条私有配置（私有配置只有本人能改能删）。
+//
+// 注意：本地新建（尚未保存）的配置没有 ID，也不会被误判为共享。
+function isSharedConfig(c) {
+  return !!c && !!c.ID && Number(c.userId || 0) === 0
 }
 
 // 表格列定义
@@ -321,6 +448,16 @@ const columns = [
     }
   },
   {
+    title: '视觉理解',
+    key: 'supportVision',
+    width: 100,
+    align: 'center',
+    render(row) {
+      return h(NTag, {type: row.supportVision ? 'success' : 'default', size: 'small', bordered: false},
+        () => row.supportVision ? '开启' : '关闭')
+    }
+  },
+  {
     title: 'http代理',
     key: 'httpProxyEnabled',
     width: 100,
@@ -335,6 +472,15 @@ const columns = [
     key: 'maxTokens',
     width: 110,
     align: 'right'
+  },
+  {
+    title: '上下文窗口',
+    key: 'contextWindow',
+    width: 120,
+    align: 'right',
+    render(row) {
+      return row.contextWindow > 0 ? row.contextWindow : h(NTag, {type: 'default', size: 'small', bordered: false}, () => '自动')
+    }
   },
   {
     title: '操作',
@@ -535,17 +681,27 @@ onMounted(() => {
             </n-tooltip>
           </n-form-item>
           <n-form-item :label="editingConfig.modelType === 'embedding' ? '向量模型名称' : '模型名称'" required>
-            <n-select
-              v-model:value="editingConfig.modelName"
-              :options="editingConfig._modelOptions || []"
-              filterable
-              tag
-              :loading="editingConfig._loadingModels"
-              placeholder="点击获取模型列表或手动输入"
-              @click="fetchAiModels(editingConfig)"
-              @update:value="(val) => onModelNameChange(editingConfig, val)"
-            />
+            <n-space :wrap="false" style="width: 100%" align="center">
+              <n-select
+                v-model:value="editingConfig.modelName"
+                :options="editingConfig._modelOptions || []"
+                filterable
+                tag
+                :loading="editingConfig._loadingModels"
+                :placeholder="editingConfig.modelType === 'embedding' ? '向量模型名，如 text-embedding-3-small / BAAI/bge-m3' : '点击获取模型列表或手动输入'"
+                style="flex: 1"
+                @click="fetchAiModels(editingConfig)"
+                @update:value="(val) => onModelNameChange(editingConfig, val)"
+              />
+              <n-button
+                type="primary"
+                ghost
+                :loading="editingConfig._testingApi"
+                @click="testAiApi(editingConfig)"
+              >测试接口</n-button>
+            </n-space>
           </n-form-item>
+
           <n-form-item label="Temperature">
             <n-input-number v-model:value="editingConfig.temperature" :step="0.1" style="width: 100%;"/>
           </n-form-item>
@@ -617,10 +773,25 @@ onMounted(() => {
             </n-space>
           </n-form-item>
           <n-form-item label="http代理">
-            <n-switch v-model:value="editingConfig.httpProxyEnabled"/>
+            <n-space align="center">
+              <n-switch v-model:value="editingConfig.httpProxyEnabled"/>
+              <n-tooltip placement="top">
+                <template #trigger>
+                  <n-icon color="#0e7a0d" size="20" style="cursor: help">
+                    <HelpCircleOutline/>
+                  </n-icon>
+                </template>
+                <n-gradient-text :type="'warning'">
+                  <div style="max-width: 400px;text-align: left">
+                    开启后，测试接口、获取模型列表和实际对话都会走此处填写的代理。<br>
+                    xAI、OpenAI、Gemini 等海外接口通常需要开启 HTTP 代理。
+                  </div>
+                </n-gradient-text>
+              </n-tooltip>
+            </n-space>
           </n-form-item>
           <n-form-item v-if="editingConfig.httpProxyEnabled" label="http代理地址">
-            <n-input v-model:value="editingConfig.httpProxy" placeholder="http代理地址" clearable/>
+            <n-input v-model:value="editingConfig.httpProxy" placeholder="例如 http://127.0.0.1:7890" clearable/>
           </n-form-item>
           <n-form-item label="自定义Header">
             <n-space vertical style="width: 100%" :size="8">
@@ -668,6 +839,12 @@ onMounted(() => {
         <template #footer>
           <n-space>
             <n-button @click="drawerVisible = false">取消</n-button>
+            <n-button
+              type="info"
+              ghost
+              :loading="editingConfig?._testingApi"
+              @click="testAiApi(editingConfig)"
+            >测试接口</n-button>
             <n-button type="primary" @click="applyDrawerConfig">确定</n-button>
           </n-space>
         </template>

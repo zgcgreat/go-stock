@@ -1905,20 +1905,36 @@ export function ExportConfig() {
     .catch(err => wiringFail('ExportConfig', '', err));
 }
 
-export function FetchAiModels(arg1, arg2) {
-  if (isWailsMode()) return window.go.main.App.FetchAiModels(arg1, arg2);
-  return apiService.client.get('/ai/models', { params: { baseUrl: arg1, apiKey: arg2 }, headers: getAuthHeaders() })
+// [048] 上游扩展：extraHeaders（JSON 字符串）+ 该配置自身的 HTTP 代理（httpProxyEnabled/httpProxy）
+export function FetchAiModels(arg1, arg2, arg3, arg4, arg5) {
+  if (isWailsMode()) return window.go.main.App.FetchAiModels(arg1, arg2, arg3, arg4, arg5);
+  return apiService.client.get('/ai/models', {
+    params: { baseUrl: arg1, apiKey: arg2, extraHeaders: arg3 || '', httpProxyEnabled: !!arg4, httpProxy: arg5 || '' },
+    headers: getAuthHeaders()
+  })
     .then(res => res.data?.data || [])
     .catch(() => []);
 }
 
-export function FetchAiModelInfo(arg1, arg2, arg3) {
-  if (isWailsMode()) return window.go.main.App.FetchAiModelInfo(arg1, arg2, arg3);
-  return apiService.client.get('/ai/model-info', { params: { baseUrl: arg1, apiKey: arg2, modelName: arg3 }, headers: getAuthHeaders() })
-    .then(res => res.data?.data || { modelName: arg3 || '', maxTokens: 0, source: 'fallback' })
+// [048] TestAiAPI：测试模型服务接口连通性（返回人类可读字符串）
+export function TestAiAPI(arg1, arg2, arg3, arg4, arg5) {
+  if (isWailsMode()) return window.go.main.App.TestAiAPI(arg1, arg2, arg3, arg4, arg5);
+  return apiService.client.post('/ai/test', { baseUrl: arg1, apiKey: arg2, extraHeaders: arg3 || '', httpProxyEnabled: !!arg4, httpProxy: arg5 || '' }, { headers: getAuthHeaders() })
+    .then(res => res.data?.data || '')
+    .catch(err => '测试失败：' + (err.response?.data?.message || err.message || '请求失败'));
+}
+
+// [048] 上游扩展：extraHeaders + 该配置自身的 HTTP 代理；响应新增 contextWindow
+export function FetchAiModelInfo(arg1, arg2, arg3, arg4, arg5, arg6) {
+  if (isWailsMode()) return window.go.main.App.FetchAiModelInfo(arg1, arg2, arg3, arg4, arg5, arg6);
+  return apiService.client.get('/ai/model-info', {
+    params: { baseUrl: arg1, apiKey: arg2, modelName: arg3, extraHeaders: arg4 || '', httpProxyEnabled: !!arg5, httpProxy: arg6 || '' },
+    headers: getAuthHeaders()
+  })
+    .then(res => res.data?.data || { modelName: arg3 || '', maxTokens: 0, contextWindow: 0, source: 'fallback' })
     .catch(err => {
       console.warn('FetchAiModelInfo web fallback failed:', err.message);
-      return { modelName: arg3 || '', maxTokens: 0, source: 'fallback' };
+      return { modelName: arg3 || '', maxTokens: 0, contextWindow: 0, source: 'fallback' };
     });
 }
 
@@ -3629,10 +3645,10 @@ export function GetFuturesPositionTrend(arg1, arg2, arg3) {
 
 // [004 批2 解桩 / 007 补 source] ClearSignalRecords 清空当前用户的信号流水（服务端按 user_id 过滤）。
 // source（crypto/stock/空=全部）：007 同步后股票/OKX 两套监控各自的「清空」只清自己视角的流水。
-export function ClearSignalRecords(source) {
-  if (isWailsMode()) return window.go.main.App.ClearSignalRecords(source || '');
+export function ClearSignalRecords(source, env) {
+  if (isWailsMode()) return window.go.main.App.ClearSignalRecords(source || '', env || '');
   return apiService.client.delete('/signals/records', {
-    params: source ? { source } : {},
+    params: { source: source || '', env: env || '' },
     headers: getAuthHeaders()
   })
     .then(extractApiData)
@@ -4090,6 +4106,39 @@ export function GetMassBacktestStatus() {
     .catch(() => ({ running: false }));
 }
 
+// [048] 上游新增：WaveTrend(10,21,4) 极值全市场扫描。进度/命中经 SSE 事件
+// waveTrendScanProgress / waveTrendScanHit 推送（与 MASS 扫描同一套广播通道）。
+export function StartWaveTrendScan(req) {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StartWaveTrendScan;
+    return fn ? fn(req) : Promise.reject(new Error('当前桌面端未启用 WaveTrend 极值扫描'));
+  }
+  return apiService.client.post('/signals/wave-trend/scan/start', req || {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '')
+    .catch(err => { throw new Error(err.response?.data?.message || err.message || '启动 WaveTrend 扫描失败'); });
+}
+
+export function StopWaveTrendScan() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.StopWaveTrendScan;
+    return fn ? fn() : Promise.resolve('');
+  }
+  return apiService.client.post('/signals/wave-trend/scan/stop', {}, { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .then(() => '');
+}
+
+export function GetWaveTrendScanStatus() {
+  if (isWailsMode()) {
+    const fn = window.go?.main?.App?.GetWaveTrendScanStatus;
+    return fn ? fn() : Promise.resolve({ running: false });
+  }
+  return apiService.client.get('/signals/wave-trend/scan/status', { headers: getAuthHeaders() })
+    .then(extractApiData)
+    .catch(() => ({ running: false }));
+}
+
 // [010] GetStocksRealtimeQuotes 批量取标的最新价/昨收/涨跌幅（查不到的代码不出现在结果里）。
 export function GetStocksRealtimeQuotes(stockCodes) {
   if (isWailsMode()) return window.go.main.App.GetStocksRealtimeQuotes(stockCodes);
@@ -4424,6 +4473,15 @@ export function GetBitgetFuturesTicker(symbols) {
   return apiService.client.get('/contracts/bitget/ticker', {
     headers: getAuthHeaders(),
     params: { symbols: symbols || '' },
+  }).then(unwrapContract);
+}
+
+// [048] 上游新增：OKX 永续衍生指标（资金费率历史 + 持仓量历史）
+export function GetOKXDerivatives(symbol, period, limit) {
+  if (isWailsMode()) return window.go.main.App.GetOKXDerivatives(symbol, period, limit);
+  return apiService.client.get('/contracts/okx/derivatives', {
+    headers: getAuthHeaders(),
+    params: { symbol, period: period || '1h', limit: limit || 100 },
   }).then(unwrapContract);
 }
 

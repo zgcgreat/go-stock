@@ -53,6 +53,8 @@ func GetSignalRecordPageHandler(c *gin.Context) {
 		Page:      int(parseQueryInt64(c, "page")),
 		PageSize:  int(parseQueryInt64(c, "pageSize")),
 		Source:    c.Query("source"),
+		Kind:      c.Query("kind"),
+		Env:       c.Query("env"),
 	}
 	page, err := data.NewSignalRecordService().GetSignalRecordPage(query, getUserID(c))
 	if err != nil {
@@ -63,10 +65,11 @@ func GetSignalRecordPageHandler(c *gin.Context) {
 }
 
 // ClearSignalRecordsHandler 清空当前用户的信号流水：DELETE /signals/records
-// query: source（crypto/stock/空=全部）——股票/OKX 两套监控各自的「清空」只清自己视角的流水。
+// query: source（crypto/stock/空=全部）、env（sim/live/空=全部）。
+// 股票/OKX 两套监控各自的「清空」只清自己视角的流水；env 指定时只处理该环境的记录。
 // 桌面语义同上：返回空串=成功。
 func ClearSignalRecordsHandler(c *gin.Context) {
-	if err := data.NewSignalRecordService().ClearSignalRecords(c.Query("source"), getUserID(c)); err != nil {
+	if err := data.NewSignalRecordService().ClearSignalRecords(c.Query("source"), c.Query("env"), getUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": -1, "message": err.Error()})
 		return
 	}
@@ -74,13 +77,15 @@ func ClearSignalRecordsHandler(c *gin.Context) {
 }
 
 // GetSignalStatsHandler 信号收益统计：GET /signals/stats
-// query: startTime,endTime(Unix秒),source(crypto/stock/空=全部)。
+// query: startTime,endTime(Unix秒),source(crypto/stock/空=全部),family(信号族，空=buysell),env(sim/live/空=全部)。
 // 错误路径与桌面一致返回空统计。
 func GetSignalStatsHandler(c *gin.Context) {
 	query := models.SignalStatQuery{
 		StartTime: parseQueryInt64(c, "startTime"),
 		EndTime:   parseQueryInt64(c, "endTime"),
 		Source:    c.Query("source"),
+		Family:    c.Query("family"),
+		Env:       c.Query("env"),
 	}
 	res, err := data.NewSignalRecordService().GetSignalStats(query, getUserID(c))
 	if err != nil {
