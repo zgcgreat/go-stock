@@ -7,7 +7,6 @@ import (
 	"github.com/duke-git/lancet/v2/convertor"
 	"github.com/duke-git/lancet/v2/mathutil"
 	"github.com/tidwall/gjson"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"go-stock/backend/data"
 	stockcode "go-stock/backend/data/code"
 	emapi "go-stock/backend/data/eastmoney"
@@ -34,7 +33,7 @@ type StockService struct {
 func (s *StockService) CheckStockBaseInfo(ctx context.Context) {
 	defer PanicHandler()
 	defer func() {
-		go runtime.EventsEmit(ctx, "loadingMsg", "done")
+		go safeEventsEmit(ctx, "loadingMsg", "done")
 	}()
 	stockBasics := &[]data.StockBasic{}
 	httpclient.SharedHTTPClient.R().

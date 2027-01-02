@@ -24,6 +24,17 @@ import (
 
 var ShanghaiTimezone = time.FixedZone("CST", 8*60*60)
 
+// safeEventsEmit：带有效性守卫的事件发送。Wails runtime.getFrontend 在 ctx 为 nil
+// 或不含 frontend 值时会 log.Fatalf 直接杀掉整个进程（无 panic 栈，难排查）；
+// 典型场景：测试环境 NewApp() 无生命周期 ctx，以及桌面端退出竞态中残留 goroutine 发事件。
+// ctx 有效时行为与 runtime.EventsEmit 完全一致，桌面端零变化。
+func safeEventsEmit(ctx context.Context, event string, optionalData ...interface{}) {
+	if ctx == nil || ctx.Value("frontend") == nil {
+		return
+	}
+	runtime.EventsEmit(ctx, event, optionalData...)
+}
+
 func GetShanghaiTime() time.Time {
 	return time.Now().In(ShanghaiTimezone)
 }

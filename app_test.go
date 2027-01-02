@@ -9,6 +9,7 @@ import (
 	"go-stock/backend/logger"
 	"go-stock/backend/models"
 	"go-stock/backend/util"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +100,12 @@ func TestGetScreenResolution(t *testing.T) {
 
 func TestCheckUpdate(t *testing.T) {
 	skipIfShort(t, "CheckUpdate 需联网请求 GitHub / 赞助信息接口")
+	// 该用例在检测到新版本时会真实走完「下载 release 资产 → update.Apply 替换本机二进制」
+	// 的完整链路，误跑会用上游版本覆盖当前开发二进制。默认跳过，显式设
+	// GO_STOCK_TEST_CHECKUPDATE=1 才允许联测（049：app.go 收口后服务实现即真实链路）。
+	if os.Getenv("GO_STOCK_TEST_CHECKUPDATE") == "" {
+		t.Skip("TestCheckUpdate 会真实下载并 Apply 更新包（覆盖当前二进制）；联测请设 GO_STOCK_TEST_CHECKUPDATE=1")
+	}
 	NewApp().CheckUpdate(1)
 }
 

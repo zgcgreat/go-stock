@@ -200,13 +200,13 @@ func (s *SystemService) CheckUpdate(flag int) {
 		if !manualCheck {
 			return
 		}
-		runtime.EventsEmit(s.app.ctx, "updateCheckStatus", map[string]any{"phase": phase, "message": message})
+		safeEventsEmit(s.app.ctx, "updateCheckStatus", map[string]any{"phase": phase, "message": message})
 	}
 	emitFailed := func(stage, message string) {
 		if !manualCheck {
 			return
 		}
-		runtime.EventsEmit(s.app.ctx, "updateCheckFailed", map[string]any{
+		safeEventsEmit(s.app.ctx, "updateCheckFailed", map[string]any{
 			"stage":       stage,
 			"message":     message,
 			"releasesUrl": "https://github.com/ArvinLovegood/go-stock/releases",
@@ -216,7 +216,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		if !manualCheck {
 			return
 		}
-		runtime.EventsEmit(s.app.ctx, "updateCheckDone", map[string]any{"hasUpdate": hasUpdate})
+		safeEventsEmit(s.app.ctx, "updateCheckDone", map[string]any{"hasUpdate": hasUpdate})
 	}
 
 	emitStatus("connecting", "正在连接更新服务器...")
@@ -387,7 +387,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		if !assetFound && sponsorCode == "" {
 			logger.SugaredLogger.Errorf("release %s 中未找到当前平台的安装包: %s", releaseVersion.TagName, assetName)
 			emitDone(true)
-			go runtime.EventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
+			go safeEventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
 				"downloadId": fmt.Sprintf("update-%d", time.Now().UnixNano()),
 				"version":    releaseVersion.TagName,
 				"error":      "该版本未发布当前平台的安装包，请前往发布页手动下载。",
@@ -475,7 +475,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		emitDone(true)
 
 		downloadID := fmt.Sprintf("update-%d", time.Now().UnixNano())
-		go runtime.EventsEmit(s.app.ctx, "updateDownloadStart", map[string]any{
+		go safeEventsEmit(s.app.ctx, "updateDownloadStart", map[string]any{
 			"downloadId": downloadID,
 			"version":    releaseVersion.TagName,
 			"total":      totalSize,
@@ -488,7 +488,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		tmpFile, err := os.CreateTemp("", "go-stock-update-*.tmp")
 		if err != nil {
 			logger.SugaredLogger.Errorf("create temp file error: %s", err.Error())
-			go runtime.EventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
+			go safeEventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
 				"downloadId": downloadID,
 				"version":    releaseVersion.TagName,
 				"error":      "无法创建临时文件: " + err.Error(),
@@ -511,7 +511,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		} else {
 			logger.SugaredLogger.Warnf("adaptive download failed: %s, trying sources one by one", err.Error())
 			_ = os.Remove(tmpPath)
-			go runtime.EventsEmit(s.app.ctx, "downloadProgress", map[string]any{
+			go safeEventsEmit(s.app.ctx, "downloadProgress", map[string]any{
 				"downloadId": downloadID,
 				"status":     "retrying",
 			})
@@ -521,7 +521,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 				err := s.app.downloadUpdate(src.url, tmpPath, totalSize, downloadID, src.proxy)
 				if err != nil {
 					logger.SugaredLogger.Warnf("download from %s error: %s, trying next...", src.url, err.Error())
-					go runtime.EventsEmit(s.app.ctx, "downloadProgress", map[string]any{
+					go safeEventsEmit(s.app.ctx, "downloadProgress", map[string]any{
 						"downloadId":    downloadID,
 						"status":        "retrying",
 						"attempt":       i + 1,
@@ -541,7 +541,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		}
 
 		if !downloadSuccess {
-			go runtime.EventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
+			go safeEventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
 				"downloadId": downloadID,
 				"version":    releaseVersion.TagName,
 				"error":      "所有下载源均失败",
@@ -553,7 +553,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 			return
 		}
 
-		go runtime.EventsEmit(s.app.ctx, "updateDownloadComplete", map[string]any{
+		go safeEventsEmit(s.app.ctx, "updateDownloadComplete", map[string]any{
 			"downloadId": downloadID,
 			"version":    releaseVersion.TagName,
 		})
@@ -563,7 +563,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		if IsMacOS() {
 			if err := ApplyMacUpdate(tmpPath); err != nil {
 				logger.SugaredLogger.Error("macOS 更新失败: ", err.Error())
-				go runtime.EventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
+				go safeEventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
 					"downloadId": downloadID,
 					"version":    releaseVersion.TagName,
 					"error":      err.Error(),
@@ -575,7 +575,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 				return
 			}
 			// 更新就绪，由前端弹出「是否立即重启」提示
-			go runtime.EventsEmit(s.app.ctx, "updateApplied", map[string]any{
+			go safeEventsEmit(s.app.ctx, "updateApplied", map[string]any{
 				"version": releaseVersion.TagName,
 				"message": "版本更新完成，重启应用后即可使用新版本。",
 			})
@@ -588,7 +588,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 			binPath, extractErr := extractUpdateBinary(tmpPath)
 			if extractErr != nil {
 				logger.SugaredLogger.Errorf("更新包解压失败: %s", extractErr.Error())
-				go runtime.EventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
+				go safeEventsEmit(s.app.ctx, "updateDownloadFailed", map[string]any{
 					"downloadId": downloadID,
 					"version":    releaseVersion.TagName,
 					"error":      "更新包解压失败：" + extractErr.Error(),
@@ -606,7 +606,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 		body, err := os.ReadFile(payloadPath)
 		if err != nil {
 			logger.SugaredLogger.Errorf("read downloaded file error: %s", err.Error())
-			go runtime.EventsEmit(s.app.ctx, "newsPush", map[string]any{
+			go safeEventsEmit(s.app.ctx, "newsPush", map[string]any{
 				"time":    "新版本：" + releaseVersion.TagName,
 				"isRed":   true,
 				"source":  "go-stock",
@@ -619,17 +619,17 @@ func (s *SystemService) CheckUpdate(flag int) {
 		if err != nil {
 			logger.SugaredLogger.Error("更新失败: ", err.Error())
 			if !IsRunningAsAdmin() {
-				go runtime.EventsEmit(s.app.ctx, "updateNeedAdmin", map[string]any{
+				go safeEventsEmit(s.app.ctx, "updateNeedAdmin", map[string]any{
 					"version": releaseVersion.TagName,
 					"message": commitMessage,
 				})
 			} else {
-				go runtime.EventsEmit(s.app.ctx, "updateVersion", releaseVersion)
+				go safeEventsEmit(s.app.ctx, "updateVersion", releaseVersion)
 			}
 			return
 		} else {
 			// 更新已替换到磁盘，重启后生效；由前端弹出「是否立即重启」提示
-			go runtime.EventsEmit(s.app.ctx, "updateApplied", map[string]any{
+			go safeEventsEmit(s.app.ctx, "updateApplied", map[string]any{
 				"version": releaseVersion.TagName,
 				"message": "版本更新完成，重启应用后即可使用新版本。",
 			})
@@ -637,7 +637,7 @@ func (s *SystemService) CheckUpdate(flag int) {
 	} else {
 		emitDone(false)
 		if flag == 1 {
-			go runtime.EventsEmit(s.app.ctx, "newsPush", map[string]any{
+			go safeEventsEmit(s.app.ctx, "newsPush", map[string]any{
 				"time":    "当前版本：" + Version,
 				"isRed":   true,
 				"source":  "go-stock",
@@ -673,7 +673,7 @@ func (s *SystemService) downloadUpdateAdaptive(sources []downloadSource, tmpPath
 		done <- toolkit.DownloadWithProgress(ctx, sources[0].url, tmpPath, totalSize,
 			func(d, total int64, percentage, currentSpeed, avgSpeed float64) {
 				downloaded.Store(d)
-				go runtime.EventsEmit(s.app.ctx, "downloadProgress", map[string]any{
+				go safeEventsEmit(s.app.ctx, "downloadProgress", map[string]any{
 					"downloadId": downloadID,
 					"downloaded": d,
 					"total":      total,
@@ -720,7 +720,7 @@ func (s *SystemService) downloadUpdateAdaptive(sources []downloadSource, tmpPath
 func (s *SystemService) downloadUpdate(url string, tmpPath string, totalSize int64, downloadID string, proxy string) error {
 	return toolkit.DownloadWithProgress(s.app.ctx, url, tmpPath, totalSize,
 		func(downloaded, total int64, percentage, currentSpeed, avgSpeed float64) {
-			go runtime.EventsEmit(s.app.ctx, "downloadProgress", map[string]any{
+			go safeEventsEmit(s.app.ctx, "downloadProgress", map[string]any{
 				"downloadId": downloadID,
 				"downloaded": downloaded,
 				"total":      total,
@@ -738,7 +738,7 @@ func (s *SystemService) downloadUpdate(url string, tmpPath string, totalSize int
 func (s *SystemService) downloadUpdateChunked(sources []toolkit.DownloadSource, tmpPath string, totalSize int64, downloadID string) error {
 	return toolkit.DownloadChunked(s.app.ctx, sources, tmpPath, totalSize,
 		func(downloaded, total int64, percentage, currentSpeed, avgSpeed float64) {
-			go runtime.EventsEmit(s.app.ctx, "downloadProgress", map[string]any{
+			go safeEventsEmit(s.app.ctx, "downloadProgress", map[string]any{
 				"downloadId": downloadID,
 				"downloaded": downloaded,
 				"total":      total,
@@ -831,24 +831,24 @@ func (s *SystemService) RunOrderFlowDailyJob() string {
 func (s *SystemService) domReady(ctx context.Context) {
 	defer PanicHandler()
 	defer func() {
-		go runtime.EventsEmit(s.app.ctx, "loadingMsg", "done")
+		go safeEventsEmit(s.app.ctx, "loadingMsg", "done")
 	}()
 
 	// 启动/重启后确保主窗口显示到前台（Windows 隐藏启动兜底，见 bringMainWindowToFront）
 	bringMainWindowToFront(ctx)
 
 	//if stocksBin != nil && len(stocksBin) > 0 {
-	//	go runtime.EventsEmit(s.app.ctx, "loadingMsg", "检查A股基础信息...")
+	//	go safeEventsEmit(s.app.ctx, "loadingMsg", "检查A股基础信息...")
 	//	go initStockData(s.app.ctx)
 	//}
 	//
 	//if stocksBinHK != nil && len(stocksBinHK) > 0 {
-	//	go runtime.EventsEmit(s.app.ctx, "loadingMsg", "检查港股基础信息...")
+	//	go safeEventsEmit(s.app.ctx, "loadingMsg", "检查港股基础信息...")
 	//	go initStockDataHK(s.app.ctx)
 	//}
 	//
 	//if stocksBinUS != nil && len(stocksBinUS) > 0 {
-	//	go runtime.EventsEmit(s.app.ctx, "loadingMsg", "检查美股基础信息...")
+	//	go safeEventsEmit(s.app.ctx, "loadingMsg", "检查美股基础信息...")
 	//	go initStockDataUS(s.app.ctx)
 	//}
 	updateBasicInfo()
@@ -896,7 +896,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 			if data.GetSettingConfig().EnablePushNews {
 				go s.app.NewsPush(news)
 			}
-			go runtime.EventsEmit(s.app.ctx, "newTelegraph", news)
+			go safeEventsEmit(s.app.ctx, "newTelegraph", news)
 		})
 		if err != nil {
 			logger.SugaredLogger.Errorf("AddFunc error:%s", err.Error())
@@ -909,7 +909,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 			if data.GetSettingConfig().EnablePushNews {
 				go s.app.NewsPush(news)
 			}
-			go runtime.EventsEmit(s.app.ctx, "newSinaNews", news)
+			go safeEventsEmit(s.app.ctx, "newSinaNews", news)
 		})
 		if err != nil {
 			logger.SugaredLogger.Errorf("AddFunc error:%s", err.Error())
@@ -922,7 +922,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 			if data.GetSettingConfig().EnablePushNews {
 				go s.app.NewsPush(news)
 			}
-			go runtime.EventsEmit(s.app.ctx, "tradingViewNews", news)
+			go safeEventsEmit(s.app.ctx, "tradingViewNews", news)
 		})
 		if err != nil {
 			logger.SugaredLogger.Errorf("AddFunc error:%s", err.Error())
@@ -935,7 +935,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 			if data.GetSettingConfig().EnablePushNews {
 				go s.app.NewsPush(news)
 			}
-			go runtime.EventsEmit(s.app.ctx, "gelonghuiNews", news)
+			go safeEventsEmit(s.app.ctx, "gelonghuiNews", news)
 		})
 		if err != nil {
 			logger.SugaredLogger.Errorf("AddFunc error:%s", err.Error())
@@ -949,7 +949,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 		scrapePolicyNews := func() {
 			items := newsapi.NewPolicyNewsApi().GetAllDeptPolicyNews(100)
 			logger.SugaredLogger.Infof("政策新闻后台抓取完成，共 %d 条", len(*items))
-			go runtime.EventsEmit(s.app.ctx, "policyNewsUpdated", len(*items))
+			go safeEventsEmit(s.app.ctx, "policyNewsUpdated", len(*items))
 		}
 		// 启动 1 分钟后先抓一次（避开启动高峰）
 		time.Sleep(1 * time.Minute)
@@ -1067,7 +1067,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 		//	for range ticker.C {
 		//		telegraph := refreshTelegraphList()
 		//		if telegraph != nil {
-		//			go runtime.EventsEmit(s.app.ctx, "telegraph", telegraph)
+		//			go safeEventsEmit(s.app.ctx, "telegraph", telegraph)
 		//		}
 		//	}
 		//
@@ -1076,7 +1076,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 		id, err := s.app.cron.AddFunc(fmt.Sprintf("@every %ds", 60), func() {
 			telegraph := refreshTelegraphList()
 			if telegraph != nil {
-				go runtime.EventsEmit(s.app.ctx, "telegraph", telegraph)
+				go safeEventsEmit(s.app.ctx, "telegraph", telegraph)
 			}
 		})
 		if err != nil {
@@ -1085,7 +1085,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 			s.app.setCronEntry("refreshTelegraphList", id)
 		}
 
-		go runtime.EventsEmit(s.app.ctx, "telegraph", refreshTelegraphList())
+		go safeEventsEmit(s.app.ctx, "telegraph", refreshTelegraphList())
 	}
 	go MonitorStockPrices(s.app)
 	if config.EnableFund {
@@ -1203,7 +1203,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 	//go func() {
 	//	f := checkChromeOnWindows()
 	//	if !f {
-	//		go runtime.EventsEmit(s.app.ctx, "warnMsg", "谷歌浏览器未安装,ai分析功能可能无法使用")
+	//		go safeEventsEmit(s.app.ctx, "warnMsg", "谷歌浏览器未安装,ai分析功能可能无法使用")
 	//	}
 	//}()
 
@@ -1211,7 +1211,7 @@ func (s *SystemService) domReady(ctx context.Context) {
 	//go func() {
 	//	path, e := checkEdgeOnWindows()
 	//	if !e {
-	//		go runtime.EventsEmit(s.app.ctx, "warnMsg", "Edge浏览器未安装,ai分析功能可能无法使用")
+	//		go safeEventsEmit(s.app.ctx, "warnMsg", "Edge浏览器未安装,ai分析功能可能无法使用")
 	//	} else {
 	//		logger.SugaredLogger.Infof("Edge浏览器已安装，路径为: %s", path)
 	//	}

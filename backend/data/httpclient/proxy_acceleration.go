@@ -103,6 +103,12 @@ func FetchProxyCandidates() []string {
 func TestProxySpeed(ctx context.Context, githubURL string, proxy string) (float64, bool) {
 	url := ProxyDownloadURL(githubURL, proxy)
 
+	// 无生命周期上下文的调用方（如单测里的 NewApp()）传入 nil，兜底为 Background，
+	// 避免 context.WithTimeout(nil) panic（049：app.go 收口后服务直用 s.app.ctx）。
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	testCtx, cancel := context.WithTimeout(ctx, proxyTestTimeout)
 	defer cancel()
 
