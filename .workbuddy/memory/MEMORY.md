@@ -44,3 +44,4 @@
 - app.go 删 264 个与 9 域 Service 同名的旧 *App 方法（5396→1122 行；AST 按位置删，51 个顶层助手符号未动 + 删 8 个失效 import），App 方法集改由服务提升提供（461 个服务方法，无歧义/无自递归）。
 - 服务已含 014/026 隔离补丁；8 个方法返回类型别名不同但参数不变（桌面 wailsjs 无需改）。
 - 测试注意：TestCheckStockBaseInfo / TestCheckUpdate 在 NewApp() 无 Wails ctx 下本就失败（runtime.EventsEmit / WithTimeout(nil)），非回归。
+- 049b（`ea0474d`）测试崩溃修复：Wails `getFrontend` 对无效 ctx 是 **log.Fatalf 杀进程**（无 panic 栈，表现为测试在下一个用例期间静默退出）→ `app_common.go` 加 `safeEventsEmit`（ctx 无 frontend 值跳过），stock/system 两个服务 36 处替换；`TestProxySpeed` 加 nil→Background 兜底；`TestCheckUpdate` 改 opt-in（`GO_STOCK_TEST_CHECKUPDATE=1`），因为它会真实 `update.Apply` 覆盖本机二进制。其余 ~60 处 `runtime.EventsEmit` 直调仍在 agent/monitor/notify 等文件（同隐患，未替换）。
