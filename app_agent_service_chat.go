@@ -111,11 +111,11 @@ func (s *AgentService) NewChatStream(stock, stockCode, question string, aiConfig
 	defer func() {
 		if err := recover(); err != nil {
 			logger.SugaredLogger.Errorf("NewChatStream panic: %v", err)
-			runtime.EventsEmit(s.app.ctx, "newChatStream", map[string]any{
+			safeEventsEmit(s.app.ctx, "newChatStream", map[string]any{
 				"code":    0,
 				"content": fmt.Sprintf("AI分析异常: %v", err),
 			})
-			runtime.EventsEmit(s.app.ctx, "newChatStream", "DONE")
+			safeEventsEmit(s.app.ctx, "newChatStream", "DONE")
 		}
 	}()
 	var msgs <-chan map[string]any
@@ -125,9 +125,9 @@ func (s *AgentService) NewChatStream(stock, stockCode, question string, aiConfig
 		msgs = llmapi.NewDeepSeekOpenAi(s.app.ctx, aiConfigId).NewChatStream(stock, stockCode, question, sysPromptId, []data.Tool{}, think)
 	}
 	for msg := range msgs {
-		runtime.EventsEmit(s.app.ctx, "newChatStream", msg)
+		safeEventsEmit(s.app.ctx, "newChatStream", msg)
 	}
-	runtime.EventsEmit(s.app.ctx, "newChatStream", "DONE")
+	safeEventsEmit(s.app.ctx, "newChatStream", "DONE")
 }
 
 // 资讯 AI 解读流：全局单活流，新流顶掉旧流；AbortNewsAI 通过取消 context 中断底层 HTTP 请求。
@@ -229,12 +229,12 @@ func (s *AgentService) runNewsAIStream(messages []map[string]interface{}, questi
 			if c, ok := msg["extraContent"].(string); ok {
 				answer.WriteString(c)
 			}
-			runtime.EventsEmit(s.app.ctx, event, msg)
+			safeEventsEmit(s.app.ctx, event, msg)
 		}
 		if onComplete != nil {
 			onComplete(answer.String())
 		}
-		runtime.EventsEmit(s.app.ctx, event, "DONE")
+		safeEventsEmit(s.app.ctx, event, "DONE")
 	}()
 }
 
@@ -247,11 +247,11 @@ func (s *AgentService) InterpretNewsStream(title, content, source, dataTime stri
 	defer func() {
 		if err := recover(); err != nil {
 			logger.SugaredLogger.Errorf("InterpretNewsStream panic: %v", err)
-			runtime.EventsEmit(s.app.ctx, "newsAIStream", map[string]any{
+			safeEventsEmit(s.app.ctx, "newsAIStream", map[string]any{
 				"code":    0,
 				"content": fmt.Sprintf("AI解读异常: %v", err),
 			})
-			runtime.EventsEmit(s.app.ctx, "newsAIStream", "DONE")
+			safeEventsEmit(s.app.ctx, "newsAIStream", "DONE")
 		}
 	}()
 	// 先落解读记录行（Answer 待流结束后回填），把 ID 返回给前端用于关联追问
@@ -294,11 +294,11 @@ func (s *AgentService) InterpretNewsFollowUpStream(interpretationId uint, questi
 	defer func() {
 		if err := recover(); err != nil {
 			logger.SugaredLogger.Errorf("InterpretNewsFollowUpStream panic: %v", err)
-			runtime.EventsEmit(s.app.ctx, "newsAIStream", map[string]any{
+			safeEventsEmit(s.app.ctx, "newsAIStream", map[string]any{
 				"code":    0,
 				"content": fmt.Sprintf("AI解读异常: %v", err),
 			})
-			runtime.EventsEmit(s.app.ctx, "newsAIStream", "DONE")
+			safeEventsEmit(s.app.ctx, "newsAIStream", "DONE")
 		}
 	}()
 	// 先落追问记录行（Answer 待流结束后回填）
@@ -433,9 +433,9 @@ func (s *AgentService) runKlineAIStream(messages []map[string]interface{}, aiCon
 				out[k] = v
 			}
 			out["taskId"] = taskId
-			runtime.EventsEmit(s.app.ctx, "klineAIStream", out)
+			safeEventsEmit(s.app.ctx, "klineAIStream", out)
 		}
-		runtime.EventsEmit(s.app.ctx, "klineAIStream", map[string]any{"taskId": taskId, "done": true})
+		safeEventsEmit(s.app.ctx, "klineAIStream", map[string]any{"taskId": taskId, "done": true})
 	}()
 	return taskId
 }
@@ -454,7 +454,7 @@ func (s *AgentService) AskAIAnalysisStream(stock, stockCode, question, historyJs
 	defer func() {
 		if err := recover(); err != nil {
 			logger.SugaredLogger.Errorf("AskAIAnalysisStream panic: %v", err)
-			runtime.EventsEmit(s.app.ctx, "klineAIStream", map[string]any{
+			safeEventsEmit(s.app.ctx, "klineAIStream", map[string]any{
 				"code":    0,
 				"content": fmt.Sprintf("AI分析异常: %v", err),
 				"done":    true,
@@ -527,11 +527,11 @@ func (s *AgentService) runKlineAIAgentStream(question string, history []map[stri
 	}
 
 	ch := agent.NewStockAiAgentApi().ChatWithContext(streamCtx, agent.ChatRequest{
-		Question:    prompt,
-		AIConfigID:  aiConfigId,
-		MemoryMode:  false,
+		Question:     prompt,
+		AIConfigID:   aiConfigId,
+		MemoryMode:   false,
 		ThinkingMode: think,
-		AgentMode:   agentMode,
+		AgentMode:    agentMode,
 	})
 	go func() {
 		defer func() {
@@ -563,9 +563,9 @@ func (s *AgentService) runKlineAIAgentStream(question string, history []map[stri
 				continue
 			}
 			out["taskId"] = taskId
-			runtime.EventsEmit(s.app.ctx, "klineAIStream", out)
+			safeEventsEmit(s.app.ctx, "klineAIStream", out)
 		}
-		runtime.EventsEmit(s.app.ctx, "klineAIStream", map[string]any{"taskId": taskId, "done": true})
+		safeEventsEmit(s.app.ctx, "klineAIStream", map[string]any{"taskId": taskId, "done": true})
 	}()
 	return taskId
 }
@@ -654,7 +654,7 @@ func (s *AgentService) ChatWithAgent(question string, aiConfigId int, sysPromptI
 	emit := func(msg *schema.Message) {
 		m := agentMessageToFrontendMap(msg)
 		m["sessionId"] = sessionId
-		runtime.EventsEmit(s.app.ctx, "agent-message", m)
+		safeEventsEmit(s.app.ctx, "agent-message", m)
 	}
 
 	// 技能选择（支持逗号分隔多选）：用户选定技能后构建
@@ -723,11 +723,11 @@ func (s *AgentService) ChatWithAgentKBQA(question string, aiConfigId int, agentM
 	defer func() {
 		if r := recover(); r != nil {
 			logger.SugaredLogger.Errorf("ChatWithAgentKBQA panic: %v", r)
-			runtime.EventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
+			safeEventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
 				Role:    schema.Assistant,
 				Content: fmt.Sprintf("❌ 知识库问答异常: %v", r),
 			}))
-			runtime.EventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
+			safeEventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
 				Role:    schema.Assistant,
 				Content: "agent-DONE",
 			}))
@@ -769,9 +769,9 @@ func (s *AgentService) ChatWithAgentKBQA(question string, aiConfigId int, agentM
 		SysPromptOverride: sysPromptOverride,
 	})
 	for msg := range ch {
-		runtime.EventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(msg))
+		safeEventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(msg))
 	}
-	runtime.EventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
+	safeEventsEmit(s.app.ctx, "kb-qa-message", agentMessageToFrontendMap(&schema.Message{
 		Role:    schema.Assistant,
 		Content: "agent-DONE",
 	}))
