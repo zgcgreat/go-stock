@@ -35,3 +35,7 @@
 ## 045 批次（前端已交付 `113a08b`，Go 侧全绿）
 - 上游全量 3-way merge(base b79d582,205 冲突)：App 嵌 9 域 Service；上游拆 stock.vue→8 个 use* composable，merge 双留→Babel AST 批量删 HEAD 份（工具 `.devflow/045-upstream-sync-2026-12-19/scripts/`）。⚠️ ObjectPattern 解构不可按属性删；App.vue onEvent/isTokenExpired、router.js Auth 是 merge 易丢 import 点。dist 备份 dist-old-045，冒烟 8 路由 0 JS 错误。
 - eino 仍未升级；Web LTM 仍 501 禁用。
+
+## 048（commit 0cee3df，2027-01-02）
+- 上游 13 提交（982c4d0→805110e）3-way merge，13 冲突；新增 /ai/test、/contracts/okx/derivatives、/signals/wave-trend/scan/*；signal_record 加 pool 列（AutoMigrate 补）。
+- ⚠️ 045/046 冲突处理遗留：settings.vue 丢了 UpdateConfig 调用（保存失效）、stock.vue/K线图成旧版残留；已改取上游拆分版+补本地补丁。app.go 仍有 ~380 个与嵌入服务同名旧方法（遮蔽服务实现，仅删了打断编译的 AI 两个）。
