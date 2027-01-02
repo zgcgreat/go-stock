@@ -268,6 +268,11 @@ func TestPublicSettingConfigProjection(t *testing.T) {
 		FeishuRobot:         "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-FEISHU",
 		FeishuSecret:        "SECRET-FEISHU-SECRET",
 		FeishuAppSecret:     "SECRET-FEISHU-APP",
+		BinanceApiKey:       "SECRET-BINANCE-KEY",
+		BinanceSecretKey:    "SECRET-BINANCE-SECRET",
+		BinanceTestApiKey:   "SECRET-BINANCE-TEST-KEY",
+		BinanceTestSecretKey: "SECRET-BINANCE-TEST-SECRET",
+		FinCalApiKey:        "SECRET-FINCAL",
 	}
 	cfg := &SettingConfig{Settings: s, AiConfigs: []*AIConfig{}}
 
@@ -289,6 +294,8 @@ func TestPublicSettingConfigProjection(t *testing.T) {
 		"SECRET-OKX-LIVE-KEY", "SECRET-OKX-LIVE-SECRET", "SECRET-OKX-LIVE-PASS",
 		"SECRET-IWENCAI", "SECRET-EM", "SECRET-DS", "SECRET-DING", "SECRET-FEISHU",
 		"SECRET-FEISHU-SECRET", "SECRET-FEISHU-APP",
+		"SECRET-BINANCE-KEY", "SECRET-BINANCE-SECRET", "SECRET-BINANCE-TEST-KEY",
+		"SECRET-BINANCE-TEST-SECRET", "SECRET-FINCAL",
 	} {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("脱敏投影的 JSON 输出泄露了明文 %q", secret)

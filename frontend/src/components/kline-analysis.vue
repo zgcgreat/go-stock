@@ -9,13 +9,12 @@ import { getEffectiveVip } from '../utils/vipStatus'
 
 const message = useMessage()
 
-
-
-
-
-
-
-
+// 030：Web 端 EventsOff 是 no-op，必须保存 EventsOn 返回的 cleanup 才能在卸载时移除监听
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const searchQuery = ref('')
 // [017] 默认标的：优先还原「最近访问」第一条；列表为空/代码无法识别/存储异常时回退上证指数。

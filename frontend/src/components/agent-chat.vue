@@ -155,7 +155,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import {ref, computed, watch, nextTick, onMounted, onBeforeUnmount, onBeforeMount} from 'vue';
+import {ref, computed, watch, nextTick, h, onMounted, onBeforeUnmount, onBeforeMount} from 'vue';
 const loading = ref(false);
 
 const inputValue = ref('');
@@ -166,9 +166,9 @@ let formatTimer = null
 const scrollbarRef = ref(null);
 const userScrolledUp = ref(false);
 
-import {NButton, NInput, NPopconfirm, NScrollbar, NSelect} from "naive-ui";
+import {NButton, NImage, NInput, NPopconfirm, NScrollbar, NSelect} from "naive-ui";
 import { GetConfig } from '../../wailsjs/go/main/SystemService'
-import { GetAiConfigs, SubmitAgentFeedback } from '../../wailsjs/go/main/AgentService'
+import { GetAiConfigs, ListResumableAgentRuns, ResumeAgentChat, SubmitAgentFeedback } from '../../wailsjs/go/main/AgentService'
 import { AbortChatWithAgentBySession, ChatWithAgent } from '../../wailsjs/go/main/AgentService';
 import {models} from '../../wailsjs/go/models';
 import {EventsOff, EventsOn} from '../../wailsjs/runtime'
@@ -233,6 +233,22 @@ watch(memoryCount, (v) => localStorage.setItem(STORAGE_KEY_MEMORY_COUNT, String(
 const reasoningExpandedMap = ref({})
 // 问答组展开状态（MessageGroup 组标题栏折叠）
 const expandedGroups = ref(new Set());
+
+// 倒序渲染（index 0 = 最新消息，展示在前端底部）
+// 046 修复：必须早于下方 messageGroups computed / immediate watch 声明，否则 setup 期触发 TDZ
+const chatList = ref([
+  {
+    reasoning: '',
+    content: '我是您的AI赋能股票分析助手,您可以问我任何关于股票投资方面的问题。',
+    role: 'assistant',
+  },
+  {
+    content: '介绍下自己？',
+    role: 'user',
+    reasoning: '',
+    time: '',
+  },
+]);
 
 const messageGroups = computed(() => {
   // chatList 为倒序存储（index 0 = 最新消息），展示前反转为时间正序并按问答配对
@@ -332,6 +348,37 @@ function confirmPlan() {
   inputValue.value = confirmed
   // 复用正式发送路径，但强制 agentMode 为 react（避免再次进入规划咨询）
   nextTick(() => { inputEnterWithMode('react') })
+}
+
+// 046 合并恢复：两段式计划起点（源自 23e91f9）
+function startPlanning() {
+  const aiConfigId = Number(selectValue.value);
+  if (!Number.isInteger(aiConfigId) || aiConfigId <= 0) {
+    window.$message?.warning('请先配置并选择 AI 模型');
+    return;
+  }
+  const q = inputValue.value.trim();
+  planQuestion.value = q;
+  planDraft.value = '';
+  planTodos.value = [];
+  planError.value = '';
+  planStage.value = 'planning';
+  const planningPrompt = `请仅为下面这个任务制定执行计划，不要执行任何工具、不要给出最终答案。\n要求：只输出一个编号步骤列表，每行一步，格式为「1. 步骤描述」，不要输出其它解释文字，步骤控制在 3-8 步。\n\n任务：${q}`;
+  ChatWithAgent(
+    planningPrompt,
+    aiConfigId,
+    0,
+    false,
+    0,
+    false,
+    'react',
+    PLAN_SESSION_ID,
+    '',
+    ''
+  ).catch((error) => {
+    planError.value = String(error?.message || error);
+    planStage.value = 'review';
+  });
 }
 
 function cancelPlan() {
@@ -1150,21 +1197,6 @@ function submitFeedbackSkip() {
   feedbackDialogShow.value = false;
   if (item) submitFeedback(item, -1, '');
 }
-
-// 倒序渲染（index 0 = 最新消息，展示在前端底部）
-const chatList = ref([
-  {
-    reasoning: '',
-    content: '我是您的AI赋能股票分析助手,您可以问我任何关于股票投资方面的问题。',
-    role: 'assistant',
-  },
-  {
-    content: '介绍下自己？',
-    role: 'user',
-    reasoning: '',
-    time: '',
-  },
-]);
 
 const onStop = function () {
   if (isStreamLoad.value) {

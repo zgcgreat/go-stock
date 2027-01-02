@@ -785,10 +785,18 @@ const loadServerList = async () => {
     if (result) {
       const servers = result.data || []
       let allTools = []
+      // GetAllMCPTools 为管理员接口（protected + AdminRequired）：普通用户跳过，避免每次打开页面触发 403
+      let canLoadTools = true
       try {
-        allTools = await GetAllMCPTools() || []
-      } catch (error) {
-        console.error('加载工具列表失败:', error)
+        const ui = JSON.parse(localStorage.getItem('user_info') || 'null')
+        if (ui && ui.role && ui.role !== 'admin' && ui.role !== 'super_admin') canLoadTools = false
+      } catch (e) { /* 解析失败按桌面端口径保持原行为 */ }
+      if (canLoadTools) {
+        try {
+          allTools = await GetAllMCPTools() || []
+        } catch (error) {
+          console.error('加载工具列表失败:', error)
+        }
       }
       const toolsMap = {}
       for (const t of allTools) {

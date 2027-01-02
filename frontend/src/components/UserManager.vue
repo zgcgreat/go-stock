@@ -1,9 +1,15 @@
 <script setup>
-import { ref, h, onMounted } from 'vue'
+import { ref, h, onMounted, computed } from 'vue'
 import { useMessage, NButton, NSwitch, NTag, NText, NInput, NForm, NFormItem, NModal, NSpace, NDatePicker, NSelect, NInputGroup } from 'naive-ui'
 import apiService from '../services/api.js'
+import Auth from '../utils/auth.js'
 
 const message = useMessage()
+// 仅管理员/超级管理员可访问用户管理：普通用户直接展示无权限提示，不再请求 /admin/users（避免 403 报错刷控制台）
+const isAdmin = computed(() => {
+  const u = Auth.getUserInfo()
+  return !!u && (u.role === 'admin' || u.role === 'super_admin')
+})
 const loading = ref(false)
 const userList = ref([])
 const total = ref(0)
@@ -211,11 +217,18 @@ async function loadUsers() {
       console.error('接口返回错误:', response.data.message)
     }
   } catch (error) {
-    console.error('Load users error:', error)
-    if (error.response) {
-      console.error('错误详情:', error.response.status, error.response.data)
+    if (error.response?.status === 403) {
+      // 权限不足：友好提示，不打印错误堆栈
+      message.warning('需要管理员权限才能查看用户列表')
+      userList.value = []
+      total.value = 0
+    } else {
+      console.error('Load users error:', error)
+      if (error.response) {
+        console.error('错误详情:', error.response.status, error.response.data)
+      }
+      message.error('获取用户列表失败：' + (error.response?.data?.message || error.message || error))
     }
-    message.error('获取用户列表失败：' + (error.response?.data?.message || error.message || error))
   } finally {
     loading.value = false
   }
@@ -466,13 +479,18 @@ function resetCreateForm() {
 }
 
 onMounted(() => {
-  loadUsers()
+  if (isAdmin.value) {
+    loadUsers()
+  }
 })
 </script>
 
 <template>
   <div class="user-manager">
-    <n-card title="用户管理">
+    <n-card v-if="!isAdmin" title="用户管理">
+      <n-result status="403" title="无权限" description="需要管理员权限才能访问用户管理" />
+    </n-card>
+    <n-card v-else title="用户管理">
       <template #header-extra>
         <n-button type="primary" @click="showCreateModal = true">
           创建用户

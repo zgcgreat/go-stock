@@ -1,7 +1,7 @@
 <script setup>
 import {computed, h, nextTick, onBeforeMount, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import { GetConfig, GetEffectiveSponsorVip, GetVersionInfo, OpenURL } from '../../wailsjs/go/main/SystemService'
-import { GetConceptList, GetFollowList, GetFollowStockInfos, GetGroupList, GetStockConceptsByStockCode, GetStockList, SetAlarmChangePercent, SetCostPriceAndVolume, SetStockSort, SetTradingPrice, UnFollow } from '../../wailsjs/go/main/StockService'
+import { AddStockGroup, Follow, GetConceptList, GetFollowList, GetFollowStockInfos, GetGroupList, GetStockConceptsByStockCode, GetStockList, SetAlarmChangePercent, SetCostPriceAndVolume, SetStockSort, SetTradingPrice, UnFollow } from '../../wailsjs/go/main/StockService'
 import { GetAiConfigs, GetPromptTemplates, SaveAIResponseResult } from '../../wailsjs/go/main/AgentService'
 import { SetStockAICron } from '../../wailsjs/go/main/StrategyService'
 import { SendDingDingMessageByType } from '../../wailsjs/go/main/NotifyService'
@@ -61,6 +61,14 @@ import { toEastMoneyCode, fromEastMoneyCode } from './stock/eastmoneyCode'
 import { useDraggableTabs } from './stock/useDraggableTabs'
 import { useGroupManager } from './stock/useGroupManager'
 import { useAiAnalysis } from './stock/useAiAnalysis'
+// 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
+// 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
+// 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -1985,13 +1993,17 @@ watch(modalShow6, (newVal) => {
                        placeholder="股票指数名称/代码/弹幕"
                        clearable @update-value="getStockList" :on-select="onSelect"/>
 
-      <n-popover trigger="manual" :show="showPopover">
+      <!-- trigger 必须是真实 DOM 元素（span 包裹），否则 naive-ui 的 popover 在目标未挂载时
+           取 getBoundingClientRect 会报 null 错误；addBTN 为 false 时不渲染整个 popover。 -->
+      <n-popover trigger="manual" :show="showPopover" v-if="addBTN">
         <template #trigger>
-          <n-dropdown trigger="click" :options="followGroupOptions" :menu-props="() => ({ style: 'max-height:300px; overflow-y:auto;' })" @select="handleFollowSelect" placement="top">
-            <n-button type="primary" v-if="addBTN">
-              <n-icon :component="Add"/> &nbsp;关注
-            </n-button>
-          </n-dropdown>
+          <span>
+            <n-dropdown trigger="click" :options="followGroupOptions" :menu-props="() => ({ style: 'max-height:300px; overflow-y:auto;' })" @select="handleFollowSelect" placement="top">
+              <n-button type="primary">
+                <n-icon :component="Add"/> &nbsp;关注
+              </n-button>
+            </n-dropdown>
+          </span>
         </template>
         <span>输入股票名称/代码关键词开始吧~~~</span>
       </n-popover>

@@ -825,9 +825,26 @@ func AggregateKLineEveryN(src *[]KLineData, n int) *[]KLineData {
 }
 
 // ValidateStockCode 验证股票代码是否有效
+// convertStockCode 对无法识别的输入会原样返回，因此这里必须校验转换后的 secid 形如
+// "<市场前缀>.<代码>"（如 1.600000 / 0.000001 / 128.00700），否则 "invalid" 会被误判为有效。
 func (receiver *EastMoneyKLineApi) ValidateStockCode(stockCode string) bool {
+	if strings.TrimSpace(stockCode) == "" {
+		return false
+	}
 	secid := receiver.convertStockCode(stockCode)
-	return secid != ""
+	parts := strings.SplitN(secid, ".", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return false
+	}
+	if !validator.IsNumberStr(parts[0]) {
+		return false
+	}
+	for _, r := range parts[1] {
+		if !(r >= '0' && r <= '9') && !(r >= 'A' && r <= 'Z') && !(r >= 'a' && r <= 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 // GetKLineCount 获取指定时间段内的 K 线数量

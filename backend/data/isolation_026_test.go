@@ -97,7 +97,12 @@ func extractFuncBody026(t *testing.T, src, header string) string {
 // TestOldSettingsHasUserIDField 覆盖 026 批次 F3：
 // OldSettings 与 data.Settings 同表，缺 UserID 字段会让任何误写留下 NULL 无主行。
 func TestOldSettingsHasUserIDField(t *testing.T) {
+	// OldSettings 已从 models.go 拆分到 models_platform.go（平台/隔离相关模型），
+	// 两个文件都查一遍，避免模型再次搬迁时守卫误报。
 	src := readRepoFile026(t, filepath.Join("..", "models", "models.go"))
+	if !strings.Contains(src, "type OldSettings struct {") {
+		src = readRepoFile026(t, filepath.Join("..", "models", "models_platform.go"))
+	}
 	body := extractFuncBody026(t, src, "type OldSettings struct {")
 
 	if !strings.Contains(body, "UserID") {

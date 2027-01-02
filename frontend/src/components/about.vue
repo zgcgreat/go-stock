@@ -1,7 +1,7 @@
 <script setup>
 import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'
 import {h, computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
-import { CheckUpdate, GetConfig, GetVersionInfo, GetEffectiveSponsorVip, GetUserManual, OpenURL } from '../../wailsjs/go/main/SystemService'
+import { CheckUpdate, GetConfig, GetVersionInfo, GetEffectiveSponsorVip, GetSponsorInfo, GetUserManual, OpenURL } from '../../wailsjs/go/main/SystemService'
 import { PromptPlazaRequest } from '../../wailsjs/go/main/AgentService'
 import { RestartAsAdmin } from '../../wailsjs/go/main/SystemService';
 import {EventsOff, EventsOn,Environment} from "../../wailsjs/runtime";
@@ -9,6 +9,7 @@ import {NAvatar, NButton, NTree, useNotification,NText} from "naive-ui";
 import {renderMarkdown} from '../markdown';
 import { getEffectiveVip } from '../utils/vipStatus';
 import { zhCN } from 'date-fns/locale';
+import { format } from 'date-fns';
 // 030：Web 端 EventsOff 是 no-op（services/wails-bridge.js），
 // 必须保存 EventsOn 返回的 cleanup 才能在卸载时真正移除监听；
 // 桌面端 Wails 同样返回 cleanup，与既有 EventsOff 并存（重复解绑幂等）。

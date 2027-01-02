@@ -40,4 +40,5 @@ type StockBasic struct {
 	BKName    string `json:"bk_name" gorm:"column:bk_name"`    // 板块名称
 	BKCode    string `json:"bk_code" gorm:"column:bk_code"`    // 板块代码
 	MarketType string `json:"marketType" gorm:"column:market_type"` // 市场类型
+	ListStatus string `json:"listStatus" gorm:"column:list_status"` // 上市状态（L上市 D退市 P暂停上市）
 }

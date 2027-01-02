@@ -134,7 +134,9 @@ func migrateSettingsMissingColumns() {
 		"window_height":             "INTEGER DEFAULT 0",
 		"http_proxy":                "TEXT DEFAULT ''",
 		"http_proxy_enabled":        "INTEGER DEFAULT 0",
-		"enable_agent":              "INTEGER DEFAULT 0",
+		"enable_agent":                 "INTEGER DEFAULT 0",
+		"long_term_memory_ai_config_id": "INTEGER DEFAULT 0",
+		"profile_learn_ai_config_id":    "INTEGER DEFAULT 0",
 	}
 
 	migrateMissingColumns(tableName, columns)

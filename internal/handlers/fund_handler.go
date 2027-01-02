@@ -245,7 +245,7 @@ func GetFollowedFundPaged(c *gin.Context) {
 
 	var funds []data.FollowedFund
 	offset := (page - 1) * pageSize
-	if err := dataQuery.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&funds).Error; err != nil {
+	if err := dataQuery.Offset(offset).Limit(pageSize).Order("followed_fund.created_at DESC").Find(&funds).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error":   "Failed to fetch followed funds",
 			"message": "获取关注基金列表失败",

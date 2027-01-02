@@ -13,6 +13,7 @@ import {
 } from "../../wailsjs/go/main/App";
 import { EventsEmit } from "../../wailsjs/runtime";
 import { scopedKey } from "../utils/auth.js";
+import { getEffectiveVip } from '../utils/vipStatus';
 import {NButton, NInput, NTag, NText, NSwitch, useMessage, useNotification,useDialog, NModal, NCard, NForm, NFormItem, NSpace, NPopover, NTable, NTooltip, NStatistic, NGrid, NGridItem, NDivider, NGradientText, NAlert, NSelect} from "naive-ui";
 import * as echarts from "../echartsSetup";
 import { AsyncMdPreview, AsyncMdEditor } from '../utils/mdEditorAsync'

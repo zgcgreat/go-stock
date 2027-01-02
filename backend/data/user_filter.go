@@ -160,6 +160,46 @@ var publicSettingFields = map[string]struct{}{
 	"windowWidth":               {},
 	"windowHeight":              {},
 	"promptPlazaApiBase":        {},
+	// 币安合约/信号交易配置（凭据类字段见 sensitiveSettingFields）
+	"binanceEnableTrade":            {},
+	"binanceRiskHighScore":          {},
+	"binanceRiskMaxMarginRatio":     {},
+	"binanceRiskMaxPositions":       {},
+	"binanceRiskReservedSlots":      {},
+	"binanceSignalMaxTpPct":         {},
+	"binanceSignalMinTpPct":         {},
+	"binanceSignalReverseMinScore":  {},
+	"binanceSignalTradeAmountMode":  {},
+	"binanceSignalTradeAmountRatio": {},
+	"binanceSignalTradeCooldownMin": {},
+	"binanceSignalTradeDirMode":     {},
+	"binanceSignalTradeEnable":      {},
+	"binanceSignalTradeKlts":        {},
+	"binanceSignalTradeLever":       {},
+	"binanceSignalTradeLive":        {},
+	"binanceSignalTradeLiveUSDT":    {},
+	"binanceSignalTradeMaxPerDay":   {},
+	"binanceSignalTradeMinScore":    {},
+	"binanceSignalTradeRegime":      {},
+	"binanceSignalTradeUSDT":        {},
+	"binanceStopLossPct":            {},
+	"binanceTakeProfitPct":          {},
+	"binanceTpSlEnable":             {},
+	"binanceTpSlMode":               {},
+	"binanceTpSlSlMult":             {},
+	"binanceTpSlTpMult":             {},
+	"binanceTpSlVolBars":            {},
+	"binanceTpSlVolKlt":             {},
+	// 飞书机器人行为配置（凭据类字段见 sensitiveSettingFields）
+	"feishuAtMode":              {},
+	"feishuAtUsers":             {},
+	"feishuBotAllowMentionAll":  {},
+	"feishuBotAsrConfigId":      {},
+	"feishuBotReplyMode":        {},
+	// 长期记忆与通达信异动通知
+	"longTermMemoryMaxCount":      {},
+	"longTermMemoryRetentionDays": {},
+	"tdxUnusualNotify":            {},
 }
 
 // sensitiveSettingFields 机密凭据名单：永不返回原值，只返回 <字段名>Configured 布尔位。
@@ -182,6 +222,12 @@ var sensitiveSettingFields = map[string]struct{}{
 	"okxPassphrase":        {},
 	"okxSecretKey":         {},
 	"tushareToken":         {},
+	// 币安 API 凭据（实盘/测试网）与 FinCal API Key
+	"binanceApiKey":        {},
+	"binanceSecretKey":     {},
+	"binanceTestApiKey":    {},
+	"binanceTestSecretKey": {},
+	"finCalApiKey":         {},
 }
 
 // publicAIConfigFields AIConfig 的公开字段白名单。
@@ -420,6 +466,11 @@ var sensitiveSettingColumns = map[string]string{
 	"iwencaiApiKey":        "iwencai_api_key",
 	"emApiKey":             "em_api_key",
 	"deepSeekSearchApiKey": "deepseek_search_api_key",
+	"binanceApiKey":        "binance_api_key",
+	"binanceSecretKey":     "binance_secret_key",
+	"binanceTestApiKey":    "binance_test_api_key",
+	"binanceTestSecretKey": "binance_test_secret_key",
+	"finCalApiKey":         "fin_cal_api_key",
 }
 
 // IsSensitiveSettingEmpty 判断某个敏感字段在给定 Settings 里是否「未填写」。

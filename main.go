@@ -700,11 +700,13 @@ func checkDir(dir string) {
 		log.SugaredLogger.Errorf("create dir %s failed: %v", dir, err)
 	}
 	if BuildKey == "" {
-		// 构建密钥缺失时回退内置密钥，此时赞助码校验必然失败。
-		// 这里显式告警，避免发布出一个赞助码不可用的包。
-		BuildKey = sponsor.DefaultSponsorAESKeyHex
-		log.SugaredLogger.Warnf("BuildKey 未注入，已回退到内置密钥，赞助码校验将失败；" +
-			"正式发布请使用 -ldflags \"-X main.BuildKey=...\" 构建")
+		// 不设仓库内置回退密钥：仅接受构建期 ldflags 或运行时环境变量注入，
+		// 否则任何拿到源码/二进制的人都能离线伪造 v1 赞助码。
+		BuildKey = strings.TrimSpace(os.Getenv("GO_STOCK_SPONSOR_KEY"))
+	}
+	if BuildKey == "" {
+		log.SugaredLogger.Warnf("未注入 BuildKey 且未设置 GO_STOCK_SPONSOR_KEY，v1 赞助码校验将不可用（v2 签名码仍可校验）；" +
+			"正式发布请使用 -ldflags \"-X main.BuildKey=...\" 构建或配置 GO_STOCK_SPONSOR_KEY")
 	}
 }
 

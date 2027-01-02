@@ -26,6 +26,12 @@ const morningStrategy = () => import("../components/MorningStrategy.vue");
 const promptBacktest = () => import("../components/PromptBacktest.vue");
 const recommendBacktestStats = () => import("../components/RecommendBacktestStats.vue");
 const orderFlowDaily = () => import("../components/OrderFlowDailyPanel.vue");
+// 046 合并恢复：039 Web 菜单仍引用以下 5 个路由，上游 router.js 未包含，缺失会导致 MATCHER_NOT_FOUND
+const dailyOperationPlanView = () => import("../components/DailyOperationPlan.vue");
+const knowledgeBaseManager = () => import("../components/knowledge-base-manager.vue");
+const backtestStatsView = () => import("../components/RecommendBacktestStats.vue");
+const userManager = () => import("../components/UserManager.vue");
+const hotMoneySeatsView = () => import("../components/HotMoneySeatsPage.vue");
 
 const routes = [
     { path: '/', redirect: '/home'},
@@ -48,6 +54,11 @@ const routes = [
     { path: '/prompt-backtest', component: promptBacktest,name: 'promptBacktest' },
     { path: '/recommend-backtest-stats', component: recommendBacktestStats,name: 'recommendBacktestStats' },
     { path: '/orderflow-daily', component: orderFlowDaily,name: 'orderFlowDaily' },
+    { path: '/daily-operation-plans', component: dailyOperationPlanView, name: 'dailyOperationPlans' },
+    { path: '/knowledge-base', component: knowledgeBaseManager, name: 'knowledgeBase' },
+    { path: '/backtest-stats', component: backtestStatsView, name: 'backtestStats' },
+    { path: '/user-management', component: userManager, name: 'userManagement' },
+    { path: '/hot-money-seats', component: hotMoneySeatsView, name: 'hotMoneySeats' },
 
 ]
 

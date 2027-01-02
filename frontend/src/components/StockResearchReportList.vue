@@ -2,6 +2,7 @@
 import {onBeforeMount, ref} from 'vue'
 import { GetStockList } from '../../wailsjs/go/main/StockService'
 import { StockResearchReport } from '../../wailsjs/go/main/MarketService';
+import { BrowserOpenURL } from '../../wailsjs/runtime';
 import {ArrowDownOutline, CaretDown, CaretUp, PulseOutline, Refresh, RefreshCircleSharp,} from "@vicons/ionicons5";
 
 import KLineChart from "./KLineChart.vue";

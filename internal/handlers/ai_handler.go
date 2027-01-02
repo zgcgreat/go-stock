@@ -43,6 +43,20 @@ func AITradeAnalyze(c *gin.Context) {
 		return
 	}
 
+	// 参数校验：stockCode / stockName / question 至少提供一个。
+	// 旧逻辑在三者全空时会用默认问题「请分析当前市场行情」直接调用真实 LLM，
+	// 空 body 请求也会触发模型调用并长时间挂起，这里改为 400 拒绝。
+	req.StockCode = strings.TrimSpace(req.StockCode)
+	req.StockName = strings.TrimSpace(req.StockName)
+	req.Question = strings.TrimSpace(req.Question)
+	if req.StockCode == "" && req.StockName == "" && req.Question == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "MISSING_FIELDS",
+			"message": "请至少提供股票代码、股票名称或问题",
+		})
+		return
+	}
+
 	var questionBuilder strings.Builder
 	if req.StockCode != "" {
 		questionBuilder.WriteString(fmt.Sprintf("股票代码: %s", req.StockCode))
@@ -54,9 +68,6 @@ func AITradeAnalyze(c *gin.Context) {
 		questionBuilder.WriteString(fmt.Sprintf("\n问题: %s", req.Question))
 	}
 	question := questionBuilder.String()
-	if question == "" {
-		question = "请分析当前市场行情"
-	}
 
 	settingConfig := data.GetSettingConfigByUserID(userID)
 	if settingConfig == nil || len(settingConfig.AiConfigs) == 0 {
@@ -98,7 +109,10 @@ func AITradeAnalyze(c *gin.Context) {
 	flusher.Flush()
 
 	aiAgent := agent.NewStockAiAgentApi()
-	msgCh := aiAgent.ChatWithContext(c.Request.Context(), agent.ChatRequest{
+	// 给流式模型调用加硬超时，避免上游模型无响应时请求无限挂起。
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
+	defer cancel()
+	msgCh := aiAgent.ChatWithContext(ctx, agent.ChatRequest{
 		Question:     question,
 		AIConfigID:   aiConfigID,
 		SysPromptID:  req.SysPromptID,

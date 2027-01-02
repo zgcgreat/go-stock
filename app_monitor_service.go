@@ -277,7 +277,9 @@ func (s *MonitorService) SaveSignalRecords(items []models.SignalRecord) string {
 		return err.Error()
 	}
 	if len(news) > 0 && !CustomBuild {
-		futures.DispatchOKXSignalTrades(news)
+		// 经包级派发入口（app_signal_monitor.go 的 dispatchOKXSignalTrades，默认指向 data.DispatchOKXSignalTrades），
+		// 保持 036 测试可替换 spy 的语义；直接调 futures.DispatchOKXSignalTrades 会绕过该入口。
+		dispatchOKXSignalTrades(news)
 		futures.DispatchBinanceSignalTrades(news)
 	}
 	return ""

@@ -1,5 +1,5 @@
 <script setup>
-import {ReFleshTelegraphList, GetAiConfigs, EventsOff, GetConfig, EventsOn} from "../services/wails-bridge.js";
+import {ReFleshTelegraphList, GetAiConfigs, EventsOff, GetConfig, EventsOn, SaveImage, ShareText} from "../services/wails-bridge.js";
 import {RefreshCircle, RefreshCircleSharp, RefreshOutline} from "@vicons/ionicons5";
 import {computed, h, onBeforeMount, onBeforeUnmount, onMounted,onUnmounted, ref, watch, nextTick} from 'vue'
 // 044 运行时修复：useMessage 缺导入（Home 页新闻列表渲染即抛 ReferenceError）

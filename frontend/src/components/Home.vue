@@ -31,6 +31,8 @@ function toggleFundFlow() {
 }
 
 const clockTimer = usePolling(updateTime, 1000)
+// 030/046：Web 端 EventsOff 是 no-op，必须保存 EventsOn 返回的 cleanup 用于卸载解绑
+let newsEventCleanup = null
 
 onBeforeMount(() => {
   GetConfig().then(res => {

@@ -17,16 +17,16 @@ import {createDiscreteApi,darkTheme,lightTheme , NIcon, NText,NButton,NProgress,
 import {
   AlarmOutline,
   AnalyticsOutline,
-  BarChartSharp, Bonfire, BonfireOutline, DiamondOutline, EaselSharp,
+  BarChartSharp, Bonfire, BonfireOutline, BookOutline, CalendarOutline, DiamondOutline, DocumentTextOutline, EaselSharp,
   ExpandOutline, Flag,
-  Flame, FlameSharp, FlaskOutline, GlobeOutline, InformationOutline,
+  Flame, FlameSharp, FlaskOutline, GlobeOutline, HomeOutline, InformationOutline,
   LogoGithub,
   ChatbubblesOutline,
   NewspaperOutline,
   NewspaperSharp, Notifications,
   PowerOutline, Pulse,
   ReorderTwoOutline,
-  SettingsOutline, ServerOutline, Skull, SkullOutline, SkullSharp,
+  SettingsOutline, ServerOutline, ScaleOutline, Skull, SkullOutline, SkullSharp,
   SparklesOutline, FlashOutline, Star,
   StarOutline,
   StatsChartOutline, SwapHorizontalOutline,
@@ -1260,6 +1260,46 @@ const menuOptions = ref([
     icon: renderIcon(PowerOutline),
   },
 ])
+
+// 046 合并恢复：重建"股票自选"菜单的分组子项（源自 982c4d0，桌面端分组变更监听依赖）
+function refreshStockGroupMenu() {
+  GetGroupList().then(result => {
+    groupList.value = result
+    menuOptions.value.forEach((item) => {
+      if (item.key === 'stock') {
+        const allItem = item.children.find(c => c.key === 0)
+        item.children = allItem ? [allItem] : []
+        item.children.push(...groupList.value.map(g => {
+          return {
+            label: () =>
+                h(
+                    RouterLink,
+                    {
+                      to: {
+                        name: 'stock',
+                        query: {
+                          groupName: g.name,
+                          groupId: g.ID,
+                        },
+                      },
+                      onClick: () => {
+                        activeKey.value = 'stock'
+                        setTimeout(() => {
+                          EventsEmit("changeTab", g)
+                        }, 100)
+                      },
+                    },
+                    {default: () => g.name,}
+                ),
+            key: g.ID,
+          }
+        }))
+      }
+    })
+  }).catch(err => {
+    console.error("refreshStockGroupMenu error:", err)
+  })
+}
 
 function renderIcon(icon) {
   return () => h(NIcon, null, {default: () => h(icon)})

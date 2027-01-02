@@ -140,7 +140,11 @@ func GetStockKLine(c *gin.Context) {
 
 // GetStockRealTime 获取股票实时行情
 func GetStockRealTime(c *gin.Context) {
+	// 兼容别名：主参数为 codes，同时接受 code
 	codes := c.Query("codes")
+	if codes == "" {
+		codes = c.Query("code")
+	}
 	if codes == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Stock codes are required",
@@ -193,7 +197,11 @@ func SearchStocks(c *gin.Context) {
 
 // GetStockRealTimePrice 获取股票实时价格数据
 func GetStockRealTimePrice(c *gin.Context) {
+	// 兼容别名：主参数为 codes，同时接受 code
 	codes := c.Query("codes")
+	if codes == "" {
+		codes = c.Query("code")
+	}
 	if codes == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Stock codes are required",

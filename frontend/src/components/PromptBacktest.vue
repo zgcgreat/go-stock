@@ -137,6 +137,13 @@ import { CreatePromptBacktestTask, DeletePromptBacktestTask, GetPromptBacktestPi
 import {EventsOn, EventsOff} from '../../wailsjs/runtime'
 import * as echarts from "../echartsSetup";
 
+// 030：Web 端 EventsOff 是 no-op，必须保存 EventsOn 返回的 cleanup 才能在卸载时移除监听
+const eventCleanups = []
+function onEvent(name, callback) {
+  const cleanup = EventsOn(name, callback)
+  if (typeof cleanup === 'function') eventCleanups.push(cleanup)
+}
+
 const message = useMessage()
 const dialog = useDialog()
 

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -93,9 +94,21 @@ func safeCalcToken() {
 	seg.CalcToken()
 }
 
+// sentimentDictOnce 保证默认词典只加载一次；未调用 InitAnalyzeSentiment 的路径
+// （如单测/工具函数直接调用 AnalyzeSentiment）在 splitWords 中惰性加载，避免 gse 未初始化时 panic。
+var sentimentDictOnce sync.Once
+
+func ensureSentimentDict() error {
+	var err error
+	sentimentDictOnce.Do(func() {
+		err = seg.LoadDictEmbed(baseDict)
+	})
+	return err
+}
+
 func InitAnalyzeSentiment() {
 	// 加载简体中文词典
-	err := seg.LoadDictEmbed(baseDict)
+	err := ensureSentimentDict()
 	if err != nil {
 		logger.SugaredLogger.Error(err.Error())
 	} else {
@@ -485,6 +498,7 @@ func calculateScore(words []string) (float64, int, int) {
 
 // 简单的分词函数，考虑了中文和英文
 func splitWords(text string) []string {
+	_ = ensureSentimentDict()
 	return seg.Cut(text, true)
 }
 

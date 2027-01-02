@@ -14,10 +14,9 @@ func Init(key string) {
 }
 
 func GetMachineId() string {
+	// 不设仓库内置 salt：未注入 BuildKey 时使用空 salt（ProtectedID 仍可稳定生成机器标识），
+	// 避免把赞助码解密密钥硬编码在机器码派生逻辑里。
 	salt := buildKey
-	if salt == "" {
-		salt = "cc1e0d684e32f176c56ff1fcf384dcd9"
-	}
 
 	id, err := machineidlib.ProtectedID(salt)
 	if err != nil {

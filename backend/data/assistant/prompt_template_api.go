@@ -161,6 +161,8 @@ func (t PromptTemplateApi) DelPrompt(Id uint, userID uint) string {
 		if err != nil {
 			return "删除失败"
 		} else {
+			// 删除同样必须触发缓存失效钩子，否则 AI 会在 TTL 内继续命中已删除的旧模板。
+			notifyPromptTemplateChanged(int(Id))
 			return "删除成功"
 		}
 	}

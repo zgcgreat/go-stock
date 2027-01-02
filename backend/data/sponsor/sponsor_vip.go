@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +22,6 @@ import (
 	"go-stock/backend/logger"
 )
 
-// DefaultSponsorAESKeyHex 兼容旧版赞助码的内置解密密钥，供未注入构建密钥的场景使用。
-const DefaultSponsorAESKeyHex = "cc1e0d684e32f176c56ff1fcf384dcd9"
-
 // DefaultSponsorEd25519PubKeyHex v2 赞助码离线验签公钥（32 字节 hex）。
 const DefaultSponsorEd25519PubKeyHex = "e6620cd859828f582f8a496cbeedeb0a728e8801dddac5062206ac1d8d540acf"
 
@@ -34,8 +32,16 @@ const SponsorCodeV2Prefix = "v2."
 // 12 月起本地只认 v2 签名码；此前签发的旧 V1 码继续可用。与服务端停用线保持一致。
 var SponsorV1Cutoff = time.Date(2026, 12, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
 
-// SponsorDecryptKeyHex 由主程序在启动时注入；为空则使用 DefaultSponsorAESKeyHex。
+// SponsorDecryptKeyHex v1 赞助码 AES 密钥（hex），不设仓库内置默认值：
+// 由主程序注入 ldflags 的 BuildKey 或环境变量 GO_STOCK_SPONSOR_KEY；
+// 两者皆空时 v1 赞助码校验 fail-closed，v2 签名码不受影响。
 var SponsorDecryptKeyHex string
+
+func init() {
+	if strings.TrimSpace(SponsorDecryptKeyHex) == "" {
+		SponsorDecryptKeyHex = strings.TrimSpace(os.Getenv("GO_STOCK_SPONSOR_KEY"))
+	}
+}
 
 // SponsorVerifyPubKeyHex 可选覆盖默认验签公钥（主要用于单元测试）；为空时使用 DefaultSponsorEd25519PubKeyHex。
 var SponsorVerifyPubKeyHex string
@@ -93,6 +99,9 @@ func SafeDecryptSponsorCode(sponsorCode, keyHex string) (raw []byte, err error) 
 	encrypted, err := hex.DecodeString(sponsorCode)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSponsorCodeFormat, err)
+	}
+	if strings.TrimSpace(keyHex) == "" {
+		return nil, errors.New("未配置 v1 赞助码解密密钥（需注入 BuildKey 或设置 GO_STOCK_SPONSOR_KEY）")
 	}
 	key, err := hex.DecodeString(strings.TrimSpace(keyHex))
 	if err != nil {
@@ -291,9 +300,6 @@ func evaluateSponsorVip(info map[string]any, now time.Time) SponsorVipStatus {
 // EffectiveSponsorVipStatus 解密本地配置中的赞助码并返回完整判定结果（含未生效原因）。
 func EffectiveSponsorVipStatus() SponsorVipStatus {
 	keyHex := strings.TrimSpace(SponsorDecryptKeyHex)
-	if keyHex == "" {
-		keyHex = DefaultSponsorAESKeyHex
-	}
 	sponsorCode := strings.TrimSpace(stockdata.GetSettingConfig().SponsorCode)
 	if sponsorCode == "" {
 		return SponsorVipStatus{Reason: "未配置赞助码"}
@@ -324,9 +330,6 @@ func EffectiveSponsorVipLevel() (level int, active bool) {
 // EffectiveSponsorVipStatusForUser 按用户配置解析赞助码并返回完整判定结果（Web 端用户隔离场景）。
 func EffectiveSponsorVipStatusForUser(userID uint) SponsorVipStatus {
 	keyHex := strings.TrimSpace(SponsorDecryptKeyHex)
-	if keyHex == "" {
-		keyHex = DefaultSponsorAESKeyHex
-	}
 	config := stockdata.GetSettingConfigByUserID(userID)
 	if config == nil {
 		return SponsorVipStatus{Reason: "用户配置不存在"}

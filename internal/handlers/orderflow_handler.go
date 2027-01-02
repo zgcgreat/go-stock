@@ -13,7 +13,11 @@ import (
 
 // GetStockOrderFlowHandler GET /stocks/order-flow?stockCode=xxx&tradeDate=YYYY-MM-DD
 func GetStockOrderFlowHandler(c *gin.Context) {
+	// 兼容别名：主参数为 stockCode，同时接受 code（与 /stocks/realtime 的 codes 命名差异做兼容）
 	code := c.Query("stockCode")
+	if code == "" {
+		code = c.Query("code")
+	}
 	date := c.Query("tradeDate")
 	if code == "" {
 		wiringBad(c, "stockCode 不能为空")
@@ -30,6 +34,9 @@ func GetStockOrderFlowHandler(c *gin.Context) {
 // GetStockOrderFlowPriceDistHandler GET /stocks/order-flow/price-dist
 func GetStockOrderFlowPriceDistHandler(c *gin.Context) {
 	code := c.Query("stockCode")
+	if code == "" {
+		code = c.Query("code")
+	}
 	date := c.Query("tradeDate")
 	if code == "" {
 		wiringBad(c, "stockCode 不能为空")

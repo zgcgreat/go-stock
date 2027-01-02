@@ -7,6 +7,8 @@ import {onMounted, onUnmounted, ref, computed, nextTick, watch} from "vue";
 import {usePolling} from '../utils/usePolling'
 import { smaValues } from './kline/calc/core'
 import {ChevronDownOutline, ChevronForwardOutline, ExpandOutline, CloseOutline} from "@vicons/ionicons5";
+// 046 合并恢复：Web 端异动分析套件所需的桥接函数（源自 23e91f9）
+import { AnalyzeSentimentWithFreqWeight, GetRecentDaysMarketStatistic, GetDailyChangeStats, GetChangeTypeDailyStats, GetChangeRank, GetDailyDimensionStats, GetTypeStatsByDate, IsTradingTime } from "../services/wails-bridge.js";
 const {darkTheme, chartHeight} = defineProps({
   chartHeight: {
     type: Number,
@@ -17,6 +19,152 @@ const {darkTheme, chartHeight} = defineProps({
     default: false
   }
 })
+// === 046 合并恢复：Web 端异动分析套件声明（源自 23e91f9，必须早于 watch/onMounted 求值） ===
+const treemapRef = ref(null)
+const dailyUpDownChartRef = ref(null)
+const dailyLimitChartRef = ref(null)
+const changeStatsChartRef = ref(null)
+const changeTypeChartRef = ref(null)
+const changeRankStockRef = ref(null)
+const changeRankIndustryRef = ref(null)
+const changeRankConceptRef = ref(null)
+const showTreemap = ref(false)
+const showDailyChart = ref(false)
+const showChangeStats = ref(false)
+const showChangeRank = ref(false)
+const changeRankDays = ref(1)
+const showBullBearRank = ref(false)
+const bullBearDays = ref(1)
+const bullBearStockUpRef = ref(null)
+const bullBearStockDownRef = ref(null)
+const bullBearIndustryUpRef = ref(null)
+const bullBearIndustryDownRef = ref(null)
+const bullBearConceptUpRef = ref(null)
+const bullBearConceptDownRef = ref(null)
+const showDimensionModal = ref(false)
+const dimensionModalTitle = ref('')
+const dimensionDetailChartRef = ref(null)
+// 046 合并恢复：折叠面板触发区域（源自 23e91f9）
+const triggerAreas = ref(["main", "extra", "arrow"])
+
+function getOrInitChart(el) {
+  if (!el) return null
+  if (!el.clientWidth || !el.clientHeight) return null
+  const exist = echarts.getInstanceByDom(el)
+  if (exist) return exist
+  return echarts.init(el)
+}
+
+function aggregateByDate(data) {
+  if (!data || data.length === 0) return []
+  const grouped = {}
+  data.forEach(d => {
+    const date = d.dataDate
+    if (!grouped[date] || d.dataTime >= grouped[date].dataTime) {
+      grouped[date] = d
+    }
+  })
+  return Object.keys(grouped).sort().map(date => grouped[date])
+}
+
+// === 046 合并恢复：上游市场概览状态与函数（源自 982c4d0） ===
+const todayTs = Date.now()
+const selectedDate = ref(todayTs)
+const selectedDateStr = computed(() => {
+  const d = new Date(selectedDate.value)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+})
+const viewingToday = computed(() => {
+  const d = new Date(selectedDate.value)
+  const t = new Date()
+  return d.getFullYear() === t.getFullYear() && d.getMonth() === t.getMonth() && d.getDate() === t.getDate()
+})
+function disableFutureDate(ts) {
+  return ts > Date.now()
+}
+const emotion = ref(null)
+const globalIndexes = ref([])
+const aShareIndexNames = ['上证指数', '深证成指', '创业板指', '科创50']
+const aShareIndexes = ref([])
+
+async function handleIndexQuotes() {
+  try {
+    const quotes = await GetIndexQuotes()
+    if (!quotes || quotes.length === 0) return
+    aShareIndexes.value = aShareIndexNames
+      .map(n => {
+        const q = quotes.find(i => i.secu_name === n || i.secu_name.startsWith(n) || n.startsWith(i.secu_name))
+        return q ? {
+          name: q.secu_name,
+          lastPx: q.last_px,
+          change: (q.change * 100).toFixed(2) + '%'
+        } : null
+      })
+      .filter(Boolean)
+    console.log('[AnalyzeMartket] aShareIndexes:', aShareIndexes.value)
+  } catch (error) {
+    console.error('获取A股指数行情失败:', error)
+  }
+}
+
+async function handleEmotion() {
+  try {
+    emotion.value = await GetMarketEmotion()
+  } catch (error) {
+    console.error('获取市场情绪数据失败:', error)
+  }
+}
+
+async function handleGlobalIndexes() {
+  try {
+    const resp = await GlobalStockIndexes()
+    if (!resp) return
+    const all = [
+      ...(resp.common || []),
+      ...(resp.asia || []),
+      ...(resp.america || [])
+    ]
+    globalIndexes.value = all.map(item => {
+      const zxj = parseFloat(item.zxj)
+      return {
+        name: item.name || item.code || '',
+        lastPx: isNaN(zxj) ? null : zxj,
+        change: item.zdf || ''
+      }
+    }).filter(i => i.name)
+    console.log('[AnalyzeMartket] globalIndexes names:', globalIndexes.value.map(i => i.name))
+  } catch (error) {
+    console.error('获取全球指数数据失败:', error)
+  }
+}
+
+function minuteToTime(minute) {
+  const h = Math.floor(minute / 100)
+  const m = minute % 100
+  return (h < 10 ? '0' + h : h) + ':' + (m < 10 ? '0' + m : m)
+}
+
+// 046 合并恢复：格式化成交额（源自 982c4d0，renderTlineChart tooltip 依赖）
+function formatBalance(val) {
+  if (!val || val <= 0) return '--'
+  if (val >= 1e12) return (val / 1e12).toFixed(2) + '万亿'
+  if (val >= 1e8) return (val / 1e8).toFixed(2) + '亿'
+  if (val >= 1e4) return (val / 1e4).toFixed(2) + '万'
+  return val.toFixed(0)
+}
+
+function parseMinuteFromTime(cTime) {
+  const timePart = cTime.split(' ')[1] || ''
+  const parts = timePart.split(':')
+  if (parts.length >= 2) {
+    return parseInt(parts[0]) * 100 + parseInt(parts[1])
+  }
+  return 0
+}
+
 const common = ref([])
 const america = ref([])
 const europe = ref([])
@@ -118,6 +266,29 @@ const koreaCards = {
     chartRef: samsungChartRef, result: samsungResult, error: samsungError,
     mode: samsungMode, dayK: samsungDayK, dayError: samsungDayError,
   },
+}
+
+// 046 合并恢复：韩股卡片模式错误与切换（源自 982c4d0）
+// 当前模式下图表应展示的错误文案（空串=无错误）
+function koreaCardError(key) {
+  const c = koreaCards[key]
+  return c.mode.value === 'day' ? c.dayError.value : c.error.value
+}
+
+// 切换分时/日K，切换后立即拉取并渲染
+function setKoreaMode(key, mode) {
+  const c = koreaCards[key]
+  if (c.mode.value === mode) return
+  c.mode.value = mode
+  fetchKoreaCard(key)
+}
+
+function toggleKoreaCharts() {
+  koreaChartsVisible.value = !koreaChartsVisible.value
+  localStorage.setItem('koreaChartsVisible', koreaChartsVisible.value ? '1' : '0')
+  if (koreaChartsVisible.value) {
+    nextTick(() => renderKoreaCharts())
+  }
 }
 
 let handleChartInterval=null
@@ -743,7 +914,146 @@ function renderTlineChart(items, anchors, el) {
       console.warn('[AnalyzeMartket] anchor minute', minute, 'not found in tline')
     }
   })
-  return Object.keys(grouped).sort().map(date => grouped[date])
+  console.log('[AnalyzeMartket] scatterData:', scatterData.length, 'points')
+
+  const textColor = darkTheme ? '#ccc' : '#333'
+  const subTextColor = darkTheme ? '#999' : '#666'
+  const lineColor = darkTheme ? '#444' : '#ccc'
+
+  const option = {
+    darkMode: darkTheme,
+    title: {
+      text: '指数分时 · 板块异动标记',
+      left: 'center',
+      textStyle: {color: textColor, fontSize: 14}
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross'},
+      formatter: function (params) {
+        let result = params[0].axisValue + '<br/>'
+        params.forEach(param => {
+          if (param.seriesName === '指数点位') {
+            const val = Array.isArray(param.value) ? param.value[1] : param.value
+            result += param.marker + ' ' + param.seriesName + ': ' + (val != null ? val.toFixed(2) : '--') + '<br/>'
+          }
+          if (param.seriesName === '成交额') {
+            const val = Array.isArray(param.value) ? param.value[1] : param.value
+            result += param.marker + ' ' + param.seriesName + ': ' + formatBalance(val) + '<br/>'
+          }
+        })
+        // 查找该时间点的板块异动
+        const scatterParam = params.find(p => p.seriesName === '板块异动')
+        if (scatterParam && scatterParam.data && scatterParam.data.sectors) {
+          result += '<b style="color:#f59e0b">板块异动:</b><br/>'
+          scatterParam.data.sectors.forEach(s => {
+            const color = s.direction === 'up' ? '#ef4444' : '#22c55e'
+            const arrow = s.direction === 'up' ? '↑' : '↓'
+            result += `<span style="color:${color}">${arrow} ${s.name}</span> <span style="color:#888">${s.time.split(' ')[1]}</span><br/>`
+          })
+        }
+        return result
+      }
+    },
+    legend: {
+      data: ['指数点位', '板块异动'],
+      top: 36,
+      textStyle: {color: textColor}
+    },
+    grid: {left: '3%', right: '4%', bottom: '3%', top: 60, containLabel: true},
+    xAxis: {
+      type: 'category',
+      data: times,
+      boundaryGap: false,
+      axisLabel: {color: subTextColor},
+      axisLine: {lineStyle: {color: lineColor}}
+    },
+    yAxis: [
+      {
+        type: 'value', name: '点位', position: 'left', scale: true,
+        axisLabel: {color: subTextColor},
+        axisLine: {lineStyle: {color: lineColor}},
+        splitLine: {lineStyle: {color: darkTheme ? '#333' : '#eee'}}
+      },
+      {
+        type: 'value', name: '成交额', position: 'right',
+        axisLabel: {
+          color: subTextColor,
+          formatter: function (val) {
+            if (val >= 1e8) return (val / 1e8).toFixed(0) + '亿'
+            if (val >= 1e4) return (val / 1e4).toFixed(0) + '万'
+            return val
+          }
+        },
+        axisLine: {lineStyle: {color: lineColor}},
+        splitLine: {show: false}
+      }
+    ],
+    series: [
+      {
+        name: '指数点位',
+        type: 'line',
+        data: prices,
+        smooth: false,
+        symbol: 'none',
+        lineStyle: {color: '#3b82f6', width: 1.5},
+        itemStyle: {color: '#3b82f6'},
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            {offset: 0, color: 'rgba(59, 130, 246, 0.2)'},
+            {offset: 1, color: 'rgba(59, 130, 246, 0.01)'}
+          ])
+        }
+      },
+      {
+        name: '成交额',
+        type: 'bar',
+        yAxisIndex: 1,
+        data: balances,
+        itemStyle: {
+          color: darkTheme ? 'rgba(120,120,140,0.3)' : 'rgba(180,180,200,0.4)'
+        },
+        barWidth: '60%'
+      },
+      {
+        name: '板块异动',
+        type: 'scatter',
+        data: scatterData,
+        symbol: 'circle',
+        symbolSize: 12,
+        z: 10,
+        label: {
+          show: true,
+          position: 'top',
+          distance: 8,
+          formatter: function (param) {
+            if (param.data && param.data.sectors) {
+              return param.data.sectors.map(s => s.name).join('/')
+            }
+            return ''
+          },
+          fontSize: 11,
+          fontWeight: 'bold',
+          color: textColor,
+          backgroundColor: darkTheme ? 'rgba(50,50,55,0.9)' : 'rgba(255,255,255,0.9)',
+          padding: [2, 5],
+          borderRadius: 3,
+          borderColor: darkTheme ? '#666' : '#ddd',
+          borderWidth: 0.5
+        },
+        emphasis: {
+          focus: 'series',
+          itemStyle: {borderWidth: 2},
+          label: {
+            show: true,
+            fontSize: 12
+          }
+        }
+      }
+    ]
+  }
+
+  chart.setOption(option)
 }
 
 async function handleDailyChart() {
@@ -956,144 +1266,66 @@ function renderRzrqChart(items, rzyeUnit, rzjlrUnit, updateTime, el) {
       top: 36,
       textStyle: {color: textColor, fontSize: 11}
     },
+    grid: {left: '3%', right: '4%', bottom: '3%', top: 60, containLabel: true},
     xAxis: {
       type: 'category',
       data: dates,
+      axisLine: {lineStyle: {color: axisColor}},
+      splitLine: {show: false},
       axisLabel: {
-        color: darkTheme ? '#999' : '#666',
-        rotate: 45
-      },
-      axisLine: {
-        lineStyle: {
-          color: darkTheme ? '#444' : '#ccc'
-        }
+        color: textColor,
+        rotate: 30,
+        fontSize: 10,
+        interval: dates.length <= 30 ? 0 : Math.floor(dates.length / 8)
       }
     },
     yAxis: [
       {
+        name: '融资余额(' + rzyeUnit + ')',
         type: 'value',
-        name: '家数',
         position: 'left',
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          lineStyle: {
-            color: darkTheme ? '#333' : '#eee'
-          }
-        }
+        nameTextStyle: {color: textColor, fontSize: 11},
+        axisLine: {show: true, lineStyle: {color: axisColor}},
+        splitLine: {lineStyle: {color: splitColor, type: 'dashed'}},
+        axisLabel: {color: textColor, fontSize: 11}
       },
       {
+        name: '融资净买入(' + rzjlrUnit + ')',
         type: 'value',
-        name: '红盘率(%)',
         position: 'right',
-        min: 0,
-        max: 100,
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666',
-          formatter: '{value}%'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          show: false
-        }
-      },
-      {
-        type: 'value',
-        name: '情绪指标',
-        position: 'right',
-        offset: 60,
-        axisLabel: {
-          color: darkTheme ? '#999' : '#666'
-        },
-        axisLine: {
-          lineStyle: {
-            color: darkTheme ? '#444' : '#ccc'
-          }
-        },
-        splitLine: {
-          show: false
-        }
+        nameTextStyle: {color: textColor, fontSize: 11},
+        axisLine: {show: true, lineStyle: {color: axisColor}},
+        splitLine: {show: false},
+        axisLabel: {color: textColor, fontSize: 11}
       }
     ],
     series: [
       {
-        name: '上涨家数',
-        type: 'bar',
-        data: upCounts,
-        itemStyle: {
-          color: '#ef4444'
-        }
-      },
-      {
-        name: '下跌家数',
-        type: 'bar',
-        data: downCounts,
-        itemStyle: {
-          color: '#22c55e'
-        }
-      },
-      {
-        name: '红盘率(%)',
+        name: '融资余额',
         type: 'line',
+        yAxisIndex: 0,
+        data: rzyeVals,
+        smooth: true,
+        showSymbol: false,
+        lineStyle: {width: 2, color: '#5470c6'},
+        itemStyle: {color: '#5470c6'},
+        areaStyle: {color: 'rgba(84,112,198,0.1)'}
+      },
+      {
+        name: '融资净买入',
+        type: 'bar',
         yAxisIndex: 1,
-        data: ratios,
-        smooth: true,
-        lineStyle: {
-          color: '#f59e0b',
-          width: 2
-        },
-        itemStyle: {
-          color: '#f59e0b'
-        },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(245, 158, 11, 0.3)' },
-            { offset: 1, color: 'rgba(245, 158, 11, 0.05)' }
-          ])
-        },
-        markLine: {
-          silent: true,
-          data: [
-            { yAxis: 50, name: '平衡线', lineStyle: { color: '#888', type: 'dashed' } }
-          ]
-        }
-      },
-      {
-        name: '情绪指标',
-        type: 'line',
-        yAxisIndex: 2,
-        data: upDownRatios,
-        smooth: true,
-        lineStyle: {
-          color: '#8b5cf6',
-          width: 2
-        },
-        itemStyle: {
-          color: '#8b5cf6'
-        },
-        markLine: {
-          silent: true,
-          data: [
-            { yAxis: 1, name: '平衡线', lineStyle: { color: '#8b5cf6', type: 'dashed' } },
-            { yAxis: 2, name: '极强线', lineStyle: { color: '#ef4444', type: 'dotted' } },
-            { yAxis: 0.5, name: '冰点线', lineStyle: { color: '#22c55e', type: 'dotted' } }
-          ]
-        }
+        data: rzjlrVals.map(function (v) {
+          return {value: v, itemStyle: {color: v >= 0 ? '#e88080' : '#00b42a'}}
+        }),
+        barWidth: '60%'
       }
+    ],
+    dataZoom: [
+      {type: 'inside', xAxisIndex: [0], start: 0, end: 100}
     ]
   }
-
-  chart.setOption(option, true)
+  chart.setOption(option)
 }
 
 function renderDailyLimitChart(data) {

@@ -986,6 +986,10 @@ export function GetEffectiveSponsorVip() {
   if (isWailsMode()) {
     return window.go.main.App.GetEffectiveSponsorVip();
   }
+  // Web端：未登录时不请求 /user/profile（避免登录页/未认证状态刷 401），直接返回非 VIP
+  if (!localStorage.getItem('token')) {
+    return Promise.resolve({ active: false, vipLevel: 0 });
+  }
   // Web端：调用 /user/profile 接口获取用户信息和VIP等级
   return apiService.client.get('/user/profile', { headers: getAuthHeaders() })
     .then(res => {
@@ -1034,6 +1038,8 @@ let webEventReconnectTimer = null
 /** 拉起服务端事件流（幂等）：首个 EventsOn 注册时触发，页面生命周期内存活 */
 function startWebEventStream() {
   if (webEventStreamStarted) return
+  // 未登录（无 token）时不建立 SSE，避免登录页/未认证状态刷 401；登录后再次注册 EventsOn 时会重新拉起
+  if (!localStorage.getItem('token')) return
   webEventStreamStarted = true
   connectWebEventStream()
 }
@@ -1069,6 +1075,11 @@ function connectWebEventStream() {
     .finally(() => {
       if (controller.signal.aborted) return; // 主动关闭不重连
       webEventStreamController = null;
+      // 未登录/已登出：不重连，等下次登录后 EventsOn 重新拉起
+      if (!localStorage.getItem('token')) {
+        webEventStreamStarted = false;
+        return;
+      }
       // 断线重连：5-10s 随机抖动，防服务端重启后的重连雪崩
       if (!webEventReconnectTimer) {
         webEventReconnectTimer = setTimeout(() => {

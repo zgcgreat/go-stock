@@ -734,11 +734,7 @@ func (ws *WebServer) initRouter() {
 		distFS, err := fs.Sub(WebAssets, "frontend/dist")
 		if err == nil {
 			ws.router.NoRoute(func(c *gin.Context) {
-				path := strings.TrimPrefix(c.Request.URL.Path, "/")
-				if path == "" {
-					path = "index.html"
-				}
-				c.FileFromFS(path, http.FS(distFS))
+				serveSPANoRoute(c, distFS, "")
 			})
 		} else {
 			log.Printf("Warning: could not embed frontend/dist: %v", err)
@@ -747,23 +743,72 @@ func (ws *WebServer) initRouter() {
 		// 使用磁盘路径
 		if _, err := os.Stat(StaticDir); err == nil {
 			ws.router.NoRoute(func(c *gin.Context) {
-				path := c.Request.URL.Path
-				if path == "/" || path == "" {
-					path = "/index.html"
-				}
-				// 尝试文件存在
-				filePath := strings.TrimPrefix(path, "/")
-				diskPath := StaticDir + "/" + filePath
-				if _, err := os.Stat(diskPath); os.IsNotExist(err) {
-					// SPA 回退 index.html
-					c.File(StaticDir + "/index.html")
-					return
-				}
-				c.File(diskPath)
+				serveSPANoRoute(c, nil, StaticDir)
 			})
 		} else {
 			log.Printf("Warning: static dir %s not found, frontend will not be served", StaticDir)
 		}
+	}
+}
+
+// spaRoutePaths 前端 hash 路由的已知页面路径。
+// 前端使用 createWebHashHistory（/#/home 等），直接访问 /stock 这类路径式深链时
+// 重定向到 /#/stock，避免落到首页。
+var spaRoutePaths = map[string]bool{
+	"/home": true, "/stock": true, "/fund": true, "/settings": true, "/about": true,
+	"/market": true, "/agent": true, "/research": true, "/cron-tasks": true,
+	"/mcp-servers": true, "/kline-analysis": true, "/contracts": true, "/ai-configs": true,
+	"/user-profile": true, "/daily-review": true, "/morning-strategy": true,
+	"/prompt-backtest": true, "/recommend-backtest-stats": true, "/orderflow-daily": true,
+	"/daily-operation-plans": true, "/knowledge-base": true, "/backtest-stats": true,
+	"/user-management": true, "/hot-money-seats": true, "/login": true,
+}
+
+// serveSPANoRoute 统一处理未匹配路由：
+//   - /api 前缀未匹配 → 404 JSON（绝不回退 index.html，避免客户端把不存在的接口误判为成功）
+//   - OPTIONS 预检 → 204（未配置 CORS 白名单时同源部署不需要跨域，也不应回退 HTML）
+//   - 已知前端路由的路径式访问 → 302 重定向到 /#<path>
+//   - 其余静态资源 → 文件存在则返回，否则回退 index.html（SPA）
+func serveSPANoRoute(c *gin.Context, distFS fs.FS, staticDir string) {
+	p := c.Request.URL.Path
+	// CORS 预检：未配置 CORS 白名单时同源部署不需要跨域，直接 204 结束，避免回退 HTML
+	if c.Request.Method == http.MethodOptions {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if p == "/api" || strings.HasPrefix(p, "/api/") {
+		c.JSON(http.StatusNotFound, gin.H{"error": "NOT_FOUND", "message": "接口不存在"})
+		return
+	}
+	if spaRoutePaths[p] {
+		c.Redirect(http.StatusFound, "/#"+p)
+		return
+	}
+	rel := strings.TrimPrefix(p, "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	// 防路径穿越：拒绝包含 .. 的路径
+	if strings.Contains(rel, "..") {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	if distFS != nil {
+		if f, err := distFS.Open(rel); err == nil {
+			_ = f.Close()
+			c.FileFromFS(rel, http.FS(distFS))
+			return
+		}
+		c.FileFromFS("index.html", http.FS(distFS))
+		return
+	}
+	if staticDir != "" {
+		diskPath := staticDir + "/" + rel
+		if info, err := os.Stat(diskPath); err == nil && !info.IsDir() {
+			c.File(diskPath)
+			return
+		}
+		c.File(staticDir + "/index.html")
 	}
 }
 

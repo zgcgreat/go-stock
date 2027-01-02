@@ -34,6 +34,13 @@ watch(chartModalShow, (v) => {
 })
 // 当前弹窗基金是否为场内基金（ETF）；场内用 StockLightweightKlineChart，场外用 FundKlineChart
 const chartOnExchange = computed(() => isOnExchangeFund(chartFundCode.value))
+// 046 合并恢复：场内基金代码转东方财富格式（源自 982c4d0）
+function fundCodeToEastMoney(code) {
+  if (!code) return ''
+  const c = String(code)
+  if (/^(5|6)/.test(c)) return c + '.SH'
+  return c + '.SZ'
+}
 // 场内基金代码转东方财富格式，喂给 StockLightweightKlineChart
 const chartEastMoneyCode = computed(() => fundCodeToEastMoney(chartFundCode.value))
 const netValueData = ref([])

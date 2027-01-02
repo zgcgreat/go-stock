@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,13 +24,16 @@ import (
 )
 
 // BuildKey 赞助码解密密钥（hex），编译时通过 -ldflags "-X main.BuildKey=<hex>" 注入，
-// 与桌面端 main.go 保持一致；为空时回退默认密钥。
+// 与桌面端 main.go 保持一致；未注入时读取环境变量 GO_STOCK_SPONSOR_KEY，
+// 两者皆空则 v1 赞助码校验 fail-closed（不设仓库内置密钥），v2 签名码不受影响。
 var BuildKey string
 
 func main() {
-	// 赞助码解密密钥：与桌面端 checkDir 的回退逻辑保持一致
 	if BuildKey == "" {
-		BuildKey = "cc1e0d684e32f176c56ff1fcf384dcd9"
+		BuildKey = strings.TrimSpace(os.Getenv("GO_STOCK_SPONSOR_KEY"))
+	}
+	if BuildKey == "" {
+		log.Printf("[WARN] 未注入 BuildKey 且未设置 GO_STOCK_SPONSOR_KEY，v1 赞助码校验不可用（v2 签名码仍可校验）")
 	}
 	data.SponsorDecryptKeyHex = BuildKey
 	// Web 服务器运行时标识：DeepAgents shell 默认只读等收紧策略据此启用。

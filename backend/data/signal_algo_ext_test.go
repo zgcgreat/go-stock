@@ -140,9 +140,18 @@ func TestMtfScoreSeriesUptrend(t *testing.T) {
 	if last < 60 {
 		t.Fatalf("单边上涨末根评分应 >=60, got %v", last)
 	}
-	// 前几根（MA20 未就绪）可用因子数减少但不应 panic/NaN：第 0 根 ROC10 不足，MA20 不足
-	if isNaN(scores[0]) {
-		t.Fatalf("首根评分不应为 NaN（因子缺失应从分母剔除）")
+	// 前几根（MA20 未就绪）可用因子数减少但不应 panic/NaN：因子缺失应从分母剔除。
+	// 第 0 根所有因子（MA5/MA20/MACD/RSI/KDJ/ROC10）都未就绪，可用因子数为 0，
+	// 与前端 multiTimeframe.ts 同口径返回 NaN（不可用）；第 10 根起 MA5/KDJ/ROC10
+	// 已就绪而 MA20/RSI 仍缺失，此时必须按可用因子计算而不是 NaN。
+	if !isNaN(scores[0]) {
+		t.Fatalf("首根无任何可用因子时应为 NaN，got %v", scores[0])
+	}
+	if isNaN(scores[10]) {
+		t.Fatalf("第 10 根已有部分可用因子，评分不应为 NaN（因子缺失应从分母剔除）")
+	}
+	if scores[10] < 0 || scores[10] > 100 {
+		t.Fatalf("第 10 根评分应落在 0~100, got %v", scores[10])
 	}
 }
 

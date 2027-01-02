@@ -274,3 +274,18 @@ func TestSponsorCodeV2SignAndVerify(t *testing.T) {
 		}
 	})
 }
+
+// 未注入 v1 AES 密钥时必须 fail-closed；仓库不得提供任何可用的内置回退密钥。
+func TestSponsorCodeV1FailClosedWithoutKey(t *testing.T) {
+	const aesHex = "00112233445566778899aabbccddeeff"
+	aesKey, _ := hex.DecodeString(aesHex)
+	v1Code := hex.EncodeToString(cryptor.AesEcbEncrypt(
+		[]byte(`{"vipLevel":2,"vipEndTime":"2028-03-25 00:00:00"}`), aesKey))
+
+	if _, err := DecodeSponsorCode(v1Code, ""); err == nil {
+		t.Fatal("未配置 v1 密钥时 DecodeSponsorCode 必须拒绝解码")
+	}
+	if _, err := SafeDecryptSponsorCode(v1Code, ""); err == nil {
+		t.Fatal("未配置 v1 密钥时 SafeDecryptSponsorCode 必须报错")
+	}
+}
