@@ -38,4 +38,9 @@
 
 ## 048（commit 0cee3df，2027-01-02）
 - 上游 13 提交（982c4d0→805110e）3-way merge，13 冲突；新增 /ai/test、/contracts/okx/derivatives、/signals/wave-trend/scan/*；signal_record 加 pool 列（AutoMigrate 补）。
-- ⚠️ 045/046 冲突处理遗留：settings.vue 丢了 UpdateConfig 调用（保存失效）、stock.vue/K线图成旧版残留；已改取上游拆分版+补本地补丁。app.go 仍有 ~380 个与嵌入服务同名旧方法（遮蔽服务实现，仅删了打断编译的 AI 两个）。
+- ⚠️ 045/046 冲突处理遗留：settings.vue 丢了 UpdateConfig 调用（保存失效）、stock.vue/K线图成旧版残留；已改取上游拆分版+补本地补丁。
+
+## 049 清理 app.go 遮蔽方法（commit 37e5a36，2027-01-02）
+- app.go 删 264 个与 9 域 Service 同名的旧 *App 方法（5396→1122 行；AST 按位置删，51 个顶层助手符号未动 + 删 8 个失效 import），App 方法集改由服务提升提供（461 个服务方法，无歧义/无自递归）。
+- 服务已含 014/026 隔离补丁；8 个方法返回类型别名不同但参数不变（桌面 wailsjs 无需改）。
+- 测试注意：/ 在 NewApp() 无 Wails ctx 下本就失败（runtime.EventsEmit / WithTimeout(nil)），非回归。
